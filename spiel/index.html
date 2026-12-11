@@ -49,6 +49,15 @@
   .anleitung table { border-collapse: collapse; width: 100%; margin: 4px 0 10px; font-size: 14px; }
   .anleitung td { padding: 4px 8px 4px 0; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,.08); }
   .anleitung td:first-child { white-space: nowrap; font-weight: 600; color: #eef6fb; width: 1%; }
+  /* Claude 11.12.: Tabellen dürfen nie über den Rahmen – lange Zeilen umbrechen, notfalls seitlich scrollen */
+  .anleitung .tabelle-rollo { overflow-x: auto; }
+  .anleitung table.stufen td { padding-right: 6px; }
+  .anleitung table.stufen td:first-child { white-space: normal; width: auto; }
+  .anleitung .fussnote { font-size: 13px; color: #b9cfdd; }
+  @media (max-width: 600px) {
+    .anleitung table { font-size: 13px; }
+    .anleitung td:first-child { white-space: normal; }
+  }
   .anleitung kbd { display: inline-block; padding: 0 6px; border: 1px solid rgba(255,255,255,.35); border-radius: 5px;
     background: rgba(255,255,255,.08); font: 600 13px/1.5 system-ui, sans-serif; color: #fff; }
   .anleitung .wasser { color: #6fd0f0; font-weight: 600; }
@@ -670,15 +679,16 @@
       <details>
         <summary>Schwierigkeit</summary>
         <p>Die Schwierigkeit verändert, wie gut <b>alle KI-Drachen</b> sind – die gegnerischen <b>und</b> deine KI-Gefährten. Jede Stufe bleibt so in sich fair; auf „Leicht“ zählt dein eigener Beitrag am meisten.</p>
-        <table>
+        <div class="tabelle-rollo"><table class="stufen">
           <tr><td></td><td><b>Leicht</b></td><td><b>Normal</b></td><td><b>Schwer</b></td></tr>
-          <tr><td>Zielfehler</td><td>groß (±13°)</td><td>mittel (±6°)</td><td>klein (±2°)</td></tr>
+          <tr><td>Zielfehler im Luftkampf</td><td>±13°</td><td>±6°</td><td>±2°</td></tr>
           <tr><td>Reaktion</td><td>0,7 s</td><td>0,35 s</td><td>0,15 s</td></tr>
-          <tr><td>Vorhalten auf bewegte Ziele</td><td>wenig</td><td>meist</td><td>voll</td></tr>
+          <tr><td>Vorhalten auf fliegende Gegner</td><td>wenig</td><td>meist</td><td>voll</td></tr>
           <tr><td>Ausweichen mit Rolle</td><td>selten</td><td>manchmal</td><td>oft</td></tr>
-          <tr><td>Zielen beim Anzünden/Löschen</td><td>ungenau</td><td>fast genau</td><td>genau</td></tr>
-          <tr><td>Schwebt zum genauen Zielen</td><td>selten</td><td>manchmal</td><td>manchmal</td></tr>
-        </table>
+          <tr><td>Zielen auf Häuser</td><td>ungenau</td><td>fast genau</td><td>genau</td></tr>
+          <tr><td>Hält zum Zielen an*</td><td>selten</td><td>manchmal</td><td>manchmal</td></tr>
+        </table></div>
+        <p class="fussnote">* Der Drache nimmt vor dem Haus den Schubhebel ganz zurück, steht in der Luft und zielt in Ruhe, statt im Vorbeiflug zu sprühen. Das trifft besser, kostet aber Ausdauer und macht ihn zum leichten Ziel.</p>
         <p>Katapult und Tornado nutzen alle KI-Drachen auf jeder Stufe gleich.</p>
       </details>
 
