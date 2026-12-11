@@ -69,7 +69,7 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 
 ### 👥 Mit Freunden
 
-![Raum aus Sicht des Raummasters](bilder/raum.png)
+![Raum mit vier Spielern und einer offenen Anfrage, aus Sicht des Raummasters](bilder/raum.png)
 
 - „Mit Freunden“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
   (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage).
