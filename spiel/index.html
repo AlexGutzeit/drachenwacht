@@ -260,6 +260,17 @@
     color: #eef3f8; }
   #raum-name-text { color: #ffd24a; }
   #raum-hinweis { color: #9fb4c4; font-size: 14px; margin: 4px 0 12px; }
+  /* Alex 11.12.: Bereiche im Raum klar abgrenzen – je Bereich ein Kasten, innen nur feine Linien */
+  #raum-anfragen, #raum-spieler, #raum-einstellungen, #raum-chat {
+    width: 100%; max-width: 620px; box-sizing: border-box; margin: 0 0 14px; padding: 2px 14px;
+    background: rgba(8, 22, 38, .62); border: 1px solid rgba(120, 190, 220, .28); border-radius: 12px; }
+  #raum-anfragen { border-color: rgba(255, 210, 74, .55); }   /* wartet auf den Raummaster */
+  #raum-chat { padding: 10px 14px; }
+  #raum-anfragen > .einstellungs-zeile:last-child, #raum-spieler > .einstellungs-zeile:last-child,
+  #raum-einstellungen > .einstellungs-zeile:last-child { border-bottom: none; }
+  #raum-anfragen > .einstellungs-zeile:first-child, #raum-spieler > .einstellungs-zeile:first-child,
+  #raum-einstellungen > .einstellungs-zeile:first-child {
+    border-bottom: 1px dashed rgba(255, 255, 255, .12); color: #ffd24a; }
   /* Alex 11.12.: Spieler je Zeile, kleines rotes „×“ zum Entfernen (mit Rückfrage) */
   .ms-spieler { display: flex !important; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
   .ms-x { background: none; border: 1px solid rgba(224,90,80,.55); color: #ff7a6e; border-radius: 50%;

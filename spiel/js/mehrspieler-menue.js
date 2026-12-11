@@ -381,6 +381,11 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     // Spielerliste nach Team (Raummaster: neben jedem Mitspieler „Entfernen“;
     // Etappe 6c: Status je Spieler – 📊 schaut die Wertung an)
     elSpieler.textContent = "";
+    // Alex 11.12.: Überschrift wie bei Anfragen/Einstellungen (eigener Kasten je Bereich)
+    const teamKopf = document.createElement("div");
+    teamKopf.className = "einstellungs-zeile";
+    teamKopf.innerHTML = "<span class='einstellungs-text'>Teams<small>Wer spielt auf welcher Seite</small></span>";
+    elSpieler.appendChild(teamKopf);
     for (const team of ["wasser", "feuer"]) {
       const block = document.createElement("div");
       block.className = "einstellungs-zeile";
