@@ -21,6 +21,10 @@ const MAX_RAEUME = Number(process.env.DW_MAX_RAEUME || 2);
 const LEERZEIT_S = Number(process.env.DW_LEERZEIT || 60);   // s bis leerer Raum schließt
 // Etappe 6c: Verbindung weg während der Runde
 const BOTZEIT_S = Number(process.env.DW_BOTZEIT || 15);          // s bis ein Bot den Drachen übernimmt
+// Claude 11.12. (Alex sah Räume, aus denen er längst raus war): Lebenszeichen – alle HERZSCHLAG_MS ein Ping;
+// zweimal keine Antwort (Browser antworten selbst) → Verbindung trennen. Sonst hielt eine tote Verbindung
+// (Handy weg, Netzwechsel) ihren Platz im Raum stundenlang.
+const HERZSCHLAG_MS = Number(process.env.DW_HERZSCHLAG_MS || 15000);
 const LEERZEIT_RUNDE_S = Number(process.env.DW_LEERZEIT_RUNDE || 120); // s: leerer Raum während der Runde wartet
 const CHATPAUSE_MS = Number(process.env.DW_CHATPAUSE ?? 1000);   // Chat-Flutbremse je Spieler (Test: 0)
 const MAX_SPIELER = 12;                              // je Raum (6 je Team: so viele Nester)
@@ -98,6 +102,7 @@ function raeumeBild() {
   const liste = [];
   for (const r of raeume.values()) {
     if (r.zustand !== "wartet" || r.spieler.size >= MAX_SPIELER) continue;
+    if (r.spieler.size === 0) continue;   // Claude 11.12.: leerer Raum (schließt gleich) nicht mehr anbieten
     liste.push({ id: r.id, name: r.name, master: masterName(r),
       spieler: r.spieler.size, modus: r.einstellungen.modus, max: MAX_SPIELER });
   }
@@ -321,8 +326,9 @@ const wss = new WebSocketServer({ server: httpServer, path: WS_PFAD, maxPayload:
 
 wss.on("connection", (ws) => {
   const verbund = { spielerId: null, raumId: null, anfrageId: null, anfrageRaum: null,
-    zeitfenster: Date.now(), anzahl: 0 };
+    zeitfenster: Date.now(), anzahl: 0, verpasst: 0 };
   connectionen.set(ws, verbund);
+  ws.on("pong", () => { verbund.verpasst = 0; });
 
   ws.on("message", (daten, isBinary) => {
     try { verarbeiteClientNachricht(ws, daten, isBinary); } catch (err) {
@@ -355,6 +361,16 @@ wss.on("connection", (ws) => {
   });
   ws.on("error", () => {});
 });
+
+// Lebenszeichen (siehe HERZSCHLAG_MS): ohne Antwort auf zwei Pings → trennen (löst „close“ aus)
+const herzschlag = setInterval(() => {
+  for (const [ws, v] of connectionen) {
+    if (v.verpasst >= 2) { try { ws.terminate(); } catch {} continue; }
+    v.verpasst++;
+    try { ws.ping(); } catch {}
+  }
+}, HERZSCHLAG_MS);
+herzschlag.unref?.();
 
 function rateLimitet(ws) {
   const v = connectionen.get(ws);
@@ -389,6 +405,12 @@ function verlasseRaum(ws) {
   }
   raum.spieler.delete(v.spielerId);
   if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: v.spielerId }); } catch {}
+  // Claude 11.12. (Alex: „bin über ‚verlassen‘ raus, aber ‚Du bist schon in einem Raum‘“): die Verbindung gehört
+  // jetzt zu KEINEM Raum mehr – vorher blieb raumId stehen: keine Raumliste mehr (pusheRaeume überspringt
+  // Verbindungen im Raum) und Erstellen/Anfragen wurde abgelehnt, bis die Seite neu geladen war.
+  v.raumId = null;
+  v.spielerId = null;
+  if (ws.readyState === 1) sende(ws, raeumeBild());
   if (raum.spieler.size > 0) {
     // Raummaster wandern, wenn er geht – offene Anfragen bleiben bei ihm
     if (![...raum.spieler.values()].some(s => s.leiter)) {
@@ -525,6 +547,9 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           raum.spieler.delete(ziel.id);
           if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: ziel.id }); } catch {}
           sende(ziel.ws, { t: "entfernt" });
+          // Claude 11.12.: wie beim Verlassen – die Verbindung des Entfernten gehört zu keinem Raum mehr
+          const vz = ziel.ws ? connectionen.get(ziel.ws) : null;
+          if (vz) { vz.raumId = null; vz.spielerId = null; sende(ziel.ws, raeumeBild()); }
           if (raum.spieler.size > 0) { raumAnClients(raum); pusheRaeume(); }
           else if (raum.zustand === "laeuft") closeRaum(raum);
           break;

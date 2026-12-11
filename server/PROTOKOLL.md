@@ -42,7 +42,7 @@ und `testFeuere{x,z}` lösen im Raum Tornado/Feuerball aus (pi-tests/51).
 
 | t | Felder | Bedeutung |
 |---|---|---|
-| `raeume` | `liste:[{id, name, master, spieler, modus, max}]` | Raumliste – nur Räume, die auf Mitspieler warten (zustand `wartet`, nicht voll). Geht an alle, die in keinem Raum sind, bei jeder Änderung (und auf `liste{}`) |
+| `raeume` | `liste:[{id, name, master, spieler, modus, max}]` | Raumliste – nur Räume, die auf Mitspieler warten (zustand `wartet`, nicht voll, mindestens ein Spieler; ein leerer Raum verschwindet sofort aus der Liste und schließt nach `DW_LEERZEIT`). Wer einen Raum verlässt oder entfernt wird, bekommt sie sofort. Geht an alle, die in keinem Raum sind, bei jeder Änderung (und auf `liste{}`) |
 | `anfrage` | `raum`, `raumName`, `name` (Raummaster), optional `zustand`: `abgelehnt`\|`aufgeloest` | ohne `zustand`: Anfrage angenommen wartet auf Antwort („Warte auf …“); mit `zustand`: Outcome für den Anfragenden |
 | `raum` | `id`, `name`, `du`, `leiter`, `spieler:[{id,name,team,z}]`, `einstellungen`, `zustand`, optional `anfragen:[{id,name}]` (nur Raummaster), optional `wertung` (Ende-Details der letzten Runde, Etappe 6c) | Raumübersicht (bei Beitritt/Änderung). `z` = Status je Spieler: `raum` im Raum \| `wertung` = „📊 schaut die Wertung an“ |
 | `entfernt` | – | Raummaster hat dich aus dem Raum entfernt |
@@ -96,3 +96,10 @@ Etappe 6c: `DW_BOTZEIT` (15 s bis Bot-Übernahme), `DW_LEERZEIT_RUNDE` (120 s;
 leerer Raum während der Runde), `DW_CHATPAUSE` (1000 ms Chat-Flutbremse je
 Spieler), `DW_TEST=1` (zusätzlich `testTornado`/`testFeuere` und kurze
 Test-Rundenlängen `dauerMin` 0.25/0.5/1).
+
+
+## Lebenszeichen
+
+Der Server schickt jeder Verbindung alle `DW_HERZSCHLAG_MS` (Standard 15 000) ein WebSocket-Ping; Browser antworten
+selbst. Bleiben zwei Antworten aus, trennt der Server die Verbindung (wie ein Verbindungsabbruch: im Raum → Platz frei,
+in der Runde → Heimflug + Bot). So belegen tote Verbindungen (Handy weg, Netzwechsel) keinen Platz.
