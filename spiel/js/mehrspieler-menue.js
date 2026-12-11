@@ -311,6 +311,9 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   const raummaster = () => raumDaten && raumDaten.leiter === raumDaten.du;
 
   function zeigeEinstellungen(e) {
+    // Raumname-Eingabe beim Neuzeichnen nicht zurücksetzen, solange der Raummaster tippt
+    const alt = document.getElementById("raum-name-eingabe");
+    const tippt = alt && document.activeElement === alt ? { wert: alt.value, pos: alt.selectionStart } : null;
     elEinstellungen.textContent = "";
     if (!e) return;
     const master = raummaster();
@@ -320,6 +323,26 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
       ? "<span class='einstellungs-text'>Einstellungen<small>Nur du (Raummaster) kannst sie ändern.</small></span>"
       : "<span class='einstellungs-text'>Einstellungen<small>Der Raummaster stellt ein.</small></span>";
     elEinstellungen.appendChild(kopf);
+    // Alex 11.12.: Raummaster gibt dem Raum einen Namen (Standard „Raum von <Name>“)
+    if (master && raumDaten) {
+      const zeile = document.createElement("div");
+      zeile.className = "einstellungs-zeile";
+      const span = document.createElement("span");
+      span.className = "einstellungs-text";
+      span.innerHTML = "Raumname<small>So steht er in der Raumliste</small>";
+      const reihe = document.createElement("span");
+      reihe.className = "einstellungs-knoepfe";
+      reihe.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end";
+      const eingabe = document.createElement("input");
+      eingabe.className = "ms-eingabe"; eingabe.type = "text"; eingabe.maxLength = 24; eingabe.id = "raum-name-eingabe";
+      eingabe.value = raumDaten.name || "";
+      const uebernehmen = () => { const v = eingabe.value.trim(); if (v && v !== raumDaten.name) netz.sende({ t: "raumname", name: v }); };
+      eingabe.addEventListener("keydown", (ev) => { if (ev.key === "Enter") uebernehmen(); });
+      reihe.append(eingabe, knopf("Übernehmen", false, uebernehmen));
+      zeile.append(span, reihe);
+      elEinstellungen.appendChild(zeile);
+      if (tippt) { eingabe.value = tippt.wert; eingabe.focus(); try { eingabe.setSelectionRange(tippt.pos, tippt.pos); } catch {} }
+    }
     elEinstellungen.appendChild(einstellungsZeile("Modus", "", (wert) => ({ t: "einstellungen", modus: wert }), e.modus, MODI));
     if (e.modus !== "tdm") {
       elEinstellungen.appendChild(einstellungsZeile("Rundenlänge", "Minuten", (wert) => ({ t: "einstellungen", dauerMin: wert }), e.dauerMin, DAUERN));

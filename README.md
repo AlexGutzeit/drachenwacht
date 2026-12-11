@@ -72,7 +72,7 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 ![Raum mit vier Spielern und einer offenen Anfrage, aus Sicht des Raummasters](bilder/raum.png)
 
 - „Mit Freunden“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
-  (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage).
+  (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage) und dem Raum einen Namen geben.
 - Der Raummaster stellt Modus, Rundenlänge, Schwierigkeit und **Bots** ein: keine (auch ungleiche Teams), gleich viele
   oder gleich viele + N; Teams mit Bots haben mindestens 3 Drachen, höchstens 6.
 - **Verbindung weg:** Der Drache fliegt heim (auf dem Rückflug angreifbar, im Nest sicher); nach 15 s übernimmt ein

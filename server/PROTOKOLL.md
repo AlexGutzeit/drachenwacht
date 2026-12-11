@@ -23,6 +23,7 @@ lässt herein. `beitreten{code}` entfällt.
 | `entfernen` | `spieler` (Id eines **Spielers**) | nur Raummaster; entfernt den Mitspieler aus dem Raum (er erfährt „entfernt“) |
 | `team` | `team`: `wasser`\|`feuer` | Teamwahl vor dem Start (neu Beitretenende: kleineres Team) |
 | `einstellungen` | optional: `modus` (stadt\|tdm\|ei), `dauerMin` (5/10/15/20/30; tdm fest 10), `ziel` (TDM-Abschüsse), `stadtZaehlt` (wird ignoriert – Stadtbonus seit 10.12. abgeschafft), `eiZiel` (1–9), `schwierigkeit` (leicht\|normal\|schwer), `bots` (`{art: keine\|gleich\|gleichPlus, plus: 0–3}`), `botErsatz` (bool, Standard an: Bot übernimmt nach Verbindungsabbruch) | nur Raummaster |
+| `raumname` | `name` (1–24 Zeichen, ohne Steuerzeichen) | nur Raummaster; neuer Raumname (Standard „Raum von <Name>“) – an alle im Raum und in die Raumliste |
 | `start` | – | nur Raummaster; startet den Raum-Worker |
 | `lage` | `pos:[x,y,z]`, `yaw`, `pitch`, `roll`, `tempo`, `spuckt` (bool), optional `vn`/`vk` (Zielkreis-Katapult: −1..1) | eigene Drachen-Lage, ~20×/s; ungültige Werte werden still verworfen |
 | `abheben` | – | aus dem Nest abheben (Nest-Phase) |

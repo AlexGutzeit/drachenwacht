@@ -271,6 +271,15 @@ function pruefeName(name) {
   if (/[\u0000-\u001f\u007f]/.test(n)) return null;
   return n.slice(0, 16);
 }
+/** Raumname (Alex 11.12.: der Raummaster darf den Raum benennen): 1–24 Zeichen, ohne Steuerzeichen. */
+function pruefeRaumname(name) {
+  if (typeof name !== "string") return null;
+  const n = name.trim().replace(/\s+/g, " ");
+  if (!n || n.length > 24) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(n)) return null;
+  return n;
+}
 function zahl(wert, min, max) {
   return typeof wert === "number" && Number.isFinite(wert) && wert >= min && wert <= max;
 }
@@ -526,6 +535,15 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           if (teamGroessen(raum)[n.team] >= MAX_PRO_TEAM) return fehler(ws, "Dieses Team ist voll (6).");
           du.team = n.team; du.art = n.team;
           raumAnClients(raum);
+          break;
+        }
+        case "raumname": {
+          if (!master) return fehler(ws, "Nur der Raummaster darf den Raum umbenennen.");
+          const neu = pruefeRaumname(n.name);
+          if (!neu) return fehler(ws, "Raumname: 1–24 Zeichen.");
+          raum.name = neu;
+          raumAnClients(raum);
+          pusheRaeume();
           break;
         }
         case "einstellungen": {
