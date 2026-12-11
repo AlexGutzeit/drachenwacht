@@ -1,0 +1,228 @@
+// steuerung.js – Tastatur, Maus und Touch -> einheitliche Eingabe.
+// Form: { nicken: -1..1, kurve: -1..1, rolle: -1|0|1, boost: bool, spucken: bool,
+//         looping: bool }
+// Pause (P/Esc) und Zeigersperre werden über Callbacks gemeldet.
+
+export function istTouchGeraet() {
+  return ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+}
+
+export function erzeugeSteuerung({ onPause, aufZeigersperre } = {}) {
+  const eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false, looping: false };
+  const tasten = new Set();
+  const touch = { knueppelNicken: 0, knueppelKurve: 0, boost: false, spucken: false, rolle: 0, looping: false };
+  let mausAktiv = false;
+  let ueberschreibung = null;   // feste Eingabe über die Prüfschnittstelle
+  let flugzeug = false;         // Höhensteuerung wie Flugzeug (Knüppel ziehen = steigen)
+  // Schubhebel (Testflug): Wert 0..1 bleibt stehen; Touch-Hebel rechts, Umschalt/Strg/Mausrad am Rechner
+  let schubAn = false, schub = 0.8, letzteSchubZeit = performance.now();
+  const SCHUB_SCHWEBEN = 0.15, SCHUB_BOOST = 0.88;
+
+  // Rollen-Wunsch wird zwischengespeichert, damit ein sehr kurzer Tap nicht
+  // zwischen zwei Simulationsschritten verloren geht. Die Flugphysik meldet
+  // über rolleGeloest, dass sie den Wunsch übernommen hat -> dann verwerfen.
+  let rollePuffer = 0;          // -1 | 0 | 1
+  let rollePufferBis = 0;       // performance.now() in ms
+  function fordereRolle(r) { rollePuffer = r; rollePufferBis = performance.now() + 500; }
+  function verbraucheRollePuffer() { rollePuffer = 0; rollePufferBis = 0; }
+
+  // Looping-Wunsch analog zur Rolle (die Flanke erkennt flug.js)
+  let loopingPuffer = false;
+  let loopingPufferBis = 0;
+  function fordereLooping() { loopingPuffer = true; loopingPufferBis = performance.now() + 500; }
+  function verbraucheLoopingPuffer() { loopingPuffer = false; loopingPufferBis = 0; }
+
+  const leinwand = document.getElementById("spielfeld");
+
+  // ---------------------------------------------------------------- Tastatur
+  const relevant = new Set(["KeyW", "KeyS", "KeyA", "KeyD",
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "KeyQ", "KeyE", "KeyR", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
+
+  window.addEventListener("keydown", (e) => {
+    if (relevant.has(e.code)) {
+      if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+      if ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat) fordereRolle(e.code === "KeyQ" ? -1 : 1);
+      if (e.code === "KeyR" && !e.repeat) fordereLooping();
+      if (e.code === "KeyP") { onPause && onPause(); return; }
+      if (e.code === "Escape") {
+        if (mausAktiv) { beendeZeigersperre(); return; }
+        onPause && onPause(); return;
+      }
+      tasten.add(e.code);
+    }
+  });
+  window.addEventListener("keyup", (e) => tasten.delete(e.code));
+  window.addEventListener("keydown", (e) => { if (schubAn && (e.code === "ControlLeft" || e.code === "ControlRight")) tasten.add(e.code); });
+  window.addEventListener("wheel", (e) => { if (schubAn) setzeSchub(schub - Math.sign(e.deltaY) * 0.05); }, { passive: true });
+  window.addEventListener("blur", () => tasten.clear());
+
+  // ---------------------------------------------------------------- Maus (optional)
+  let zeigersperreBis = 0;     // kurz nach Sperre-Signal Clicks ignoriern
+  let maustasteSpucken = false; // linke Maustaste halten (mit Zeigersperre)
+  leinwand.addEventListener("mousedown", (e) => {
+    if (!mausAktiv) return;
+    if (e.button === 0) maustasteSpucken = true;
+    if (e.button === 2) fordereLooping();   // Rechtsklick = Looping
+  });
+  // Rechtsklick-Menü unterdrücken (sonst stört es bei Zeigersperre)
+  leinwand.addEventListener("contextmenu", (e) => e.preventDefault());
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 0) maustasteSpucken = false;
+  });
+  leinwand.addEventListener("click", () => {
+    if (performance.now() < zeigersperreBis) return;   // Release-Click ignorieren
+    if (!mausAktiv && !istTouchGeraet()) {
+      zeigersperreBis = performance.now() + 400;
+      leinwand.requestPointerLock?.();
+    }
+  });
+  document.addEventListener("pointerlockchange", () => {
+    mausAktiv = document.pointerLockElement === leinwand;
+    if (mausAktiv) zeigersperreBis = performance.now() + 400;
+    aufZeigersperre && aufZeigersperre(mausAktiv);
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!mausAktiv) return;
+    // Mausbewegung setzt Ziel-Nicken/-Kurve, klingen langsam ab
+    eingabe.kurve = THREE_Klammer(-e.movementX / 260);
+    eingabe.nicken = THREE_Klammer(-e.movementY / 260); // Maus hoch = hoch nicken
+  });
+
+  function THREE_Klammer(v) { return Math.max(-1, Math.min(1, v)); }
+
+  function beendeZeigersperre() { document.exitPointerLock?.(); }
+
+  // ---------------------------------------------------------------- Touch
+  const touchUi = document.getElementById("touch-ui");
+  const knueppelBasis = document.getElementById("knueppel-basis");
+  const knueppelGriff = document.getElementById("knueppel-griff");
+
+  if (istTouchGeraet()) { touchUi.style.display = "block"; document.body.classList.add("touch"); }
+
+  // Steuerknüppel (Linke Hand) – Mehrfingerfähig über Pointer-IDs
+  let knueppelZeiger = null;
+  function knueppelStart(e) {
+    knueppelZeiger = e.pointerId;
+    knueppelBasis.setPointerCapture(e.pointerId);
+    knueppelBewege(e);
+  }
+  function knueppelBewege(e) {
+    if (e.pointerId !== knueppelZeiger) return;
+    const rect = knueppelBasis.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    let dx = (e.clientX - cx) / (rect.width / 2);
+    let dy = (e.clientY - cy) / (rect.height / 2);
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    touch.knueppelKurve = THREE_Klammer(-dx); // links = +1 wie Tastatur/Maus
+    touch.knueppelNicken = THREE_Klammer(-dy);
+    knueppelGriff.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
+  }
+  function knueppelEnde(e) {
+    if (e.pointerId !== knueppelZeiger) return;
+    knueppelZeiger = null;
+    touch.knueppelKurve = 0; touch.knueppelNicken = 0;
+    knueppelGriff.style.transform = "translate(-50%, -50%)";
+  }
+  knueppelBasis.addEventListener("pointerdown", knueppelStart);
+  knueppelBasis.addEventListener("pointermove", knueppelBewege);
+  knueppelBasis.addEventListener("pointerup", knueppelEnde);
+  knueppelBasis.addEventListener("pointercancel", knueppelEnde);
+
+  // Rechte Hand: Knöpfe
+  function bindeKnopf(id, setze) {
+    const el = document.getElementById(id);
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); el.classList.add("aktiv"); setze(true, e); });
+    const lose = (e) => { el.classList.remove("aktiv"); setze(false, e); };
+    el.addEventListener("pointerup", lose);
+    el.addEventListener("pointercancel", lose);
+    el.addEventListener("pointerleave", lose);
+  }
+  bindeKnopf("knopf-boost", (an) => { touch.boost = an; });
+
+  // Schubhebel: Ziehen setzt den Wert, er bleibt nach dem Loslassen stehen (kein Zurückfedern)
+  const hebel = document.getElementById("schubhebel"), hebelGriff = document.getElementById("schub-griff");
+  let hebelZeiger = null;
+  function hebelSetzeAus(e) {
+    const r = hebel.getBoundingClientRect();
+    setzeSchub(1 - (e.clientY - r.top - 18) / (r.height - 36));
+  }
+  if (hebel) {
+    hebel.addEventListener("pointerdown", (e) => { e.preventDefault(); hebelZeiger = e.pointerId; hebel.setPointerCapture(e.pointerId); hebelSetzeAus(e); });
+    hebel.addEventListener("pointermove", (e) => { if (e.pointerId === hebelZeiger) hebelSetzeAus(e); });
+    const los = (e) => { if (e.pointerId === hebelZeiger) hebelZeiger = null; };
+    hebel.addEventListener("pointerup", los); hebel.addEventListener("pointercancel", los);
+  }
+  function setzeSchub(v) {
+    schub = Math.max(0, Math.min(1, v));
+    if (hebelGriff) hebelGriff.style.bottom = `calc(${(schub * 100).toFixed(1)}% - ${(schub * 36).toFixed(1)}px)`;
+    if (hebel) hebel.dataset.bereich = schub < SCHUB_SCHWEBEN ? "schweben" : schub >= SCHUB_BOOST ? "boost" : "normal";
+  }
+  function setzeSchubhebel(an) {
+    schubAn = !!an;
+    document.body.classList.toggle("schubhebel", schubAn);
+    setzeSchub(schub);
+  }
+  bindeKnopf("knopf-spucken", (an) => { touch.spucken = an; });
+  bindeKnopf("knopf-rolle-l", (an) => { touch.rolle = an ? -1 : 0; if (an) fordereRolle(-1); });
+  bindeKnopf("knopf-rolle-r", (an) => { touch.rolle = an ? 1 : 0; if (an) fordereRolle(1); });
+  bindeKnopf("knopf-looping", (an) => { touch.looping = an; if (an) fordereLooping(); });
+  bindeKnopf("knopf-pause", (an) => { if (an && onPause) onPause(); });   // Handy: Pause (wie P/Esc)
+
+  // Hochformat-Hinweis (Spiel bleibt bedienbar)
+  const hinweis = document.getElementById("hochformat-hinweis");
+  function pruefeAusrichtung() {
+    const hoch = window.innerHeight > window.innerWidth && istTouchGeraet();
+    hinweis.style.display = hoch ? "flex" : "none";
+  }
+  pruefeAusrichtung();
+  window.addEventListener("resize", pruefeAusrichtung);
+  hinweis.addEventListener("click", () => { hinweis.style.display = "none"; });
+
+  // ---------------------------------------------------------------- Aggregation
+  function aktuelleEingabe() {
+    if (ueberschreibung) return ueberschreibung;
+
+    let nicken = 0, kurve = 0, rolle = 0;
+    if (tasten.has("KeyW") || tasten.has("ArrowUp")) nicken += 1;
+    if (tasten.has("KeyS") || tasten.has("ArrowDown")) nicken -= 1;
+    if (tasten.has("KeyA") || tasten.has("ArrowLeft")) kurve += 1;
+    if (tasten.has("KeyD") || tasten.has("ArrowRight")) kurve -= 1;
+    if (tasten.has("KeyQ")) rolle -= 1;
+    if (tasten.has("KeyE")) rolle += 1;
+    if (rolle === 0) rolle = touch.rolle;
+    if (rolle === 0 && rollePuffer !== 0 && performance.now() < rollePufferBis) rolle = rollePuffer;
+    const nickRoh = nicken + touch.knueppelNicken + (mausAktiv ? eingabe.nicken : 0);
+    const looping = tasten.has("KeyR") || touch.looping ||
+      (loopingPuffer && performance.now() < loopingPufferBis);
+
+    // Schubhebel per Tastatur: Umschalt schiebt vor, Strg zieht zurück (Hebel bleibt stehen)
+    const jetzt = performance.now(), dtS = Math.min(0.1, (jetzt - letzteSchubZeit) / 1000); letzteSchubZeit = jetzt;
+    if (schubAn) {
+      if (tasten.has("ShiftLeft") || tasten.has("ShiftRight")) setzeSchub(schub + dtS * 0.7);
+      if (tasten.has("ControlLeft") || tasten.has("ControlRight")) setzeSchub(schub - dtS * 0.7);
+    }
+    return {
+      // Nicken: +"hoch". Tastatur W = hoch (+1). Mausbewegung relativ: Maus oben = runter.
+      // "Flugzeug" kehrt Tastatur, Knüppel und Maus um (Knüppel ziehen = steigen).
+      nicken: THREE_Klammer(flugzeug ? -nickRoh : nickRoh),
+      kurve: THREE_Klammer(kurve + touch.knueppelKurve + (mausAktiv ? eingabe.kurve : 0)),
+      rolle,
+      boost: schubAn ? false : (tasten.has("ShiftLeft") || tasten.has("ShiftRight") || touch.boost),
+      ...(schubAn ? { schub } : {}),
+      spucken: tasten.has("Space") || touch.spucken || maustasteSpucken,
+      looping,
+    };
+  }
+
+  function setzeUeberschreibung(obj) { ueberschreibung = obj ? { ...obj } : null; }
+  function setzeFlugzeug(an) { flugzeug = !!an; }
+  function holeFlugzeug() { return flugzeug; }
+
+  return {
+    aktuelleEingabe, setzeUeberschreibung, istTouch: istTouchGeraet(),
+    verbraucheRollePuffer, verbraucheLoopingPuffer, setzeFlugzeug, holeFlugzeug,
+    setzeSchubhebel, setzeSchub, holeSchub: () => schub, schubhebelAn: () => schubAn,
+  };
+}

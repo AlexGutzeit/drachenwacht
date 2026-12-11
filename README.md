@@ -1,0 +1,171 @@
+# 🐉 Drachenwacht
+
+Drachen über einer mittelalterlichen Stadt: **Feuerdrachen wollen sie niederbrennen, Wasserdrachen wollen sie retten.**
+Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein gegen KI-Drachen oder mit Freunden.
+
+- **Drei Spielmodi mit je einem klaren Ziel.** Kampf um die Stadt, Team-Death-Match und Goldenes Ei
+- **Drei gegen drei.** Allein mit zwei KI-Gefährten, im Mehrspieler füllen Bots die Teams auf
+- **Mehrspieler mit Server.** Ein kleiner Node-Server rechnet die gemeinsame Welt, die Browser zeichnen und steuern
+- **Läuft auch ohne Server.** Der Einzelspieler braucht nur einen statischen Webserver
+- **Ausgeglichen.** Beide Strahlen wirken gleich (nur die Flugbahn ist gespiegelt), je Modus über viele Runden KI gegen KI abgestimmt
+
+> Lizenz: [MIT](LICENSE). Modelle und Bibliothek siehe [Danksagung](#-lizenz-und-danksagung).
+
+![Wasserdrache löscht über der brennenden Stadt](bilder/flug.png)
+
+---
+
+## Inhalt
+
+- [🎯 Spielen](#-spielen)
+  - [Spielmodi](#spielmodi) · [Bedienung](#bedienung) · [Waffen und Gefahren](#waffen-und-gefahren) ·
+    [👥 Mit Freunden](#-mit-freunden)
+- [🧱 Aufbau](#-aufbau)
+- [🚀 Selbst betreiben](#-selbst-betreiben)
+  - [Nur das Spiel](#nur-das-spiel) · [Mit Mehrspieler](#mit-mehrspieler) · [Einstellungen](#einstellungen-env-variablen)
+- [🧪 Prüfen](#-prüfen)
+- [📄 Lizenz und Danksagung](#-lizenz-und-danksagung)
+
+---
+
+## 🎯 Spielen
+
+![Startbildschirm](bilder/start.png)
+
+### Spielmodi
+
+| Modus | Ziel | Ende |
+|---|---|---|
+| **Kampf um die Stadt** | Nur die Stadt zählt. Wasser löscht, Feuer zündet an. | Fällt die Stadt unter 20 %, gewinnt Feuer sofort; sonst entscheidet am Ende: ab 50 % Wasser, darunter Feuer |
+| **Team-Death-Match** | Nur Abschüsse zählen. | Wer zuerst das Ziel (Standard 20) erreicht oder nach 10 min mehr hat; bei Gleichstand Verlängerung – der nächste Abschuss gewinnt (höchstens 2 min) |
+| **Goldenes Ei** | Nur abgelieferte Eier zählen. Das Ei liegt auf dem Marktplatz und muss ins eigene Nest. | Wer abliefert, gewinnt die Runde; ohne Ablieferung unentschieden. Wird das Ei bei Zeitablauf getragen, läuft die Runde weiter, bis es ankommt oder fällt. Gewonnene Runden 1–9 (Standard 3) |
+
+Abschüsse, Tode, gelöschte und entzündete Häuser stehen in jedem Modus in der Wertung. Stirbt ein Drache an einer
+Gefahr (Flammen, See, Dampf, Tornado), zählt der Abschuss für den Gegner, der ihn in den letzten 5 s getroffen hat –
+bzw. für das Team des Tornados.
+
+### Bedienung
+
+| | Tastatur/Maus | Touch |
+|---|---|---|
+| Nicken / Kurve | W/S oder ↑/↓ · A/D oder ←/→ | linker Knüppel |
+| Schubhebel (Schweben … Boost) | Umschalt / Strg / Mausrad | Hebel rechts (bleibt stehen) |
+| Spucken | Leertaste | Knopf „Spucken“ |
+| Rolle / Looping | Q/E · R | Knöpfe |
+| Pause | P / Esc | ❚❚ |
+
+Heilen und Auftanken geht nur an der großen Quelle des eigenen Teams: Wasser am See, Feuer über dem Lavafeld. Wasser
+füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennenden Häusern.
+
+### Waffen und Gefahren
+
+- **Strahlen:** gleiche Streuung, gleiches Tempo, gleiche Reichweite. Wasser sinkt leicht, Feuer steigt genauso leicht.
+- **Tornado:** Kreist mindestens die Hälfte eines Teams etwa 10 s gleichsinnig über der eigenen Quelle, zieht ein
+  Tornado quer durch die Stadt. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
+  und schleudert dich hinaus.
+- **Katapult (Feuer):** neben der Feuerhöhle, setzt im Umkreis alles in Brand. Ein Wasserdrache kann den Feuerball
+  abfangen – er stirbt dabei, aber die Stadt bleibt verschont.
+- **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden, Feuerdrachen im Dampf.
+
+### 👥 Mit Freunden
+
+![Raum aus Sicht des Raummasters](bilder/raum.png)
+
+- „Mit Freunden“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
+  (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage).
+- Der Raummaster stellt Modus, Rundenlänge, Schwierigkeit und **Bots** ein: keine (auch ungleiche Teams), gleich viele
+  oder gleich viele + N; Teams mit Bots haben mindestens 3 Drachen, höchstens 6.
+- **Verbindung weg:** Der Drache fliegt heim (auf dem Rückflug angreifbar, im Nest sicher); nach 15 s übernimmt ein
+  Bot – im Raum abschaltbar. Wer zurückkommt (Seite neu laden oder Netz wieder da), übernimmt seinen Drachen wieder.
+- **Nach der Runde** sieht jeder die Wertung und geht mit „Zurück in den Raum“ zurück, wann er will. Startet der
+  Raummaster, sind alle dabei. Chat im Raum und auf dem Endbildschirm.
+
+---
+
+## 🧱 Aufbau
+
+```
+spiel/            das Spiel (statisch: index.html + ES-Module, keine Bauschritte)
+  js/kern.js      Spielkern: Welt, Stadt, Drachen, KI, Kampf, Tornado, Katapult, Ei, Runden – ohne Darstellung
+  js/main.js      Darstellung, Kamera, Steuerung, HUD, Ton; Einzelspieler rechnet den Kern im Browser
+  js/netz.js      Mehrspieler-Client: Verbindung, Zustand übernehmen, Interpolation (~100 ms)
+  js/strahl-werte.js  gemeinsame Werte beider Strahlen
+  vendor/         three.js
+  modelle/        glTF-Modelle (mit Lizenzdateien)
+server/
+  spielserver.mjs Räume, Anfragen, Chat, Wiederverbinden (WebSocket über das Paket ws)
+  raum-worker.mjs ein Worker je Raum: rechnet denselben Spielkern mit 60 Hz, sendet 20× pro Sekunde den Zustand
+  umgebung.mjs    kleine Browser-Attrappe, damit die Spielmodule in Node laufen
+  sim.mjs         eine KI-Runde ohne Browser durchrechnen (Messwerte)
+  PROTOKOLL.md    Nachrichten zwischen Browser und Server
+tests/server.mjs  Server-Test (Räume, Anfragen, Bots, Wiederverbinden, Chat, Eingabeprüfung)
+dienst/           Beispiele für systemd und Caddy
+```
+
+Im Mehrspieler rechnet der **Server** die Welt (Häuser, Feuer, Treffer, Bots, Wertung). Jeder Browser steuert und
+rechnet nur den eigenen Drachen und meldet dessen Lage; die anderen Drachen werden geglättet dargestellt.
+
+---
+
+## 🚀 Selbst betreiben
+
+### Nur das Spiel
+
+Den Ordner `spiel/` über einen beliebigen statischen Webserver ausliefern, zum Beispiel:
+
+```sh
+cd spiel && python3 -m http.server 8000
+# dann http://localhost:8000/ öffnen
+```
+
+### Mit Mehrspieler
+
+Voraussetzung: **Node.js ≥ 20**.
+
+```sh
+cd server
+npm install          # nur das Paket ws
+PORT=8790 node spielserver.mjs
+```
+
+Der Browser verbindet sich standardmäßig mit `wss://<host><Pfad des Spiels>ws` – liegt das Spiel unter
+`https://spiele.example.org/drachenwacht/`, also mit `wss://spiele.example.org/drachenwacht/ws`. Ein Reverse-Proxy
+leitet diesen Pfad an den Server (Pfad `/ws`) weiter, siehe [`dienst/Caddyfile.beispiel`](dienst/Caddyfile.beispiel)
+und [`dienst/drachenwacht-server.service.beispiel`](dienst/drachenwacht-server.service.beispiel). Zum Ausprobieren
+lässt sich die Adresse überschreiben: `index.html?server=ws://127.0.0.1:8790/ws`.
+
+Speicher: ein laufender Raum braucht etwa 200–300 MB, ein Rechenschritt auf einem älteren Mini-PC (i5-4200U) rund 8 ms.
+
+### Einstellungen (env-Variablen)
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `PORT` | 8790 | Port des Servers |
+| `HOST` | 127.0.0.1 | Adresse, auf der er lauscht |
+| `DW_MAX_RAEUME` | 2 | höchstens so viele Räume gleichzeitig (je ein Worker) |
+| `DW_LEERZEIT` | 60 | s, bis ein leerer Raum ohne laufende Runde schließt |
+| `DW_LEERZEIT_RUNDE` | 120 | s, bis ein Raum schließt, dessen Spieler während der Runde alle weg sind |
+| `DW_BOTZEIT` | 15 | s nach einem Verbindungsabbruch, bis ein Bot übernimmt |
+
+---
+
+## 🧪 Prüfen
+
+```sh
+cd server && npm install && cd ..
+node tests/server.mjs                                  # Server-Test (startet einen eigenen Server)
+node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten
+```
+
+---
+
+## 📄 Lizenz und Danksagung
+
+Code: [MIT](LICENSE).
+
+- **Drachenmodell:** „Dragon Flying Cycle“ (https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710)
+  von RedCoreTimber (https://sketchfab.com/RedCoreTimber), lizenziert unter
+  [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Der Feuerdrache ist umgefärbt.
+- **Häuser:** Kenney (www.kenney.nl), CC0 · **Mauer und Türme:** KayKit Medieval Builder Pack von Kay Lousberg
+  (www.kaylousberg.com), CC0 · **Natur:** Quaternius (quaternius.com), CC0 – Lizenzdateien in `spiel/modelle/`.
+- **three.js:** © three.js authors, MIT.

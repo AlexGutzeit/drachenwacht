@@ -1,0 +1,162 @@
+// tornado-modell.js – Aussehen des Wasser- bzw. Feuertornados (Logik: tornado.js).
+// baueTornado(art: "wasser"|"feuer") → { gruppe, setzeKraft(0..1), aktualisiere(dt), radiusBoden(), hoehe() }
+//   Gruppe: Ursprung am Boden in der Tornadomitte; die Logik setzt position (y = Gelände) und ruft aktualisiere(dt).
+//   Kraft 0..1 steuert Höhe (bis ~70 m), Breite (Bodenradius bis ~14 m) und Deckkraft; Wirkradius = radiusBoden().
+// Aufbau: zwei ineinander drehende, nach oben weiter werdende Trichter (Shader mit wandernden Wirbelbändern),
+// ein flacher Wirbelring am Boden und ein Lichtschein beim Feuertornado.
+
+import * as THREE from "three";
+import { spur } from "./spur.js";
+
+// Partikel (main.js setzt sie einmal): Funken/Rauch bzw. Gischt/Nebel um den Trichter – nur Optik, ohne Kollision
+let PARTIKEL = null;
+export function setzeTornadoPartikel(p) { PARTIKEL = p; }
+const FUNKEN_RATE = 60, RAUCH_RATE = 6, GISCHT_RATE = 90, NEBEL_RATE = 9;   // je s bei voller Kraft
+
+const H_MAX = 70, R_BODEN_MAX = 14;
+
+const VERTEX = `
+varying vec2 vUv;
+varying float vRand;
+#include <fog_pars_vertex>
+uniform float uZeit;
+uniform float uWackel;
+void main() {
+  vUv = uv;
+  vec3 p = position;
+  // Trichter schlängelt sich leicht (oben mehr als unten)
+  float h = uv.y;
+  p.x += sin(uZeit * 0.9 + h * 3.2) * uWackel * h * h;
+  p.z += cos(uZeit * 0.7 + h * 2.6) * uWackel * h * h;
+  vec3 n = normalize(normalMatrix * normal);
+  vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+  vRand = 1.0 - abs(dot(n, normalize(-mvPosition.xyz)));   // Silhouette heller/dichter
+  gl_Position = projectionMatrix * mvPosition;
+#include <fog_vertex>
+}`;
+
+const FRAGMENT = `
+uniform float uZeit;
+uniform float uDreh;
+uniform float uDeck;
+uniform vec3 uHell;
+uniform vec3 uDunkel;
+varying vec2 vUv;
+varying float vRand;
+#include <fog_pars_fragment>
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float rausch(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
+void main() {
+  // schräg nach oben laufende Wirbelbänder (u wickelt um den Trichter)
+  vec2 q = vec2(vUv.x * 6.0 + vUv.y * 3.0 - uZeit * uDreh, vUv.y * 5.0 - uZeit * 0.6);
+  float n = rausch(q) * 0.6 + rausch(q * 2.3 + 7.0) * 0.4;
+  float band = smoothstep(0.35, 0.75, n);
+  float unten = smoothstep(0.0, 0.08, vUv.y), oben = 1.0 - smoothstep(0.75, 1.0, vUv.y);
+  float a = band * unten * oben * (0.35 + 0.65 * vRand) * uDeck;
+  vec3 farbe = mix(uDunkel, uHell, band * (0.5 + 0.5 * vRand));
+  gl_FragColor = vec4(farbe, a);
+#include <fog_fragment>
+}`;
+
+export function baueTornado(art = "wasser") {
+  const feuer = art === "feuer";
+  const gruppe = new THREE.Group();
+  const schichten = [];
+  const hell = new THREE.Color(feuer ? 0xffb43c : 0xe8f6ff), dunkel = new THREE.Color(feuer ? 0xa82a08 : 0x2f6f9c);
+  for (const [rOben, rUnten, dreh, deck] of [[1.0, 0.18, 1.6, feuer ? 1.0 : 0.9], [1.25, 0.28, -1.1, feuer ? 0.75 : 0.55]]) {
+    // Einheits-Trichter (Höhe 1), skaliert über setzeKraft
+    const geo = new THREE.CylinderGeometry(rOben, rUnten, 1, 40, 24, true);
+    geo.translate(0, 0.5, 0);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+        uZeit: { value: Math.random() * 10 }, uDreh: { value: dreh }, uDeck: { value: deck }, uWackel: { value: 0.12 },
+        uHell: { value: hell }, uDunkel: { value: dunkel } }]),
+      vertexShader: VERTEX, fragmentShader: FRAGMENT, fog: true,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,   // normal gemischt: additiv verschwand Feuer im Tageslicht
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.userData.deck = deck;
+    gruppe.add(m); schichten.push(m);
+  }
+  // Wirbelring am Boden (aufgewirbelte Gischt bzw. Glut)
+  const ringMat = new THREE.MeshBasicMaterial({ color: feuer ? 0xff7a20 : 0xcfeeff, transparent: true, opacity: 0.35,
+    depthWrite: false, side: THREE.DoubleSide, blending: feuer ? THREE.AdditiveBlending : THREE.NormalBlending });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 1.0, 40, 1), ringMat);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.4;
+  gruppe.add(ring);
+  let licht = null;
+  if (feuer) { licht = new THREE.PointLight(0xff6a20, 0, 120, 1.6); licht.position.y = 15; gruppe.add(licht); }
+
+  let kraft = 1, zeit = 0, letzteSpur = null;
+  const rest = [0, 0];
+  // Anzahl für diese Bildzeit (Bruchteile werden mitgenommen)
+  function anzahl(k, rate, dt) { rest[k] += rate * kraft * dt; const n = Math.floor(rest[k]); rest[k] -= n; return n; }
+  function partikelErzeugen(dt) {
+    if (!PARTIKEL || !gruppe.parent) return;
+    const p = gruppe.position, rb = radiusBoden(), h = hoehe(), dreh = feuer ? 1 : -1;
+    // Punkt auf dem Trichtermantel in Höhe t (0..1) mit Wirbelgeschwindigkeit (tangential + aufwärts)
+    const mantel = (t, w, aussen) => {
+      const r = rb * (0.35 + 2.0 * t) * aussen, c = Math.cos(w), sn = Math.sin(w), v = 9 + 10 * t;
+      return { x: p.x + c * r, y: p.y + t * h, z: p.z + sn * r, vx: -sn * v * dreh + c * 2, vz: c * v * dreh + sn * 2 };
+    };
+    if (feuer) {
+      for (let i = anzahl(0, FUNKEN_RATE, dt); i > 0; i--) {
+        const m = mantel(Math.pow(Math.random(), 1.6) * 0.8, Math.random() * 6.283, 0.8 + Math.random() * 0.4);
+        PARTIKEL.feuer.spawn({ ...m, vy: 6 + Math.random() * 8, groesse: 0.5 + Math.random() * 0.9, grow: 0,
+          leben: 0.8 + Math.random() * 1.0, r: 1, g: 0.75, b: 0.3, r1: 1, g1: 0.3, b1: 0.05, deckkraft: 0.9,
+          fadeStart: 0.4, ohneKollision: true });
+      }
+      for (let i = anzahl(1, RAUCH_RATE, dt); i > 0; i--) {
+        const m = mantel(0.75 + Math.random() * 0.25, Math.random() * 6.283, 0.9);
+        PARTIKEL.dampf.spawn({ ...m, vy: 2 + Math.random() * 2, groesse: 5 + Math.random() * 4, grow: 3,
+          leben: 4 + Math.random() * 2, r: 0.26, g: 0.24, b: 0.23, r1: 0.5, g1: 0.5, b1: 0.52, deckkraft: 0.28,
+          fadeStart: 0.3, ohneKollision: true });
+      }
+    } else {
+      for (let i = anzahl(0, GISCHT_RATE, dt); i > 0; i--) {
+        const m = mantel(Math.random() * 0.12, Math.random() * 6.283, 0.9 + Math.random() * 0.5);
+        PARTIKEL.gischt.spawn({ ...m, vy: 5 + Math.random() * 9, groesse: 0.6 + Math.random() * 0.7, grow: 0.8,
+          leben: 1.0 + Math.random() * 0.8, r: 0.9, g: 0.96, b: 1, deckkraft: 0.8, fadeStart: 0.5, ohneKollision: true });
+      }
+      for (let i = anzahl(1, NEBEL_RATE, dt); i > 0; i--) {
+        const m = mantel(Math.random() * 0.15, Math.random() * 6.283, 1.1);
+        PARTIKEL.dampf.spawn({ ...m, vy: 1 + Math.random() * 2, groesse: 5 + Math.random() * 4, grow: 2.5,
+          leben: 2.5 + Math.random() * 1.5, r: 0.9, g: 0.94, b: 0.98, deckkraft: 0.42, fadeStart: 0.3, ohneKollision: true });
+      }
+    }
+  }
+  const radiusBoden = () => 5 + (R_BODEN_MAX - 5) * kraft;
+  const hoehe = () => 25 + (H_MAX - 25) * kraft;
+  function setzeKraft(k) {
+    kraft = Math.max(0, Math.min(1, k));
+    const h = hoehe(), r = radiusBoden() * 2.6;     // Trichter oben breiter als der Wirkradius am Boden
+    for (const m of schichten) { m.scale.set(r, h, r); m.material.uniforms.uDeck.value = m.userData.deck * (0.35 + 0.65 * kraft); }
+    ring.scale.setScalar(radiusBoden() * 1.4);
+    ringMat.opacity = 0.15 + 0.25 * kraft;
+  }
+  setzeKraft(1);
+  function aktualisiere(dt) {
+    zeit += dt;
+    for (const m of schichten) m.material.uniforms.uZeit.value += dt;
+    ring.rotation.z += dt * (feuer ? 2.2 : 1.8);
+    if (licht) licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft;
+    partikelErzeugen(dt);
+    // Brandschneise bzw. nasse Spur am Boden (spur.js)
+    // (große Sprünge, z. B. Ruckler: Zwischenstücke mitmalen, damit die Spur keine Lücken hat)
+    if (gruppe.parent) {
+      const x = gruppe.position.x, z = gruppe.position.z, r = radiusBoden();
+      const d = letzteSpur ? Math.hypot(x - letzteSpur.x, z - letzteSpur.z) : 0;
+      const n = d > 150 ? 1 : Math.max(1, Math.ceil(d / (r * 0.5)));   // > 150 m = neu gesetzt, nicht verbinden
+      for (let i = 1; i <= n; i++) {
+        const t = n === 1 ? 1 : i / n;
+        spur.male(art, letzteSpur && n > 1 ? letzteSpur.x + (x - letzteSpur.x) * t : x,
+          letzteSpur && n > 1 ? letzteSpur.z + (z - letzteSpur.z) * t : z, r, kraft);
+      }
+      letzteSpur = { x, z };
+    }
+  }
+  return { gruppe, setzeKraft, aktualisiere, radiusBoden, hoehe };
+}

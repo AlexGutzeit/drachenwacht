@@ -1,0 +1,538 @@
+// mehrspieler-menue.js – Etappe 6b4: „Mit Freunden" – Raumliste + Anfragen
+// (kein Raum-Code mehr, Alex 10.12.), Raum-Bildschirm (Raummaster nimmt an/
+// lehnt ab/entfernt, Teamwahl, Einstellungen, Los!).
+// Gleicher Stil wie das Einstellungsmenü (Liste statt Raster), auf dem Handy
+// quer UND hoch bedienbar. Der Netzwerk-Teil liegt in netz.js; diese Datei ist
+// nur Oberfläche + Raum-Logik.
+import { serverUrl, vergissWieder } from "./netz.js";
+//
+// Rückwärts an main.js: beiLos(n), beiEreignis(e), beiZustand(daten),
+// beiVerbindungVerloren().
+
+const MODI = [
+  { wert: "stadt", text: "Kampf um die Stadt" },
+  { wert: "tdm", text: "Team-Death-Match" },
+  { wert: "ei", text: "Goldenes Ei" },
+];
+const MODUS_KURZ = { stadt: "Stadt", tdm: "TDM", ei: "Goldenes Ei" };
+const DAUERN = [5, 10, 15, 20, 30];
+const TDM_ZIELE = [10, 20, 30];
+const EI_ZIELE = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const SCHWIERIGKEITEN = ["leicht", "normal", "schwer"];
+const BOTS = [
+  { wert: "keine", text: "keine" },
+  { wert: "gleich", text: "gleich viele" },
+  { wert: "gleichPlus", text: "gleich viele +" },
+];
+
+function knopf(text, aktiv, klicke, zusatzKlasse) {
+  const b = document.createElement("button");
+  b.className = "wahl-knopf " + (zusatzKlasse || "");
+  b.textContent = text;
+  b.setAttribute("role", "switch");
+  b.setAttribute("aria-checked", aktiv ? "true" : "false");
+  if (aktiv) b.setAttribute("aria-pressed", "true");
+  if (klicke) b.addEventListener("click", klicke);
+  return b;
+}
+
+export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand, beiVerbindungVerloren }) {
+  const elMs = document.getElementById("mehrspieler-bildschirm");
+  const elRaum = document.getElementById("raum-bildschirm");
+  const elFehler = document.getElementById("ms-fehler");
+  const elName = document.getElementById("ms-name");
+  const elRaeume = document.getElementById("ms-raeume");
+  const elWarte = document.getElementById("ms-warte");
+  const elRaumName = document.getElementById("raum-name-text");
+  const elAnfragen = document.getElementById("raum-anfragen");
+  const elSpieler = document.getElementById("raum-spieler");
+  const elEinstellungen = document.getElementById("raum-einstellungen");
+  const elHinweis = document.getElementById("raum-hinweis");
+  const elStart = document.getElementById("raum-start");
+  const elVerlassen = document.getElementById("raum-verlassen");
+  const elZurueck = document.getElementById("ms-zurueck");
+  // Etappe 6c: Chat (Raum + Endbildschirm), „Letzte Wertung“, „Zurück in den Raum“
+  const elChatRaumListe = document.getElementById("raum-chat-liste");
+  const elChatRaumText = document.getElementById("raum-chat-text");
+  const elChatEndeListe = document.getElementById("ende-chat-liste");
+  const elChatEndeText = document.getElementById("ende-chat-text");
+  const elWertung = document.getElementById("raum-wertung");
+  const elWertungKnopf = document.getElementById("raum-wertung-knopf");
+
+  let raumDaten = null;     // letzte "raum"-Nachricht
+  let raumListe = [];       // letzte "raeume"-Nachricht
+  let warteAuf = null;      // {name, raum} – laufende Anfrage
+  let verbunden = false;
+  let seitStartSichtbar = false;
+  let endeSichtbar = false;   // Etappe 6c: Endbildschirm (Wertung) – Raum-Bilder nicht darüberlegen
+  let chatNachrichten = [];   // letzte Chat-Nachrichten dieses Raums
+
+  // Name merken (Browser)
+  elName.value = localStorage.getItem("dwName") || "";
+  elName.addEventListener("input", () => localStorage.setItem("dwName", elName.value.trim().slice(0, 16)));
+
+  function zeigeFehler(text) {
+    elFehler.textContent = text || "";
+    elFehler.hidden = !text;
+  }
+
+  function zeige(welcher) {
+    // Claude 10.12.: Raum/Raumliste schließen den Endbildschirm (er schien sonst dahinter durch, auch nach „Entfernen“)
+    if (welcher === "mehrspieler" || welcher === "raum") {
+      const ende = document.getElementById("ende-bildschirm");
+      if (ende) ende.hidden = true;
+      const hud = document.getElementById("hud");   // Lebens-/Stadtbalken nicht hinter dem Raum durchscheinen lassen
+      if (hud) hud.hidden = true;
+      endeSichtbar = false;
+    }
+    elMs.hidden = welcher !== "mehrspieler";
+    elRaum.hidden = welcher !== "raum";
+    document.getElementById("start-bildschirm").hidden = welcher !== null;
+    // Etappe 6b3: Schubhebel/Touch-Knöpfe hinter dem Menü verdecken – ausblenden
+    document.body.classList.toggle("ms-menue", welcher === "mehrspieler" || welcher === "raum");
+    if (welcher === "mehrspieler") {
+      zeigeFehler("");
+      // Etappe 6b4: frische Raumliste anfordern (ggf. erst verbinden)
+      ladeRaeumeListe();
+    }
+  }
+
+  /** Etappe 6b4: verbinden (falls nötig) und die Raumliste anfordern. */
+  async function ladeRaeumeListe() {
+    try {
+      if (!verbunden) {
+        await netz.verbinde(serverUrl());
+        verbunden = true;
+      }
+    } catch {
+      zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen.");
+      return;
+    }
+    netz.sende({ t: "liste" });
+  }
+
+  function name() {
+    const n = elName.value.trim().slice(0, 16);
+    if (!n) { zeigeFehler("Bitte einen Namen eingeben (1–16 Zeichen)."); return null; }
+    return n;
+  }
+
+  async function verbindeUndSende(nachricht) {
+    zeigeFehler("");
+    try {
+      if (!verbunden) {
+        zeigeFehler("Verbinde zum Spielserver …");
+        await netz.verbinde(serverUrl());
+        verbunden = true;
+      }
+    } catch {
+      zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen.");
+      return false;
+    }
+    netz.sende(nachricht);
+    return true;
+  }
+
+  // ------------------------------------------------------------ Lobby: Raumliste
+  elZurueck.addEventListener("click", () => zeige(null));
+  document.getElementById("ms-erstellen").addEventListener("click", async () => {
+    const n = name(); if (!n) return;
+    await verbindeUndSende({ t: "erstelle", name: n });
+  });
+
+  /** Raumliste zeichnen: Name, Spielerzahl/12, Modus + „Anfragen". */
+  function zeigeRaeumeListe() {
+    elRaeume.textContent = "";
+    if (warteAuf) return;                     // während der Anfrage: Warte-Hinweis
+    if (!raumListe.length) {
+      const p = document.createElement("p");
+      p.className = "ms-leer";
+      p.textContent = "Gerade ist kein offener Raum dabei – eröffne selbst einen, deine Freunde finden dich dann hier.";
+      elRaeume.appendChild(p);
+      return;
+    }
+    for (const r of raumListe) {
+      const zeile = document.createElement("div");
+      zeile.className = "einstellungs-zeile";
+      const span = document.createElement("span");
+      span.className = "einstellungs-text";
+      span.innerHTML = `<b></b><small></small>`;
+      span.querySelector("b").textContent = r.name;
+      span.querySelector("small").textContent =
+        `${r.spieler}/${r.max} Spieler · ${MODUS_KURZ[r.modus] || r.modus} · bei ${r.master}`;
+      zeile.appendChild(span);
+      const reihe = document.createElement("span");
+      reihe.className = "ms-knopf-reihe";
+      reihe.appendChild(knopf("Anfragen", false, async () => {
+        const n = name(); if (!n) return;
+        await verbindeUndSende({ t: "anfragen", raum: r.id, name: n });
+      }));
+      zeile.appendChild(reihe);
+      elRaeume.appendChild(zeile);
+    }
+  }
+
+  /** Warte-Anzeige („Warte auf <Master> …" + Zurück) ein/aus. */
+  function zeigeWarte(auf) {
+    warteAuf = auf;
+    elWarte.hidden = !auf;
+    elWarte.textContent = "";
+    elRaeume.hidden = !!auf;
+    if (!auf) { zeigeRaeumeListe(); return; }
+    const s = document.createElement("span");
+    s.textContent = `Warte auf ${auf.name} …  `;
+    elWarte.appendChild(s);
+    const b = document.createElement("button");
+    b.textContent = "Zurück";
+    b.addEventListener("click", () => {
+      netz.sende({ t: "anfrageZurueck" });
+      zeigeWarte(null);
+    });
+    elWarte.appendChild(b);
+  }
+
+  // ------------------------------------------------------------ Etappe 6c: Chat
+  /** Eine Chat-Nachricht (oder den Verlauf) in beide Listen schreiben –
+   *  Text IMMER als Text einsetzen (textContent), nie als HTML. */
+  function chatZeile(m) {
+    for (const liste of [elChatRaumListe, elChatEndeListe]) {
+      if (!liste) continue;
+      const z = document.createElement("div");
+      z.className = "chat-zeile";
+      const von = document.createElement("span");
+      von.className = "chat-von";
+      von.textContent = m.von;
+      z.appendChild(von);
+      z.appendChild(document.createTextNode(m.text));
+      liste.appendChild(z);
+      while (liste.childNodes.length > 50) liste.removeChild(liste.firstChild);
+      liste.scrollTop = liste.scrollHeight;
+    }
+  }
+  function chatZuruecksetzen(verlauf) {
+    chatNachrichten = verlauf || [];
+    for (const liste of [elChatRaumListe, elChatEndeListe]) if (liste) liste.textContent = "";
+    for (const m of chatNachrichten) chatZeile(m);
+  }
+  function chatSenden(eingabeFeld) {
+    const text = (eingabeFeld.value || "").trim().slice(0, 200);
+    if (!text) return;
+    eingabeFeld.value = "";
+    netz.sende({ t: "chat", text });
+  }
+  document.getElementById("raum-chat-senden").addEventListener("click", () => chatSenden(elChatRaumText));
+  document.getElementById("ende-chat-senden").addEventListener("click", () => chatSenden(elChatEndeText));
+  elChatRaumText.addEventListener("keydown", (e) => { if (e.key === "Enter") chatSenden(elChatRaumText); });
+  elChatEndeText.addEventListener("keydown", (e) => { if (e.key === "Enter") chatSenden(elChatEndeText); });
+
+  // ------------------------------------------------------------ Etappe 6c: Letzte Wertung
+  /** Die Wertung der letzten Runde als einfache Text-Tabelle zeigen
+   *  (gleiche Angaben wie Pause/Ende: Abschüsse, Tode, Häuser, Summen). */
+  elWertungKnopf.addEventListener("click", () => {
+    if (!elWertung.hidden) { elWertung.hidden = true; return; }
+    zeigeLetzteWertung(raumDaten && raumDaten.wertung);
+  });
+  function zeigeLetzteWertung(w) {
+    elWertung.textContent = "";
+    if (!w) { elWertung.hidden = false; elWertung.textContent = "Keine Wertung vorhanden."; return; }
+    const titel = document.createElement("b");
+    titel.textContent = (w.text || "Rundenende") + " – letzte Wertung";
+    elWertung.appendChild(titel);
+    if (w.wertung && Array.isArray(w.wertung.zeilen)) {
+      const t = document.createElement("table");
+      t.className = "wertung-tabelle";
+      const kopf = document.createElement("tr");
+      for (const sp of ["Drache", "Team", "Abschüsse", "Tode", "entzündet", "gelöscht"]) {
+        const th = document.createElement("th"); th.textContent = sp; kopf.appendChild(th);
+      }
+      t.appendChild(kopf);
+      for (const z of w.wertung.zeilen) {
+        const tr = document.createElement("tr");
+        for (const v of [z.name, z.team === "wasser" ? "Wasser" : "Feuer",
+            String(z.abschuesse), String(z.tode), String(z.entzuendet), String(z.geloescht)]) {
+          const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+        }
+        t.appendChild(tr);
+      }
+      elWertung.appendChild(t);
+      if (w.wertung.teamsummen) {
+        for (const team of ["wasser", "feuer"]) {
+          const s = w.wertung.teamsummen[team];
+          if (!s) continue;
+          const p = document.createElement("div");
+          p.textContent = `Summe ${team === "wasser" ? "Wasser" : "Feuer"}: ` +
+            `${s.abschuesse} Abschüsse · ${s.tode} Tode`;
+          elWertung.appendChild(p);
+        }
+      }
+    }
+    if (w.text) {
+      const p = document.createElement("div");
+      p.textContent = w.text;
+      elWertung.appendChild(p);
+    }
+    elWertung.hidden = false;
+  }
+
+  // ------------------------------------------------------------ Raum
+  elVerlassen.addEventListener("click", () => {
+    netz.sende({ t: "verlassen" });
+    raumDaten = null;
+    zeige(null);
+  });
+  elStart.addEventListener("click", () => netz.sende({ t: "start" }));
+
+  /** Einstellungen-Zeile: Text links, Wahl-Knöpfe rechts (Raummaster klickt). */
+  function einstellungsZeile(text, kleinText, wahl, aktivWert, werte) {
+    const zeile = document.createElement("div");
+    zeile.className = "einstellungs-zeile";
+    const span = document.createElement("span");
+    span.className = "einstellungs-text";
+    span.textContent = text;
+    if (kleinText) {
+      const k = document.createElement("small");
+      k.textContent = kleinText;
+      span.appendChild(k);
+    }
+    zeile.appendChild(span);
+    const reihe = document.createElement("span");
+    reihe.className = "einstellungs-knoepfe";
+    reihe.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end";
+    for (const w of werte) {
+      const wert = w.wert !== undefined ? w.wert : w;
+      const t = w.text !== undefined ? w.text : String(w);
+      const aktiv = wert === aktivWert;
+      reihe.appendChild(knopf(t, aktiv, raummaster() ? () => netz.sende(wahl(wert)) : null));
+    }
+    zeile.appendChild(reihe);
+    return zeile;
+  }
+
+  const raummaster = () => raumDaten && raumDaten.leiter === raumDaten.du;
+
+  function zeigeEinstellungen(e) {
+    elEinstellungen.textContent = "";
+    if (!e) return;
+    const master = raummaster();
+    const kopf = document.createElement("div");
+    kopf.className = "einstellungs-zeile";
+    kopf.innerHTML = master
+      ? "<span class='einstellungs-text'>Einstellungen<small>Nur du (Raummaster) kannst sie ändern.</small></span>"
+      : "<span class='einstellungs-text'>Einstellungen<small>Der Raummaster stellt ein.</small></span>";
+    elEinstellungen.appendChild(kopf);
+    elEinstellungen.appendChild(einstellungsZeile("Modus", "", (wert) => ({ t: "einstellungen", modus: wert }), e.modus, MODI));
+    if (e.modus !== "tdm") {
+      elEinstellungen.appendChild(einstellungsZeile("Rundenlänge", "Minuten", (wert) => ({ t: "einstellungen", dauerMin: wert }), e.dauerMin, DAUERN));
+    }
+    if (e.modus === "tdm") {
+      elEinstellungen.appendChild(einstellungsZeile("Ziel", "Abschüsse", (wert) => ({ t: "einstellungen", ziel: wert }), e.ziel, TDM_ZIELE));
+    }
+    if (e.modus === "ei") {
+      elEinstellungen.appendChild(einstellungsZeile("Runden", "gewonnene Runden", (wert) => ({ t: "einstellungen", eiZiel: wert }), e.eiZiel, EI_ZIELE));
+    }
+    elEinstellungen.appendChild(einstellungsZeile("Schwierigkeit", "der Bots", (wert) => ({ t: "einstellungen", schwierigkeit: wert }), e.schwierigkeit, SCHWIERIGKEITEN));
+    elEinstellungen.appendChild(einstellungsZeile("Bots", "fehlende Plätze auffüllen", (wert) => ({ t: "einstellungen", bots: { art: wert, plus: e.bots ? e.bots.plus : 0 } }), e.bots ? e.bots.art : "keine", BOTS));
+    // Alex 11.12.: opt-out – Bot übernimmt den Drachen eines Spielers, dessen Verbindung weg ist (nach 15 s)
+    elEinstellungen.appendChild(einstellungsZeile("Bot bei Abbruch", "übernimmt nach 15 s den Drachen, bis du zurück bist",
+      (wert) => ({ t: "einstellungen", botErsatz: wert }), e.botErsatz !== false,
+      [{ wert: true, text: "An" }, { wert: false, text: "Aus" }]));
+    if (e.bots && e.bots.art === "gleichPlus") {
+      const plusWerte = [0, 1, 2, 3].map(n => ({ wert: n, text: "+" + n }));
+      elEinstellungen.appendChild(einstellungsZeile("Bots dazu", "", (wert) => ({ t: "einstellungen", bots: { art: "gleichPlus", plus: wert } }), e.bots.plus, plusWerte));
+    }
+  }
+
+  /** Anfragen-Abschnitt (nur Raummaster): Name + Annehmen/Ablehnen. */
+  function zeigeAnfragen(n) {
+    const anfragen = (n.anfragen || []);
+    elAnfragen.textContent = "";
+    if (!anfragen.length || !raummaster()) { elAnfragen.hidden = true; return; }
+    elAnfragen.hidden = false;
+    const kopf = document.createElement("div");
+    kopf.className = "einstellungs-zeile";
+    kopf.innerHTML = "<span class='einstellungs-text'>Anfragen<small>Wer will rein?</small></span>";
+    elAnfragen.appendChild(kopf);
+    for (const a of anfragen) {
+      const zeile = document.createElement("div");
+      zeile.className = "einstellungs-zeile";
+      const span = document.createElement("span");
+      span.className = "einstellungs-text";
+      span.innerHTML = "<b></b>";
+      span.querySelector("b").textContent = a.name;
+      zeile.appendChild(span);
+      const reihe = document.createElement("span");
+      reihe.className = "ms-knopf-reihe";
+      reihe.appendChild(knopf("Annehmen", false, () => netz.sende({ t: "annehmen", spieler: a.id })));
+      reihe.appendChild(knopf("Ablehnen", false, () => netz.sende({ t: "ablehnen", spieler: a.id })));
+      zeile.appendChild(reihe);
+      elAnfragen.appendChild(zeile);
+    }
+  }
+
+  function zeigeRaum(n) {
+    // Etappe 6c: solange der Endbildschirm (Wertung) sichtbar ist, nur die
+    // Daten aktualisieren – der Bildschirm bleibt auf der Wertung.
+    raumDaten = n;
+    if (endeSichtbar) return;
+    zeigeWarte(null);   // Claude 10.12.: alte „Warte auf …“-Zeile aus der Anfrage weg
+    zeige("raum");
+    elRaumName.textContent = n.name;
+    const masterId = n.leiter;
+    // Spielerliste nach Team (Raummaster: neben jedem Mitspieler „Entfernen“;
+    // Etappe 6c: Status je Spieler – 📊 schaut die Wertung an)
+    elSpieler.textContent = "";
+    for (const team of ["wasser", "feuer"]) {
+      const block = document.createElement("div");
+      block.className = "einstellungs-zeile";
+      const span = document.createElement("span");
+      span.className = "einstellungs-text";
+      const icon = team === "wasser" ? "💧" : "🔥";
+      // Alex 11.12.: jeder Spieler eine eigene Zeile; Raummaster hat je Mitspieler ein kleines rotes „×“ mit Rückfrage
+      span.innerHTML = `<b>${icon} ${team === "wasser" ? "Wasser" : "Feuer"}</b>`;
+      const imTeam = n.spieler.filter(s => s.team === team);
+      if (!imTeam.length) { const leer = document.createElement("small"); leer.textContent = "– frei –"; span.appendChild(leer); }
+      for (const s of imTeam) {
+        const z = document.createElement("small");
+        z.className = "ms-spieler";
+        const name = document.createElement("span");
+        name.textContent = `${s.name}${s.id === masterId ? " 👑" : ""}${s.id === n.du ? " (du)" : ""}` +
+          (s.z === "wertung" ? " 📊 schaut die Wertung an" : "");
+        z.appendChild(name);
+        if (raummaster() && s.id !== n.du) {
+          const x = document.createElement("button");
+          x.className = "ms-x"; x.textContent = "×"; x.title = `${s.name} entfernen`;
+          x.setAttribute("aria-label", `${s.name} entfernen`);
+          x.addEventListener("click", () => {
+            // Rückfrage in der Zeile: „Name entfernen? Ja / Nein“
+            x.hidden = true;
+            const frage = document.createElement("span");
+            frage.className = "ms-frage";
+            frage.append(`${s.name} entfernen? `);
+            const ja = document.createElement("button"); ja.className = "ms-ja"; ja.textContent = "Ja";
+            const nein = document.createElement("button"); nein.className = "ms-nein"; nein.textContent = "Nein";
+            ja.addEventListener("click", () => netz.sende({ t: "entfernen", spieler: s.id }));
+            nein.addEventListener("click", () => { frage.remove(); x.hidden = false; });
+            frage.append(ja, nein);
+            z.appendChild(frage);
+          });
+          z.appendChild(x);
+        }
+        span.appendChild(z);
+      }
+      block.appendChild(span);
+      const reihe = document.createElement("span");
+      reihe.className = "ms-knopf-reihe";
+      const eigenes = n.spieler.find(s => s.id === n.du);
+      if (eigenes && eigenes.team !== team) {
+        // Alex 11.12.: „hierher“ war unklar → ausgeschrieben
+        reihe.appendChild(knopf(`Zu ${team === "wasser" ? "Wasser" : "Feuer"} wechseln`, false, () => netz.sende({ t: "team", team })));
+      }
+      if (reihe.childNodes.length) block.appendChild(reihe);
+      elSpieler.appendChild(block);
+    }
+    zeigeAnfragen(n);
+    zeigeEinstellungen(n.einstellungen);
+    // Claude 11.12.: Untertitel je Rolle (der Raummaster las sonst „Warte hier – der Raummaster nimmt … an“)
+    const untertitel = document.getElementById("raum-untertitel");
+    if (untertitel) untertitel.textContent = raummaster()
+      ? "Du bist Raummaster: Anfragen annehmen, einstellen und starten."
+      : "Warte hier – der Raummaster startet die Runde.";
+    elHinweis.textContent = n.zustand === "laeuft" ? "Die Runde läuft …" :
+      raummaster() ? (raummasterBotsFüllen()
+        ? "Ein Team darf leer bleiben – Bots füllen es. Dann: Los!"
+        : "Beide Teams brauchen mindestens einen Spieler. Dann: Los!")
+        : "Warte, bis der Raummaster startet.";
+    elStart.hidden = !raummaster();
+    // Etappe 6c: „Letzte Wertung“ – nur wenn es eine gibt
+    elWertungKnopf.hidden = !n.wertung;
+    if (!n.wertung) elWertung.hidden = true;
+  }
+
+  /** Füllen Bots „gleich“/„gleich + N“ ein leeres Team? (Etappe 6b3) */
+  function raummasterBotsFüllen() {
+    return !!raumDaten && raumDaten.einstellungen && raumDaten.einstellungen.bots &&
+      ["gleich", "gleichPlus"].includes(raumDaten.einstellungen.bots.art);
+  }
+
+  // ------------------------------------------------------------ Nachrichten
+  netz.beiNachricht((n) => {
+    switch (n.t) {
+      case "raeume": raumListe = n.liste || []; if (!elRaum.hidden) return; zeigeRaeumeListe(); break;
+      case "anfrage":
+        if (n.zustand === "abgelehnt") {
+          zeigeWarte(null);
+          zeigeFehler(`${n.master} hat deine Anfrage abgelehnt.`);
+        } else if (n.zustand === "aufgeloest") {
+          zeigeWarte(null);
+          zeigeFehler("Der Raum wurde aufgelöst – es ist niemand mehr drin.");
+        } else {
+          zeigeWarte({ name: n.master, raum: n.raum });
+          zeigeFehler("");
+        }
+        break;
+      case "entfernt":
+        // Raummaster hat uns entfernt
+        zeige(null);
+        zeige("mehrspieler");
+        zeigeFehler("Der Raummaster hat dich aus dem Raum entfernt.");
+        break;
+      case "raum": zeigeRaum(n); break;
+      case "chat":
+        // Etappe 6c: einzelne Nachricht ({von,text,zeit}) oder Verlauf ({verlauf})
+        if (Array.isArray(n.verlauf)) chatZuruecksetzen(n.verlauf);
+        else { chatNachrichten.push(n); if (chatNachrichten.length > 50) chatNachrichten.shift(); chatZeile(n); }
+        break;
+      case "fehler":
+        if (/Schlüssel/.test(n.text || "")) vergissWieder();   // Etappe 6c: Schlüssel abgelaufen
+        zeigeFehler(n.text);
+        break;
+      case "los":
+        seitStartSichtbar = true;
+        endeSichtbar = false;
+        zeige(null);
+        beiLos(n);
+        break;
+      case "zustand": beiZustand(n.daten); break;
+      case "ereignis":
+        if (n.e && n.e.typ === "rundenende") endeSichtbar = true;   // Etappe 6c: Wertung bleibt
+        beiEreignis(n.e);
+        break;
+    }
+  });
+  netz.beiClose(() => {
+    if (verbunden && (seitStartSichtbar || raumDaten)) {
+      seitStartSichtbar = false;
+      beiVerbindungVerloren();
+    }
+    verbunden = false;
+  });
+
+  // ------------------------------------------------------------ Test-/Debug-Haken
+  window.__ms = {
+    oeffne: () => zeige("mehrspieler"),
+    name: (n) => { elName.value = n; localStorage.setItem("dwName", n); },
+    erstelle: (n) => { elName.value = n; document.getElementById("ms-erstellen").click(); },
+    // Etappe 6b4: Anfrage statt Code
+    frageAn: async (raumId, n) => { elName.value = n; await verbindeUndSende({ t: "anfragen", raum: raumId, name: n.trim().slice(0, 16) }); },
+    anfrageZurueck: () => netz.sende({ t: "anfrageZurueck" }),
+    annehmen: (id) => netz.sende({ t: "annehmen", spieler: id }),
+    ablehnen: (id) => netz.sende({ t: "ablehnen", spieler: id }),
+    entfernen: (id) => netz.sende({ t: "entfernen", spieler: id }),
+    team: (t) => { if (raumDaten) netz.sende({ t: "team", team: t }); },
+    stelle: (o) => { if (raumDaten) netz.sende({ t: "einstellungen", ...o }); },
+    starte: () => { if (raumDaten) netz.sende({ t: "start" }); },
+    verlassen: () => { netz.sende({ t: "verlassen" }); raumDaten = null; zeige(null); },
+    info: () => raumDaten,
+    raeume: () => raumListe,
+    warteAuf: () => warteAuf,
+    fehlerText: () => elFehler.textContent,
+    // Etappe 6c: Chat + Endbildschirm + „Zurück in den Raum“
+    sage: (text) => netz.sende({ t: "chat", text: String(text).slice(0, 200) }),
+    chat: () => chatNachrichten.slice(),
+    endeSichtbar: () => endeSichtbar,
+    zurueckInDenRaum: () => { endeSichtbar = false; netz.sende({ t: "zurueck" }); },
+    letzteWertungZeigen: () => elWertungKnopf.click(),
+  };
+
+  return { zeige, hatRaum: () => !!raumDaten };
+}

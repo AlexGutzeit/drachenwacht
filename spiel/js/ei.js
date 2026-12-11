@@ -1,0 +1,203 @@
+// ei.js – Etappe 5f: Logik des Goldenen Dracheneis (Modus „Goldenes Ei").
+//
+// Regeln (PLAN.md): Ei liegt zu Rundenbeginn auf dem Marktplatz. Aufnehmen:
+// jeder Drache, der näher als 6 m darüberfliegt. Träger: Ei hängt ~3 m unter
+// dem Drachen (Mitführen), Drache leuchtet, fliegt 15 % langsamer, kein Boost
+// (flug.setzeTraeger). Träger abgeschossen -> Ei fällt herunter, kann von
+// allen aufgenommen werden; 20 s unberührt -> zurück auf den Marktplatz.
+// Abliefern im eigenen Nest (Träger < 15 m am Nest) -> Runde endet sofort.
+//
+// Prüfschnittstelle (test.js): ei(), setzeEi({zustand, traeger, pos}).
+
+const AUFHEMEN_DIST = 6;        // m über dem Ei (3D-Distanz zum Eimittelpunkt)
+const AUFHEMEN_MIN_Y = -1;      // Drache mindestens auf Ei-Höhe
+const ABLIEFERN_DIST = 15;      // m (horizontal) am eigenen Nest
+const ZURUECK_SEK = 20;         // s unbenutzt liegen gelassen -> zurück zum Markt
+const TRAGE_HOEHE = 5.2;        // m unter dem Träger (Claude 10.12.: 3 → 5,2 – bei 3 m verschwand es zwischen den Beinen)
+const TRAGE_SEITIG = 2.5;       // m hinter dem Träger (Hangage)
+const FALL_BESCHLEUNIGUNG = 22; // m/s² (etwas schneller als 9,8 – fällt zügig)
+
+export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
+  let zustand = "markt";        // markt | getragen | liegt | abgeliefert
+  let traeger = null;           // Drachen-ID oder null
+  const pos = { x: 0, y: 0, z: 0 };
+  let liegtSeit = 0;            // s seit Auflage (zustand „liegt")
+  let fallTempo = 0;
+  let modell = null;            // ei-modell.js (gruppe/aktualisiere/setzeLiegend)
+  let sichtbar = false;
+
+  function drachen() { return (callbacks && callbacks.holeDrachen) ? callbacks.holeDrachen() : []; }
+  function grundY(x, z) { return Math.max(hohen.hill(x, z), 0); }
+
+  function marktPos() {
+    const m = stadt.markt;
+    return { x: m.x, y: grundY(m.x, m.z), z: m.z };
+  }
+  function nestPos(team, nahe) {
+    const h = hoehlen.hoehlen[team];
+    if (!h || !h.nest) return null;
+    // Abliefern an jedem Nest des eigenen Horsts (Claude 10.12.: mehrere Nestplätze)
+    if (nahe && h.nester) return h.nester.reduce((b, n) => (Math.hypot(n.x - nahe.x, n.z - nahe.z) < Math.hypot(b.x - nahe.x, b.z - nahe.z) ? n : b));
+    return h.nest;
+  }
+
+  /** Ei zurück auf den Marktplatz (Rundenbeginn / 20 s unberührt). */
+  function aufstellen() {
+    setzeTraegerFlug(null, false);
+    zustand = "markt";
+    traeger = null;
+    const p = marktPos();
+    pos.x = p.x; pos.y = p.y; pos.z = p.z;
+    liegtSeit = 0; fallTempo = 0;
+    if (modell) {
+      modell.setzeLiegend(true);
+      modell.gruppe.position.set(p.x, p.y, p.z);
+      modell.gruppe.visible = sichtbar;
+    }
+    callbacks.eiGeaendert && callbacks.eiGeaendert();
+  }
+
+  function setzeSichtbar(an) {
+    sichtbar = !!an;
+    if (modell) modell.gruppe.visible = sichtbar;
+  }
+
+  function setzeTraegerFlug(id, an) {
+    const d = id === null ? null : verwaltung.finde(id);
+    if (d && d.flug && d.flug.setzeTraeger) d.flug.setzeTraeger(!!an);
+  }
+
+  /** Träger abgeschossen: Ei fällt an seine Stelle herunter. */
+  function fallenlassen(hoehe) {
+    const d = traeger === null ? null : verwaltung.finde(traeger);
+    const x = d ? d.gruppe.position.x : pos.x;
+    const z = d ? d.gruppe.position.z : pos.z;
+    pos.x = x; pos.z = z;
+    pos.y = hoehe !== undefined ? hoehe : (d ? Math.max(d.gruppe.position.y - TRAGE_HOEHE, grundY(x, z)) : grundY(x, z));
+    setzeTraegerFlug(traeger, false);
+    traeger = null;
+    zustand = "liegt";
+    liegtSeit = 0;
+    fallTempo = 0;
+    if (modell) modell.setzeLiegend(true);
+    callbacks.eiGeaendert && callbacks.eiGeaendert();
+  }
+
+  /** Drache nimmt das Ei auf (Träger wird gesetzt, fliegt langsamer). */
+  function aufnehmen(d) {
+    if (!d || !d.lebt || d.phase !== "flug") return false;
+    setzeTraegerFlug(traeger, false);
+    traeger = d.id;
+    zustand = "getragen";
+    liegtSeit = 0;
+    setzeTraegerFlug(traeger, true);
+    if (modell) modell.setzeLiegend(false);
+    callbacks.aufgenommen && callbacks.aufgenommen(d.id);
+    callbacks.eiGeaendert && callbacks.eiGeaendert();
+    return true;
+  }
+
+  function aktualisiere(dt) {
+    if (zustand === "abgeliefert") return;
+
+    if (zustand === "getragen") {
+      const d = verwaltung.finde(traeger);
+      if (!d || !d.lebt || d.phase !== "flug") {
+        fallenlassen();
+      } else {
+        // Träger-Position mitführen (leicht hinter dem Drachen)
+        pos.x = d.gruppe.position.x; pos.z = d.gruppe.position.z;
+        pos.y = d.gruppe.position.y - TRAGE_HOEHE;
+        // Abliefern im eigenen Nest: horizontal < 15 m am Nest
+        const nest = nestPos(d.team, d.gruppe.position);
+        if (nest && Math.hypot(nest.x - d.gruppe.position.x, nest.z - d.gruppe.position.z) < ABLIEFERN_DIST) {
+          zustand = "abgeliefert";
+          setzeTraegerFlug(traeger, false);
+          if (modell) modell.setzeLiegend(true);
+          callbacks.abgeliefert && callbacks.abgeliefert({ team: d.team, id: d.id });
+          callbacks.eiGeaendert && callbacks.eiGeaendert();
+          return;
+        }
+      }
+    }
+
+    if (zustand === "liegt") {
+      const boden = grundY(pos.x, pos.z);
+      if (pos.y > boden + 0.01) {
+        // Einfacher Fall auf den Boden
+        fallTempo += FALL_BESCHLEUNIGUNG * dt;
+        pos.y = Math.max(boden, pos.y - fallTempo * dt);
+        if (pos.y <= boden + 0.01) { pos.y = boden; fallTempo = 0; }
+      } else {
+        liegtSeit += dt;
+        if (liegtSeit >= ZURUECK_SEK) {
+          aufstellen();
+          callbacks.zurueck && callbacks.zurueck();
+          return;
+        }
+      }
+    }
+
+    // Aufnehmen: wer < 6 m über dem Ei fliegt (zustand markt oder liegt). Sind es mehrere, bekommt es der
+    // NÄCHSTE (Claude 10.12.: vorher der erste in der Drachenliste – das waren immer die zuerst angelegten
+    // Wasserdrachen; bei Gleichstand am Ei gewann so stets Wasser, Messung 40 Runden 32 : 8)
+    let bester = null, besteDist = AUFHEMEN_DIST;
+    for (const d of drachen()) {
+      if (!d.lebt || d.phase !== "flug" || d.unverwundbar) continue;
+      const dx = d.gruppe.position.x - pos.x;
+      const dz = d.gruppe.position.z - pos.z;
+      const dy = d.gruppe.position.y - (pos.y + 0.9);   // Eimittelpunkt
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (dist < besteDist && d.gruppe.position.y > pos.y + AUFHEMEN_MIN_Y) { bester = d; besteDist = dist; }
+    }
+    if (bester) aufnehmen(bester);
+  }
+
+  /** Modell je Zustand positionieren (jede Sekunde aus main.js). */
+  function zeichne() {
+    if (!modell) return;
+    const g = modell.gruppe;
+    g.position.set(pos.x, pos.y, pos.z);
+    modell.aktualisiere(1 / 60);
+  }
+
+  /** Prüfschnittstelle: aktueller Zustand. */
+  function info() {
+    return {
+      zustand, traeger,
+      pos: [+pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2)],
+      liegtSeit: +liegtSeit.toFixed(1),
+    };
+  }
+
+  /** Testhilfe: Zustand direkt setzen (Regeln bleiben aktiv). */
+  function setze({ zustand: z, traeger: t, pos: p } = {}) {
+    if (z !== undefined) {
+      if (!["markt", "getragen", "liegt", "abgeliefert"].includes(z)) return false;
+      zustand = z;
+    }
+    if (t !== undefined) {
+      if (traeger !== null) setzeTraegerFlug(traeger, false);
+      traeger = t;
+      if (t !== null) setzeTraegerFlug(t, true);
+    }
+    if (p) { pos.x = p[0]; pos.y = p[1]; pos.z = p[2]; }
+    if (zustand === "getragen" && traeger !== null) {
+      const d = verwaltung.finde(traeger);
+      if (d) { pos.x = d.gruppe.position.x; pos.y = d.gruppe.position.y - TRAGE_HOEHE; pos.z = d.gruppe.position.z; }
+      if (modell) modell.setzeLiegend(false);
+    } else {
+      if (modell) modell.setzeLiegend(true);
+      if (zustand === "liegt") { liegtSeit = 0; fallTempo = 0; }
+    }
+    return info();
+  }
+
+  return {
+    aktualisiere, aufstellen, setzeSichtbar, info, setze, zeichne,
+    setzeModell: (m) => { modell = m; if (m) m.gruppe.visible = sichtbar; },
+    konstanten: { AUFHEMEN_DIST, ABLIEFERN_DIST, ZURUECK_SEK, TRAGE_HOEHE },
+    nestPos: (team) => { const n = nestPos(team); return n ? [n.x, n.y, n.z] : null; },
+    marktPos: () => { const p = marktPos(); return [p.x, p.y, p.z]; },
+  };
+}

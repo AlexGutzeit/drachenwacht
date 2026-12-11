@@ -1,0 +1,480 @@
+// vegetation.js – Bäume, Büsche, Gras, Blumen und Felsen aus dem „Stylized Nature MegaKit“ von Quaternius
+// (CC0, modelle/natur/LICENSE-quaternius.txt), zusammengefasst in modelle/natur/natur.glb.
+//
+// Leistung: Bäume haben ~3 000 Dreiecke. Jeder Baum gibt es in drei Stufen desselben Modells (natur.glb: Original,
+// …_LOD1 ~900, …_LOD2 ~300 Dreiecke; Rinde vereinfacht, Laubkarten ausgedünnt und vergrößert) – der Wechsel nach
+// Entfernung fällt deshalb kaum auf. Nur sichtbare Bäume (Sichtkegel der Kamera) werden gezeichnet. Gras/Blumen/Farne/
+// Büsche wachsen in Lagen bis ~650 m um die Kamera (festes Raster, außen gröber); Übergänge sind weich überblendet.
+
+import * as THREE from "three";
+import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
+import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
+
+const NATUR = await new GLTFLoader().loadAsync(new URL("../modelle/natur/natur.glb", import.meta.url).href);
+NATUR.scene.updateMatrixWorld(true);
+
+// Modell → Liste von { geometrie, material } (Teile wie Rinde/Blätter), Ursprung am Fuß, Höhe normiert auf 1
+function modellTeile(name, zielHoehe = 1, bezug = name) {
+  const wurzel = NATUR.scene.getObjectByName(name);
+  if (!wurzel) return null;
+  const teile = [];
+  // Fernstufen (…_LOD1/2) werden mit der Box des Originals ausgerichtet → gleiche Lage und Größe
+  const box = new THREE.Box3().setFromObject(NATUR.scene.getObjectByName(bezug));
+  const hoehe = Math.max(0.001, box.max.y - box.min.y);
+  wurzel.traverse(o => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    g.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+    g.scale(zielHoehe / hoehe, zielHoehe / hoehe, zielHoehe / hoehe);
+    const m = o.material.clone();
+    if (m.map) m.map.anisotropy = 4;
+    if (m.transparent || m.alphaTest > 0) { m.transparent = false; m.alphaTest = Math.max(0.45, m.alphaTest); m.side = THREE.DoubleSide; }
+    teile.push({ geometrie: g, material: m });
+  });
+  return teile;
+}
+
+// eine „Art“ = mehrere InstancedMeshes (je Teil) mit gemeinsamer Matrix je Instanz
+function erzeugeArt(szene, teile, kapazitaet, schatten) {
+  const meshes = teile.map(t => {
+    const im = new THREE.InstancedMesh(t.geometrie, t.material, kapazitaet);
+    im.count = 0; im.castShadow = schatten; im.receiveShadow = !schatten;
+    im.frustumCulled = false;
+    if (t.tiefe) im.customDepthMaterial = t.tiefe;     // Schatten mit derselben Einblendung (Bewuchs)
+    szene.add(im);
+    return im;
+  });
+  return {
+    setze(i, matrix) { for (const im of meshes) im.setMatrixAt(i, matrix); },
+    anzahl(n) {
+      for (const im of meshes) {
+        im.count = n;
+        // nur den belegten Teil hochladen
+        im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, n * 16);
+        im.instanceMatrix.needsUpdate = true;
+      }
+    },
+    meshes,
+  };
+}
+
+// Shader-Zusatz für alle Pflanzen-Instanzen (Entfernung = waagrecht vom Instanzfuß zur Kamera):
+//  uRing (innen, außen, Blendbreite): Größe wächst/schrumpft stufenlos (Bewuchslagen; Bäume: immer volle Größe)
+//  uLod (einVon, einBis, ausVon, ausBis): Überblendung zwischen Detailstufen per Pixelmuster (Dithering). Diese Fassung
+//   erscheint zwischen einVon…einBis und verschwindet zwischen ausVon…ausBis; die Nachbarstufe nutzt dasselbe Muster
+//   genau umgekehrt → zusammen lückenlos, kein hartes Umschalten – auch im Schatten (gleiche Uniforms im Tiefenmaterial).
+// Die Kameraposition kommt als eigene Uniform, weil im Schattendurchgang cameraPosition die Lichtkamera wäre.
+const KAMERA_UNIFORM = { value: new THREE.Vector3() };
+const OHNE_RING = { value: new THREE.Vector3(0, 1e9, 1) };
+const OHNE_LOD = () => ({ value: new THREE.Vector4(0, 0, 1e9, 2e9) });
+// art: "bewuchs" (Gras, Blumen, Büsche – verschwinden in der Brandschneise, liegen in der nassen Spur flacher)
+//      "laub" (Baumkrone – brennt fleckig weg) · "stamm" (wird schwarz, glüht frisch nach) – Karte aus spur.js
+function pflanzenMaterial(material, uRing, uLod, art) {
+  const m = material.clone();
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uRing = uRing;
+    shader.uniforms.uLod = uLod;
+    shader.uniforms.uKamera = KAMERA_UNIFORM;
+    spurUniformsEinhaengen(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace("void main() {", `uniform vec3 uRing;\nuniform vec4 uLod;\nuniform vec3 uKamera;\nvarying vec2 vLod;
+varying vec3 vSpur;\nvarying vec3 vLokal;${SPUR_GLSL}\nvoid main() {`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+  vLokal = position;
+#ifdef USE_INSTANCING
+  {
+    vec3 ip = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+    float d = distance(ip.xz, uKamera.xz);
+    float f = clamp((uRing.y - d) / uRing.z, 0.0, 1.0);
+    if (uRing.x > 0.0) f = min(f, clamp((d - uRing.x) / uRing.z, 0.0, 1.0));
+    transformed *= f * f * (3.0 - 2.0 * f);
+    vLod = vec2(uLod.y > 0.0 ? smoothstep(uLod.x, uLod.y, d) : 1.0, 1.0 - smoothstep(uLod.z, uLod.w, d));
+    vec4 sp = spurBei(ip.xz);
+    float zufall = fract(sin(dot(ip.xz, vec2(12.9898, 78.233))) * 43758.5453);
+    vSpur = vec3(smoothstep(0.12, 0.4, sp.r + (zufall - 0.5) * 0.15), sp.g, sp.b);
+#if ${art === "bewuchs" ? 1 : 0}
+    transformed *= 1.0 - vSpur.x;
+    transformed.y *= 1.0 - 0.45 * smoothstep(0.1, 0.4, sp.g);
+#endif
+  }
+#else
+  vLod = vec2(1.0);
+  vSpur = vec3(0.0);
+#endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", `varying vec2 vLod;\nvarying vec3 vSpur;\nvarying vec3 vLokal;\nuniform float uSpurZeit;
+float spurHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+void main() {`)
+      .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
+  if (vLod.x < 0.999 || vLod.y < 0.999) {
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (n < 1.0 - vLod.x || n >= vLod.y) discard;
+  }
+#if ${art === "laub" ? 1 : 0}
+  if (vSpur.x > 0.001 && spurHash(floor(vLokal * 2.5)) < vSpur.x * 1.05) discard;
+#endif`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+#if ${art === "stamm" || art === "laub" ? 1 : 0}
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.35, 0.18), smoothstep(0.0, 0.25, vSpur.x));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.009), smoothstep(0.25, 0.8, vSpur.x));
+#endif`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+#if ${art === "stamm" ? 1 : 0}
+  totalEmissiveRadiance += vec3(1.0, 0.28, 0.03) * vSpur.z * vSpur.x * step(0.7, spurHash(floor(vLokal * 6.0)))
+    * (0.7 + 0.3 * sin(uSpurZeit * 4.0 + vLokal.y * 3.0)) * 1.5;
+#endif`);
+  };
+  // three.js erkennt Programme sonst am (für alle Arten gleichen) Quelltext von onBeforeCompile → je Art eigenes Programm
+  m.customProgramCacheKey = () => "pflanze-" + art;
+  return m;
+}
+// Teile (geometrie, material) → mit Pflanzen-Shader; optional Tiefenmaterial für den Schatten (gleiche Überblendung)
+// baum: Teile mit Laub-Material (Name „Leaves…“) brennen weg, die übrigen sind Stamm; sonst alles Bewuchs
+function pflanzenTeile(teile, uRing, uLod, schatten, baum = false) {
+  return teile.map(t => {
+    const art = !baum ? "bewuchs" : /^Leaves/.test(t.material.name) ? "laub" : "stamm";
+    return {
+      geometrie: t.geometrie,
+      material: pflanzenMaterial(t.material, uRing, uLod, art),
+      tiefe: schatten ? pflanzenMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
+        map: t.material.map, alphaTest: t.material.alphaTest, side: THREE.DoubleSide }), uRing, uLod, art) : null,
+    };
+  });
+}
+const UEBERBLENDUNG = 15;            // halbe Breite der Überblendzone zwischen Detailstufen (m)
+
+const BAUM_HOEHE_KOLLISION = 11;    // m bei groesse 1 (wie BAUM_HOEHE)
+
+// deterministisches Rauschen für Rasterpositionen
+function hash(x, z, k = 0) {
+  const s = Math.sin(x * 127.1 + z * 311.7 + k * 74.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRadius = 650 }) {
+  // ?leicht=1: keine Detailbäume/kein Bodenbewuchs (für automatische Tests im Software-Browser)
+  const leicht = typeof location !== "undefined" && new URLSearchParams(location.search).has("leicht");
+  // Hindernisse für die Flugkollision (Felsen, Bäume; Gras nicht) – Raster für schnelle Suche, siehe kollidiert()
+  const hindernisse = [];
+  // ---------------------------------------------------------------- Felsen (alle detailliert, günstig)
+  const felsArten = ["Rock_Medium_1", "Rock_Medium_2", "Rock_Medium_3"].map(n => modellTeile(n, 1)).filter(Boolean);
+  const FELSEN = 170;
+  const felsen = felsArten.map(t => erzeugeArt(szene, t, FELSEN, true));
+  {
+    const zaehler = felsen.map(() => 0);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    let n = 0, versuche = 0;
+    while (n < FELSEN && versuche < FELSEN * 15) {
+      versuche++;
+      const x = zufall.zwischen(-weltRadius, weltRadius), z = zufall.zwischen(-weltRadius, weltRadius);
+      const h = hohen.hill(x, z), r = Math.hypot(x, z);
+      if (sperrOrte.some(o => Math.hypot(x - o.x, z - o.z) < 75)) continue;
+      const berg = h > 25 && h < 150 && r > 380;
+      const findling = r > 140 && r < 420 && h > 1 && zufall.naechste() < 0.18;
+      if (!berg && !findling) continue;
+      const g = berg ? zufall.zwischen(2.5, 9) : zufall.zwischen(1, 2.6);
+      e.set(zufall.zwischen(-0.3, 0.3), zufall.zwischen(0, 6.28), zufall.zwischen(-0.3, 0.3));
+      q.setFromEuler(e);
+      p.set(x, h - g * 0.25, z);
+      s.set(g * zufall.zwischen(0.9, 1.5), g * zufall.zwischen(0.7, 1.1), g * zufall.zwischen(0.9, 1.5));
+      m.compose(p, q, s);
+      // Kollision: flach gedrückte Kugel (Modell ist 1 m hoch, Fuß im Ursprung, etwa so breit wie hoch)
+      hindernisse.push({ art: "fels", x, z, y: p.y + s.y * 0.5, rx: s.x * 0.55, ry: s.y * 0.5, rz: s.z * 0.55 });
+      const a = n % felsen.length;
+      felsen[a].setze(zaehler[a]++, m);
+      n++;
+    }
+    felsen.forEach((f, i) => f.anzahl(zaehler[i]));
+  }
+
+  // ---------------------------------------------------------------- Bäume: Standorte + ferne Kegelbäume
+  const BAUM_MAX = 1100;
+  const baeume = [];
+  {
+    let versuche = 0;
+    while (baeume.length < BAUM_MAX && versuche < BAUM_MAX * 12) {
+      versuche++;
+      const x = zufall.zwischen(-weltRadius, weltRadius), z = zufall.zwischen(-weltRadius, weltRadius);
+      const h = hohen.hill(x, z), r = Math.hypot(x, z);
+      if (h < 1.2 || h > 85 || r < 120) continue;
+      if (sperrOrte.some(o => Math.hypot(x - o.x, z - o.z) < 75)) continue;
+      const waldV = hohen.wald(x, z);
+      if (zufall.naechste() > 0.25 + waldV * 0.95) continue;
+      const groesse = zufall.zwischen(0.75, 1.5) * (waldV > 0.6 ? zufall.zwischen(1.0, 1.3) : 1);
+      const nadel = h > 40 || zufall.naechste() < 0.25 + (waldV > 0.7 ? 0.2 : 0);
+      baeume.push({ x, y: h - 0.2, z, groesse, drehung: zufall.zwischen(0, 6.28), nadel, variante: zufall.ganz(0, 2),
+        farbe: new THREE.Color().setHSL(0.28 + zufall.zwischen(-0.04, 0.04), 0.42 + waldV * 0.2, zufall.zwischen(0.2, 0.32) - waldV * 0.05) });
+    }
+  }
+  // Bäume: Stamm (schmaler Zylinder) + Krone (Ellipsoid im oberen Teil)
+  for (const b of baeume) {
+    const h = BAUM_HOEHE_KOLLISION * b.groesse;
+    hindernisse.push({ art: "baum", x: b.x, z: b.z, fuss: b.y, stamm: 0.5 * b.groesse, stammBis: h * 0.45,
+      y: b.y + h * (b.nadel ? 0.5 : 0.62), rx: h * (b.nadel ? 0.27 : 0.3), ry: h * (b.nadel ? 0.45 : 0.36) });
+  }
+  const HINDERNIS_RASTER = 24, hindernisRaster = new Map();
+  for (const o of hindernisse) {
+    const r = Math.max(o.rx, o.rz || o.rx);
+    for (let i = Math.floor((o.x - r) / HINDERNIS_RASTER); i <= Math.floor((o.x + r) / HINDERNIS_RASTER); i++)
+      for (let j = Math.floor((o.z - r) / HINDERNIS_RASTER); j <= Math.floor((o.z + r) / HINDERNIS_RASTER); j++) {
+        const k = i * 100000 + j;
+        if (!hindernisRaster.has(k)) hindernisRaster.set(k, []);
+        hindernisRaster.get(k).push(o);
+      }
+  }
+  const hindernisPos = new THREE.Vector3();
+  const KOLLISION_RAND = 1.2;          // halbe Dicke von Körper/Flügel
+  /** Trifft Punkt p (Welt) einen Baum oder Felsen? → { art, position } oder null */
+  function kollidiert(p) {
+    const liste = hindernisRaster.get(Math.floor(p.x / HINDERNIS_RASTER) * 100000 + Math.floor(p.z / HINDERNIS_RASTER));
+    if (!liste) return null;
+    for (const o of liste) {
+      const dx = p.x - o.x, dz = p.z - o.z;
+      if (o.art === "baum") {
+        if (p.y > o.fuss && p.y < o.stammBis && dx * dx + dz * dz < (o.stamm + KOLLISION_RAND) ** 2) return treffer(o);
+      }
+      const rz = o.rz || o.rx;
+      const ex = dx / (o.rx + KOLLISION_RAND), ey = (p.y - o.y) / (o.ry + KOLLISION_RAND), ez = dz / (rz + KOLLISION_RAND);
+      if (ex * ex + ey * ey + ez * ez < 1) return treffer(o);
+    }
+    return null;
+  }
+  function treffer(o) { hindernisPos.set(o.x, o.y, o.z); return { art: o.art, position: hindernisPos }; }
+
+  // Stufen je Baumart (Original, LOD1, LOD2); Schatten werfen nur die beiden nahen Stufen
+  const LAUB = ["CommonTree_3", "CommonTree_4", "CommonTree_5"], NADEL = ["Pine_1", "Pine_2"];
+  const BAUM_HOEHE = 11;            // m bei groesse 1 (BAUM_HOEHE_KOLLISION oben gleich)
+  const artName = b => b.nadel ? NADEL[b.variante % 2] : LAUB[b.variante % 3];
+  const proArt = {};
+  for (const b of baeume) proArt[artName(b)] = (proArt[artName(b)] || 0) + 1;
+  const arten = {};
+  const BAUM_LOD = [OHNE_LOD(), OHNE_LOD(), OHNE_LOD()];   // je Stufe: Ein-/Ausblendzone (setzeBaumWeite)
+  for (const name of [...LAUB, ...NADEL]) {
+    const h = BAUM_HOEHE * (name.startsWith("Pine") ? 1.05 : 1), n = proArt[name] || 0;
+    arten[name] = ["", "_LOD1", "_LOD2"].map((st, k) =>
+      erzeugeArt(szene, pflanzenTeile(modellTeile(name + st, h, name), OHNE_RING, BAUM_LOD[k], k < 2, true), Math.max(1, n), k < 2));
+  }
+  // je Baum: Matrix (als Float32Array zum schnellen Kopieren), Mittelpunkt und Radius der Krone, aktuelle Stufe
+  const baumDaten = baeume.map(b => {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.drehung), new THREE.Vector3(b.groesse, b.groesse, b.groesse));
+    return { matrix: Float32Array.from(m.elements), mitte: new THREE.Vector3(b.x, b.y + b.groesse * 6, b.z),
+      radius: b.groesse * 7, art: arten[artName(b)], stufe: 2 };
+  });
+
+  // Kamera abfangen (wird beim Zeichnen gemeldet) → Sichtkegel und Entfernungen
+  let letzteKamera = null;
+  const faenger = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([], 3)),
+    new THREE.MeshBasicMaterial());
+  faenger.frustumCulled = false;
+  faenger.onBeforeRender = (_r, _s, kam) => { if (kam.isPerspectiveCamera) letzteKamera = kam; };
+  szene.add(faenger);
+
+  let STUFE_WEITE = [150, 280];      // m: bis hier Original, bis hier LOD1, dahinter LOD2 (jeweils ±UEBERBLENDUNG)
+  function setzeBaumWeite(w) {
+    STUFE_WEITE = w;
+    const [a, b] = w, u = UEBERBLENDUNG;
+    BAUM_LOD[0].value.set(0, 0, a - u, a + u);
+    BAUM_LOD[1].value.set(a - u, a + u, b - u, b + u);
+    BAUM_LOD[2].value.set(b - u, b + u, 1e9, 2e9);
+  }
+  setzeBaumWeite(leicht ? [-100, -50] : STUFE_WEITE);
+  const sicht = new THREE.Frustum(), pv = new THREE.Matrix4(), kugel = new THREE.Sphere();
+  // Gezeichnet wird mit einem deutlich breiteren Blickfeld als die Kamera (+40° senkrecht, seitlich entsprechend),
+  // damit beim schnellen Umschauen schon alles da ist
+  const weit = new THREE.PerspectiveCamera();
+  function setzeSicht(kam) {
+    const fov = Math.min(150, kam.fov + 40), aspect = kam.aspect * 1.25;
+    if (weit.fov !== fov || weit.aspect !== aspect || weit.far !== kam.far) {
+      weit.fov = fov; weit.aspect = aspect; weit.near = kam.near; weit.far = kam.far; weit.updateProjectionMatrix();
+    }
+    pv.multiplyMatrices(weit.projectionMatrix, kam.matrixWorldInverse);
+    sicht.setFromProjectionMatrix(pv);
+  }
+  const alleArten = Object.values(arten).flat();
+  let erzwungen = null;              // nur für Tests: alle Bäume in einer Stufe
+
+  function aktualisiereBaeume(fallback) {
+    const kam = letzteKamera;
+    const kp = kam ? kam.position : fallback;
+    if (kam) setzeSicht(kam);
+    for (const a of alleArten) a.n = 0;
+    const [w0, w1] = STUFE_WEITE, u = UEBERBLENDUNG + 1;
+    for (const d of baumDaten) {
+      if (d.gesperrt) continue;
+      const ab = Math.hypot(d.mitte.x - kp.x, d.mitte.z - kp.z);   // wie im Shader: waagrecht
+      d.stufe = ab < w0 ? 0 : ab < w1 ? 1 : 2;
+      // außerhalb des Sichtkegels weglassen – nahe Bäume bleiben wegen ihrer Schatten immer drin
+      if (kam && ab > 70) { kugel.set(d.mitte, d.radius + 6); if (!sicht.intersectsSphere(kugel)) continue; }
+      // in den Überblendzonen beide Stufen zeichnen (der Shader teilt die Pixel auf)
+      const stufen = erzwungen !== null ? [erzwungen] : [];
+      if (erzwungen === null) {
+        if (ab < w0 + u) stufen.push(0);
+        if (ab > w0 - u && ab < w1 + u) stufen.push(1);
+        if (ab > w1 - u) stufen.push(2);
+      }
+      for (const st of stufen) {
+        const a = d.art[st];
+        for (const im of a.meshes) im.instanceMatrix.array.set(d.matrix, a.n * 16);
+        a.n++;
+      }
+    }
+    for (const a of alleArten) a.anzahl(a.n);
+  }
+
+  // ---------------------------------------------------------------- Bodenbewuchs (nah, Raster)
+  const BEWUCHS = [
+    { name: "Grass_Common_Short", hoehe: 0.9, anteil: 0.5 },
+    { name: "Grass_Common_Tall", hoehe: 1.5, anteil: 0.24 },
+    { name: "Grass_Wispy_Short", hoehe: 1.1, anteil: 0.08 },
+    { name: "Flower_3_Group", hoehe: 0.8, anteil: 0.08 },
+    { name: "Fern_1", hoehe: 1.2, anteil: 0.07 },
+    { name: "Bush_Common_Flowers", hoehe: 2.2, anteil: 0.03 },
+  ];
+  // Drei Lagen um die Kamera. Die feine Lage (alle Arten) blendet über eine breite Zone aus; die groben Lagen
+  // (vereinfachte Büschel …_LOD, ~35 Dreiecke) blenden innen dort ein, wo die feine ausblendet, und reichen bis ~480 m.
+  // Breite Blendzonen → beim Fliegen wächst/schrumpft nichts merklich.
+  const RINGE = [
+    // feine Lage: alle Arten bis ~210 m; ab LOD_AB m zeigt jede Pflanze ihre vereinfachte Fassung (…_LOD)
+    { raster: 3.5, innen: 0, aussen: 210, blende: 60, groesse: 1, lodAb: 70,
+      arten: BEWUCHS.filter(b => !b.name.startsWith("Bush")).map(b => [b.name, b.anteil]) },
+    // Blütenbüsche (groß und bunt → fielen beim Einwachsen auf): eigene grobe Lage bis ~420 m, gleiche Dichte wie früher
+    { raster: 20, innen: 0, aussen: 620, blende: 150, groesse: 1, lodAb: 160, arten: [["Bush_Common_Flowers", 1]] },
+    { raster: 7, innen: 150, aussen: 360, blende: 70, groesse: 1.7,
+      arten: [["Grass_Common_Short_LOD", 0.6], ["Grass_Common_Tall_LOD", 0.3], ["Flower_3_Group_LOD", 0.1]] },
+    { raster: 13, innen: 290, aussen: 650, blende: 150, groesse: 2.7, arten: [["Grass_Common_Short_LOD", 0.7], ["Grass_Common_Tall_LOD", 0.3]] },
+  ];
+  const bewuchsHoehe = Object.fromEntries(BEWUCHS.map(b => [b.name, b.hoehe]));
+  const teileCache = {};
+  for (const ring of RINGE) {
+    ring.uRing = { value: new THREE.Vector3(ring.innen, ring.aussen, ring.blende) };
+    const u = UEBERBLENDUNG;
+    ring.lodNah = ring.lodAb ? { value: new THREE.Vector4(0, 0, ring.lodAb - u, ring.lodAb + u) } : OHNE_LOD();
+    ring.lodFern = ring.lodAb ? { value: new THREE.Vector4(ring.lodAb - u, ring.lodAb + u, 1e9, 2e9) } : null;
+    const zellen = Math.ceil((ring.aussen + ring.raster) / ring.raster);
+    const zellZahl = Math.PI * zellen * zellen * 0.85;
+    ring.liste = ring.arten.map(([name, anteil]) => {
+      const basis = name.replace(/_LOD$/, "");
+      teileCache[name] ??= modellTeile(name, bewuchsHoehe[basis], basis);
+      const schatten = bewuchsHoehe[basis] > 2 && !!ring.lodAb;     // nur nahe Vollfassung großer Pflanzen
+      const kapazitaet = Math.ceil(zellZahl * anteil * 1.3) + 60;
+      const eintrag = { anteil, kapazitaet,
+        art: erzeugeArt(szene, pflanzenTeile(teileCache[name], ring.uRing, ring.lodNah, schatten), kapazitaet, schatten) };
+      if (ring.lodAb) {
+        teileCache[name + "_LOD"] ??= modellTeile(name + "_LOD", bewuchsHoehe[basis], basis);
+        eintrag.fern = erzeugeArt(szene, pflanzenTeile(teileCache[name + "_LOD"], ring.uRing, ring.lodFern, false), kapazitaet, false);
+      }
+      return eintrag;
+    });
+    ring.mitte = null;
+  }
+  let dichteFaktor = 1;              // Leistungsstufe: dünnt nur aus (verbleibende Büschel bleiben stehen)
+  // Zellinhalt hängt nur vom Raster ab → einmal berechnen und merken (spart hill()/wald() bei jeder Neuberechnung)
+  const zellCache = new Map();
+  function zelle(ring, k0, gx, gz) {
+    const key = k0 * 1e8 + (gx + 5000) * 1e4 + (gz + 5000);
+    let c = zellCache.get(key);
+    if (c !== undefined) return c;
+    c = null;
+    const R = ring.raster;
+    const x = (gx + hash(gx, gz, k0 + 1) - 0.5) * R, z = (gz + hash(gx, gz, k0 + 2) - 0.5) * R;
+    const h = hohen.hill(x, z), r = Math.hypot(x, z);
+    if (h >= 0.8 && h <= 70                                   // kein Wasser, nicht hoch am Berg
+      && !(r < 140 && hash(gx, gz, k0 + 7) < 0.85)            // Stadt: nur vereinzelt
+      && !sperrOrte.some(o => Math.hypot(x - o.x, z - o.z) < 40)
+      && !gesperrt(x, z)
+      && hash(gx, gz, k0 + 3) <= 0.55 + hohen.wald(x, z) * 0.25) {
+      let wahl = hash(gx, gz, k0 + 4), k = 0;
+      for (; k < ring.liste.length - 1; k++) { wahl -= ring.liste[k].anteil; if (wahl < 0) break; }
+      const g = (0.75 + hash(gx, gz, k0 + 5) * 0.6) * ring.groesse;
+      c = { k, auswahl: hash(gx, gz, k0 + 9),
+        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.05, z),
+          new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(gx, gz, k0 + 6) * 6.28), new THREE.Vector3(g, g, g)) };
+    }
+    if (zellCache.size > 120000) zellCache.clear();
+    zellCache.set(key, c);
+    return c;
+  }
+
+  function aktualisiereRing(ring, kamera, k0) {
+    const R = ring.raster;
+    const cx = Math.round(kamera.x / R), cz = Math.round(kamera.z / R);
+    const zellen = Math.ceil((ring.aussen + R) / R);   // Rand: die Kamera wandert bis 0,8 R bis zur nächsten Neuberechnung
+    const innenZ = ring.innen > 0 ? Math.max(0, (ring.innen - 1.5 * R) / R) : -1;
+    const aktiv = [];
+    for (let i = -zellen; i <= zellen; i++) for (let j = -zellen; j <= zellen; j++) {
+      const q2 = i * i + j * j;
+      if (q2 > zellen * zellen || q2 < innenZ * innenZ) continue;   // innen blendet der Shader ohnehin aus
+      const c = zelle(ring, k0, cx + i, cz + j);
+      if (c && c.auswahl <= dichteFaktor) aktiv.push(c);
+    }
+    ring.aktiv = aktiv;
+  }
+
+  // jedes Bild: nur Büschel im Sichtkegel zeichnen (Kugel um den Fuß, großzügiger Rand gegen Lücken am Bildrand)
+  const bewuchsKugel = new THREE.Sphere();
+  function zeichneRing(ring) {
+    const zaehler = ring.liste.map(() => 0), zaehlerFern = ring.liste.map(() => 0);
+    const kam = letzteKamera, kp = KAMERA_UNIFORM.value;
+    if (kam) setzeSicht(kam);
+    const rad = ring.groesse * 2.5 + 2, u = UEBERBLENDUNG + 1;
+    const nahBis2 = ring.lodAb ? (ring.lodAb + u) ** 2 : Infinity, fernAb2 = ring.lodAb ? Math.max(0, ring.lodAb - u) ** 2 : Infinity;
+    for (const c of ring.aktiv || []) {
+      const e = c.matrix.elements;
+      if (kam) {
+        bewuchsKugel.center.set(e[12], e[13], e[14]);
+        bewuchsKugel.radius = rad;
+        if (!sicht.intersectsSphere(bewuchsKugel)) continue;
+      }
+      const eintrag = ring.liste[c.k];
+      const d2 = (e[12] - kp.x) ** 2 + (e[14] - kp.z) ** 2;
+      // in der Überblendzone beide Fassungen (der Shader teilt die Pixel auf)
+      if (d2 < nahBis2 && zaehler[c.k] < eintrag.kapazitaet) eintrag.art.setze(zaehler[c.k]++, c.matrix);
+      if (d2 > fernAb2 && zaehlerFern[c.k] < eintrag.kapazitaet) eintrag.fern.setze(zaehlerFern[c.k]++, c.matrix);
+    }
+    ring.liste.forEach((b, k) => { b.art.anzahl(zaehler[k]); if (b.fern) b.fern.anzahl(zaehlerFern[k]); });
+  }
+
+  function aktualisiereBewuchs(kamera) {
+    RINGE.forEach((ring, n) => {
+      if (ring.mitte && Math.hypot(kamera.x - ring.mitte.x, kamera.z - ring.mitte.z) < ring.raster * 0.8) return;
+      aktualisiereRing(ring, kamera, n * 10);
+      ring.mitte = { x: kamera.x, z: kamera.z };
+    });
+    for (const ring of RINGE) zeichneRing(ring);
+  }
+
+  // ---------------------------------------------------------------- pro Bild
+  function aktualisiere(dt, kamera) {
+    aktualisiereBaeume(kamera);       // jedes Bild: Sichtkegel folgt der Kamera ohne Lücken
+    KAMERA_UNIFORM.value.copy(letzteKamera ? letzteKamera.position : kamera);
+    if (!leicht) aktualisiereBewuchs(KAMERA_UNIFORM.value);   // Raster um die Kamera (wie die Einblendung)
+  }
+
+  function setzeQualitaet(stufe) {
+    // stufe 0 (niedrig) … 2 (hoch): Original-/LOD1-Bäume nur näher an der Kamera
+    const st = Math.max(0, Math.min(2, stufe));
+    if (!leicht) setzeBaumWeite([[90, 220], [120, 250], [150, 280]][st]);
+    // Bewuchs: Raster bleibt fest (sonst springen alle Büschel); niedrige Stufen dünnen nur aus
+    const df = [0.6, 0.8, 1][st];
+    if (df !== dichteFaktor) { dichteFaktor = df; for (const r of RINGE) r.mitte = null; }
+  }
+
+  // Sperrflächen, die erst nach dem Aufbau feststehen (z. B. Lavafeld aus quellen.js): Bäume, Bewuchs und
+  // Baum-Kollision dort entfernen. fn(x, z) → true = gesperrt.
+  const sperren = [];
+  function gesperrt(x, z) { for (const f of sperren) if (f(x, z)) return true; return false; }
+  function sperre(fn) {
+    sperren.push(fn);
+    for (const d of baumDaten) if (fn(d.mitte.x, d.mitte.z)) d.gesperrt = true;
+    for (const [k, liste] of hindernisRaster) hindernisRaster.set(k, liste.filter(o => !(o.art === "baum" && fn(o.x, o.z))));
+    zellCache.clear();
+    for (const r of RINGE) r.mitte = null;
+  }
+
+  function info() {
+    const stufen = [0, 0, 0]; for (const d of baumDaten) stufen[d.stufe]++;
+    return { baeume: baeume.length, stufen, gezeichnet: alleArten.reduce((s, a) => s + a.n, 0), weite: STUFE_WEITE };
+  }
+  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre };
+}

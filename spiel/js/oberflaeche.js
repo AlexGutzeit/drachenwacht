@@ -1,0 +1,574 @@
+// oberflaeche.js – HUD, Start-/Pause-Bildschirm, FPS-Anzeige, Qualitätsstufe.
+
+export function erzeugeOberflaeche() {
+  const el = {
+    start: document.getElementById("start-bildschirm"),
+    pause: document.getElementById("pause-bildschirm"),
+    hud: document.getElementById("hud"),
+    stadtProzent: document.getElementById("stadt-prozent"),
+    stadtFill: document.getElementById("stadt-balken-fill"),
+    boostFill: document.getElementById("boost-balken-fill"),
+    tankText: document.getElementById("tank-text"),
+    tankFill: document.getElementById("tank-balken-fill"),
+    hudWurzel: document.getElementById("hud"),
+    fps: document.getElementById("fps-anzeige"),
+    startKnopf: document.getElementById("start"),
+    weiterKnopf: document.getElementById("weiter"),
+    hilfe: document.getElementById("hilfe-tastatur"),
+    einstellungen: document.getElementById("einstellungen-bildschirm"),
+    einstellungenKnopf: document.getElementById("einstellungen"),
+    einstellungenPauseKnopf: document.getElementById("einstellungen-pause"),
+    einstellungenZurueck: document.getElementById("einstellungen-zurueck"),
+    schalterFlugzeug: document.getElementById("schalter-flugzeug"),
+    schalterZielhilfe: document.getElementById("schalter-zielhilfe"),
+    lebenFill: document.getElementById("leben-balken-fill"),
+    trefferBlende: document.getElementById("treffer-blende"),
+    trefferZeichen: document.getElementById("treffer-zeichen"),
+    abschussMeldungen: document.getElementById("abschuss-meldungen"),
+    einstiegAnzeige: document.getElementById("einstieg-anzeige"),
+    hinweisAnzeige: document.getElementById("hinweis-anzeige"),
+    feindBalkenWurzel: document.getElementById("feind-balken-wurzel"),
+    nestHinweis: document.getElementById("nest-hinweis"),
+    katapultAnzeige: document.getElementById("katapult-anzeige"),
+    katapultAbbrechen: document.getElementById("katapult-abbrechen"),
+    // Etappe 4: Modus „Kampf um die Stadt“
+    rundenZeit: document.getElementById("runden-zeit"),
+    ende: document.getElementById("ende-bildschirm"),
+    endeTitel: document.getElementById("ende-titel"),
+    endeText: document.getElementById("ende-text"),
+    endeStats: document.getElementById("ende-stats"),
+    endeNochMalKnopf: document.getElementById("ende-nochmal"),
+    endeHauptmenueKnopf: document.getElementById("ende-hauptmenue"),
+    startStadtKnopf: document.getElementById("start-stadt"),
+    pauseWertung: document.getElementById("pause-wertung"),
+    endeWertung: document.getElementById("ende-wertung"),
+    teamKnopfe: {
+      wasser: document.getElementById("team-wasser"),
+      feuer: document.getElementById("team-feuer"),
+    },
+    schwierigkeitKnopfe: {
+      leicht: document.getElementById("sw-leicht"),
+      normal: document.getElementById("sw-normal"),
+      schwer: document.getElementById("sw-schwer"),
+    },
+    // Etappe 5b: Rundenlänge + Tornado-Ladebalken
+    dauerKnopfe: [5, 10, 15, 20, 30].map(m => ({
+      min: m, knopf: document.getElementById("dauer-" + m),
+    })).filter(x => x.knopf),
+    tornadoAnzeige: document.getElementById("tornado-anzeige"),
+    // Etappe 5e: Modus-Wahl + TDM-HUD
+    tdmStand: document.getElementById("tdm-stand"),
+    tdmEinstellungen: document.getElementById("tdm-einstellungen"),
+    dauerZeile: document.getElementById("dauer-zeile"),
+    modusKnopfe: {
+      stadt: document.getElementById("modus-stadt"),
+      tdm: document.getElementById("modus-tdm"),
+      ei: document.getElementById("modus-ei"),
+    },
+    tdmZielKnopfe: {
+      10: document.getElementById("tdm-ziel-10"),
+      20: document.getElementById("tdm-ziel-20"),
+      30: document.getElementById("tdm-ziel-30"),
+    },
+    tdmStadtKnopf: document.getElementById("tdm-stadt"),
+    // Etappe 5f: Goldenes Ei
+    eiStand: document.getElementById("ei-stand"),
+    eiPfeil: document.getElementById("ei-pfeil"),
+    eiEinstellungen: document.getElementById("ei-einstellungen"),
+    eiZielKnopfe: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({
+      n, knopf: document.getElementById("ei-ziel-" + n),
+    })).filter(x => x.knopf),
+    eiZwischen: document.getElementById("ei-zwischen-bildschirm"),
+    eiZwischenTitel: document.getElementById("ei-zwischen-titel"),
+    eiZwischenText: document.getElementById("ei-zwischen-text"),
+    eiWeiterKnopf: document.getElementById("ei-weiter"),
+    eiZwischenHauptmenue: document.getElementById("ei-zwischen-hauptmenue"),
+  };
+
+  // Team-/Schwierigkeitswahl auf dem Startbildschirm
+  let teamWahl = "wasser";
+  let schwierigkeitWahl = "normal";
+  function setzeTeamWahl(art) {
+    teamWahl = art === "feuer" ? "feuer" : "wasser";
+    for (const [a, k] of Object.entries(el.teamKnopfe)) {
+      k.setAttribute("aria-checked", a === teamWahl ? "true" : "false");
+    }
+  }
+  function setzeSchwierigkeit(s) {
+    schwierigkeitWahl = ["leicht", "normal", "schwer"].includes(s) ? s : "normal";
+    for (const [n, k] of Object.entries(el.schwierigkeitKnopfe)) {
+      k.setAttribute("aria-checked", n === schwierigkeitWahl ? "true" : "false");
+    }
+  }
+  setzeTeamWahl("wasser");
+  setzeSchwierigkeit("normal");
+  // Etappe 5b: Rundenlänge (5/10/15/20/30 min, Standard 5)
+  let dauerWahl = 5;
+  function setzeDauer(min) {
+    dauerWahl = [5, 10, 15, 20, 30].includes(min) ? min : 5;
+    for (const d of el.dauerKnopfe) {
+      d.knopf.setAttribute("aria-checked", d.min === dauerWahl ? "true" : "false");
+    }
+  }
+  for (const d of el.dauerKnopfe) {
+    d.knopf.addEventListener("click", () => setzeDauer(d.min));
+  }
+  setzeDauer(5);
+  el.teamKnopfe.wasser.addEventListener("click", () => setzeTeamWahl("wasser"));
+  el.teamKnopfe.feuer.addEventListener("click", () => setzeTeamWahl("feuer"));
+  for (const [n, k] of Object.entries(el.schwierigkeitKnopfe)) {
+    k.addEventListener("click", () => setzeSchwierigkeit(n));
+  }
+
+  // ---- Etappe 5e: Modus-Wahl (Stadt / TDM / Ei) + TDM-Einstellungen
+  let modusWahl = "stadt";        // "stadt" | "tdm" | "ei"
+  let tdmZiel = 20;
+  let tdmStadt = false;           // „Stadt zählt mit“ – Alex 10.12. abgeschafft (Knopf entfernt)
+  // Etappe 5f: Runden-Ziel im Ei-Modus (1–9, Standard 3)
+  let eiZiel = 3;
+  function setzeEiZiel(n) {
+    eiZiel = Math.max(1, Math.min(9, Math.round(n) || 3));
+    for (const z of el.eiZielKnopfe) {
+      if (z.knopf) z.knopf.setAttribute("aria-checked", String(z.n === eiZiel));
+    }
+  }
+  for (const z of el.eiZielKnopfe) {
+    z.knopf.addEventListener("click", () => setzeEiZiel(z.n));
+  }
+  setzeEiZiel(3);
+  function setzeModusWahl(m) {
+    modusWahl = ["tdm", "ei"].includes(m) ? m : "stadt";
+    if (el.modusKnopfe.stadt) el.modusKnopfe.stadt.setAttribute("aria-checked", String(modusWahl === "stadt"));
+    if (el.modusKnopfe.tdm) el.modusKnopfe.tdm.setAttribute("aria-checked", String(modusWahl === "tdm"));
+    if (el.modusKnopfe.ei) el.modusKnopfe.ei.setAttribute("aria-checked", String(modusWahl === "ei"));
+    if (el.tdmEinstellungen) el.tdmEinstellungen.hidden = modusWahl !== "tdm";
+    if (el.eiEinstellungen) el.eiEinstellungen.hidden = modusWahl !== "ei";
+    if (el.dauerZeile) el.dauerZeile.hidden = modusWahl === "tdm";   // TDM: fest 10 min
+  }
+  function setzeTdmZiel(z) {
+    tdmZiel = [10, 20, 30].includes(z) ? z : 20;
+    for (const [n, k] of Object.entries(el.tdmZielKnopfe)) {
+      if (k) k.setAttribute("aria-checked", String(+n === tdmZiel));
+    }
+  }
+  function setzeTdmStadt(an) {
+    tdmStadt = !!an;
+    if (el.tdmStadtKnopf) {
+      el.tdmStadtKnopf.setAttribute("aria-checked", String(tdmStadt));
+      el.tdmStadtKnopf.textContent = tdmStadt ? "An" : "Aus";
+    }
+  }
+  el.modusKnopfe.stadt?.addEventListener("click", () => setzeModusWahl("stadt"));
+  el.modusKnopfe.tdm?.addEventListener("click", () => setzeModusWahl("tdm"));
+  el.modusKnopfe.ei?.addEventListener("click", () => setzeModusWahl("ei"));
+  for (const [n, k] of Object.entries(el.tdmZielKnopfe)) {
+    k?.addEventListener("click", () => setzeTdmZiel(+n));
+  }
+  el.tdmStadtKnopf?.addEventListener("click", () => setzeTdmStadt(!tdmStadt));
+  setzeModusWahl("stadt");
+  setzeTdmZiel(20);
+  setzeTdmStadt(true);
+
+  const zeigeFps = new URLSearchParams(location.search).get("fps") === "1";
+  if (zeigeFps) el.fps.hidden = false;
+
+  // Touch-Geräte: Tastatur-Hilfe ausblenden (Touch-Buttons sind sichtbar)
+  if (("ontouchstart" in window) || navigator.maxTouchPoints > 0) {
+    el.hilfe.innerHTML =
+      "<span>Links: <b>Steuerknüppel</b> nicken/kurven</span>" +
+      "<span>Rechts: <b>Schubhebel</b> (Tempo, Schweben), <b>Rolle</b>, <b>Looping</b>, <b>Spucken</b></span>";
+  }
+
+  // Kurzer Hinweis (z. B. „zu tief für Looping“), blendet nach ~1,6 s aus
+  let hinweisBis = 0;
+  function zeigeHinweis(text) {
+    el.hinweisAnzeige.textContent = text;
+    el.hinweisAnzeige.hidden = false;
+    hinweisBis = performance.now() + 1600;
+  }
+  function pruefeHinweis() {
+    if (!el.hinweisAnzeige.hidden && performance.now() > hinweisBis) {
+      el.hinweisAnzeige.hidden = true;
+    }
+  }
+
+  // Etappe 5a: großer Hinweis „Tippen oder Taste drücken zum Abheben“
+  let nestHinweisAn = false;
+  function zeigeNestHinweis(an) {
+    an = !!an;
+    if (an === nestHinweisAn) return;
+    nestHinweisAn = an;
+    if (el.nestHinweis) el.nestHinweis.hidden = !an;
+  }
+
+  // ---- Etappe 5a: Wertungstabelle (Pausen- und Ende-Bildschirm)
+  /** Tabelle je Drache + Teamsummen + Rundenstand bauen (HTML-String). */
+  function baueWertungHtml(w) {
+    if (!w || !w.zeilen || w.zeilen.length === 0) return "";
+    let html = '<div class="wertung-rollo">' +
+      '<table class="wertung-tabelle"><thead><tr>' +
+      "<th>Drache</th><th>Team</th><th>Abschüsse</th><th>Tode</th>" +
+      "<th>entzündet</th><th>gelöscht</th></tr></thead><tbody>";
+    for (const z of w.zeilen) {
+      html += `<tr class="team-${z.team}"><td class="wertung-name">${z.name}</td>` +
+        `<td>${z.team === "wasser" ? "Wasser" : "Feuer"}</td>` +
+        `<td>${z.abschuesse}</td><td>${z.tode}</td>` +
+        `<td>${z.entzuendet}</td><td>${z.geloescht}</td></tr>`;
+    }
+    html += "</tbody><tfoot>";
+    for (const team of ["wasser", "feuer"]) {
+      const s = w.teamsummen[team];
+      html += `<tr class="team-${team} wertung-summe"><td>Summe ${team === "wasser" ? "Wasser" : "Feuer"}</td><td></td>` +
+        `<td>${s.abschuesse}</td><td>${s.tode}</td>` +
+        `<td>${s.entzuendet}</td><td>${s.geloescht}</td></tr>`;
+    }
+    html += "</tfoot></table></div>";
+    const r = w.runde;
+    const m = Math.floor(r.zeitRest / 60), s2 = r.zeitRest % 60;
+    // Etappe 5e: TDM – Teamstand + Stadtbonus aufgeschlüsselt
+    if (w.tdm) {
+      const t = w.tdm;
+      const bonus = "";   // Alex 10.12.: Stadtbonus abgeschafft
+      html += `<div class="wertung-stand"><b>Team-Death-Match:</b> ⚔ Wasser ${t.teamAbschuesse.wasser} : ` +
+        `${t.teamAbschuesse.feuer} Feuer · Ziel ${t.ziel}${bonus} · ⏳ ${m}:${String(s2).padStart(2, "0")}` +
+        (r.ergebnis ? ` · Ergebnis: <b>${ergebnisText(r.ergebnis)}</b>` : "") + "</div>";
+      return html;
+    }
+    html += `<div class="wertung-stand">Rundenstand: ⏳ ${m}:${String(s2).padStart(2, "0")} · ` +
+      (r.regel.startsWith("Goldenes Ei") ? "" : `🏘 ${r.stadtProzent} % der Stadt · `) + `Regel: ${r.regel}` +
+      (r.ergebnis ? ` · Ergebnis: <b>${ergebnisText(r.ergebnis)}</b>` : "") + "</div>";
+    return html;
+  }
+
+  function ergebnisText(e) {
+    return e === "wasser" ? "Wasser" : e === "feuer" ? "Feuer" : e === "unentschieden" ? "Unentschieden" : "";
+  }
+
+  /** Pausen-Bildschirm: Wertung einblenden (leer = bei freiem Flug). */
+  function zeigeWertungPanel(wertung) {
+    if (!el.pauseWertung) return;
+    const html = baueWertungHtml(wertung);
+    el.pauseWertung.innerHTML = html || "<p class='geschichte'>Keine Runde aktiv.</p>";
+  }
+
+  // ---- Etappe 5a: Katapult-HUD (Feuerteam) + Abbrechen-Knopf
+  let letzterKatapultText = "";
+  function zeigeKatapult(k) {
+    if (!el.katapultAnzeige) return;
+    if (!k) {
+      el.katapultAnzeige.hidden = true;
+      if (el.katapultAbbrechen) el.katapultAbbrechen.hidden = true;
+      letzterKatapultText = "";
+      return;
+    }
+    el.katapultAnzeige.hidden = false;
+    const text = k.bereit ? "Katapult bereit" :
+      `Katapult lädt: ${Math.ceil((1 - k.ladung) * k.ladezeit)} s`;
+    if (text !== letzterKatapultText) {
+      letzterKatapultText = text;
+      el.katapultAnzeige.textContent = text;
+      el.katapultAnzeige.classList.toggle("laedt", !k.bereit);
+    }
+  }
+  function zeigeKatapultZiel(an) {
+    if (el.katapultAbbrechen) el.katapultAbbrechen.hidden = !an;
+  }
+
+  function zeigeBildschirm(zustand) {
+    el.start.hidden = zustand !== "start";
+    el.pause.hidden = zustand !== "pause";
+    el.einstellungen.hidden = zustand !== "einstellungen";
+    el.ende.hidden = zustand !== "ende";
+    if (el.eiZwischen) el.eiZwischen.hidden = zustand !== "zwischen";
+    el.hud.hidden = zustand === "start" || zustand === "einstellungen" || zustand === "zwischen"
+      || zustand === "mehrspieler" || zustand === "raum";
+    if (zustand !== "ende" && el.rundenZeit) el.rundenZeit.hidden = true;
+    if (zustand !== "laeuft" && el.tdmStand) el.tdmStand.hidden = true;
+    // Etappe 5f: Ei-HUD nur im laufenden Ei-Spiel
+    if (el.eiStand && zustand !== "laeuft") el.eiStand.hidden = true;
+    if (el.eiPfeil && zustand !== "laeuft") el.eiPfeil.hidden = true;
+    if (zustand !== "läuft" && zustand !== "laeuft" && el.nestHinweis) {
+      el.nestHinweis.hidden = true;
+      if (typeof nestHinweisAn !== "undefined") nestHinweisAn = false;
+    }
+  }
+
+  // ---- Etappe 4: Runden-Anzeige und Ende-Bildschirm
+  let letzteRundenZeitText = "";
+  function zeigeRundenZeit(sek, verlaengerung = false) {
+    if (!el.rundenZeit) return;
+    if (sek === null || sek === undefined) { el.rundenZeit.hidden = true; return; }
+    el.rundenZeit.hidden = false;
+    const m = Math.floor(Math.max(0, sek) / 60);
+    const s = Math.floor(Math.max(0, sek) % 60);
+    // Alex 10.12.: Verlängerung (TDM-Gleichstand bzw. Ei unterwegs) statt 0:00
+    const text = verlaengerung ? "Verlängerung" : `${m}:${String(s).padStart(2, "0")}`;
+    if (text !== letzteRundenZeitText) {
+      letzteRundenZeitText = text;
+      el.rundenZeit.textContent = text;
+    }
+  }
+
+  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei }) {
+    el.endeTitel.textContent = text;
+    el.endeTitel.style.color = sieg ? "#8fe08a" : ergebnis === "unentschieden" ? "#d8d0a0" : "#e07850";
+    if (tdm && ergebnis) {
+      // Etappe 5e: Team-Death-Match – Stand + Stadtbonus aufschlüsseln
+      const stand = `Abschüsse: ${tdm.teamAbschuesse.wasser} : ${tdm.teamAbschuesse.feuer} (Ziel ${tdm.ziel})`;
+      const bonus = "";   // Alex 10.12.: Stadtbonus abgeschafft
+      const werText = ergebnis === "unentschieden" ? "Unentschieden!"
+        : `${ergebnis === "wasser" ? "Wasser" : "Feuer"} hat gewonnen.`;
+      el.endeText.textContent = stand + bonus + " · " + werText +
+        (sieg ? " Euer Team hat gewonnen." : ergebnis === "unentschieden" ? "" : " Euer Team hat verloren.");
+    } else if (ei && ergebnis) {
+      // Alex 10.12.: beim Ei zählen nur die Eier
+      el.endeText.textContent = `Gewonnene Runden: 💧 ${ei.rundenSiege.wasser} : ${ei.rundenSiege.feuer} 🔥 (Ziel ${ei.ziel}). ` +
+        (sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.");
+    } else {
+      const wer = ergebnis === "wasser" ? "Wasser" : "Feuer";
+      // Regel: unter 20 % sofort Feuer, sonst am Ende ab 50 % Wasser (modus.js)
+      const lage = ergebnis === "wasser" ? `${stadtProzent} % der Stadt stehen noch – mehr als die Hälfte.`
+        : stadtProzent < 20 ? `Nur noch ${stadtProzent} % der Stadt stehen.`
+        : `Nur noch ${stadtProzent} % der Stadt stehen – weniger als die Hälfte.`;
+      el.endeText.textContent = lage + " " + (sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.") +
+        ` (${wer} ${ergebnis === "wasser" ? "verteidigte" : "eroberte"} die Stadt)`;
+    }
+    el.endeStats.textContent =
+      `Eigene Abschüsse: ${stats.abschuesse} · ` +
+      (stats.entzuendet + stats.geloescht > 0
+        ? (stats.entzuendet >= stats.geloescht
+            ? `Häuser entzündet: ${stats.entzuendet}`
+            : `Häuser gelöscht: ${stats.geloescht}`)
+        : "Häuser: –");
+    if (el.endeWertung) el.endeWertung.innerHTML = baueWertungHtml(w);
+    zeigeBildschirm("ende");
+    el.rundenZeit.hidden = true;
+  }
+
+  let letzteStadtProzent = -1;
+  let letzteLeben = -1;
+  let letzteMeldungen = "";
+  let letzteEinstiegText = null;
+  // Etappe 5e: TDM-Stand-Zeile (oben) – nur aktualisieren, wenn sich was ändert
+  let letzteTdmText = "";
+  /** TDM-HUD: „Wasser 7 : 5 Feuer · Ziel 20“ (null = aus). */
+  function zeigeTdmStand(r) {
+    if (!el.tdmStand) return;
+    if (!r || r.modus !== "tdm" || !r.laeuft) { el.tdmStand.hidden = true; return; }
+    const text = `💧 ${r.teamAbschuesse.wasser} : ${r.teamAbschuesse.feuer} 🔥 · Ziel ${r.ziel}`;
+    if (text !== letzteTdmText) {
+      letzteTdmText = text;
+      el.tdmStand.textContent = text;
+    }
+    el.tdmStand.hidden = false;
+  }
+
+  // ---- Etappe 5f: Goldenes Ei – HUD-Zeile + Randpfeil + Zwischenbildschirm
+  let letzteEiText = "";
+  /** Ei-HUD: „Runde 2 · 💧 1 : 0 🔥 · Ziel 3“ + Ei-Ort + Pfeil (null = aus). */
+  function zeigeEi(d) {
+    if (!el.eiStand) return;
+    if (!d) { el.eiStand.hidden = true; if (el.eiPfeil) el.eiPfeil.hidden = true; return; }
+    const text = `Runde ${d.rundeNr} · 💧 ${d.siege.wasser} : ${d.siege.feuer} 🔥 · Ziel ${d.ziel}` +
+      `<small>${d.wo}</small>`;
+    if (text !== letzteEiText) {
+      letzteEiText = text;
+      el.eiStand.innerHTML = text;
+    }
+    el.eiStand.hidden = false;
+    // Pfeil am Bildschirmrand (Ei nicht im Blick)
+    if (el.eiPfeil) {
+      if (!d.pfeil) { el.eiPfeil.hidden = true; }
+      else {
+        const w = window.innerWidth, h = window.innerHeight;
+        const cx = w / 2, cy = h / 2;
+        const rad = Math.min(w, h) * 0.42;
+        const a = d.pfeil.winkel;
+        el.eiPfeil.style.left = (cx + Math.sin(a) * rad - 15) + "px";
+        el.eiPfeil.style.top = (cy - Math.cos(a) * rad - 18) + "px";
+        el.eiPfeil.style.transform = `rotate(${a}rad)`;
+        el.eiPfeil.hidden = false;
+      }
+    }
+  }
+
+  /** Kurzer Zwischenbildschirm mit dem Rundenstand (Ei-Match). */
+  function zeigeRundenende(details) {
+    if (!el.eiZwischen) return;
+    const ei = details.ei;
+    if (el.eiZwischenTitel) {
+      el.eiZwischenTitel.textContent = ei && ei.letzteRunde
+        ? `Runde ${ei.rundeNr} vorbei`
+        : "Runde vorbei";
+    }
+    if (el.eiZwischenText && ei && ei.letzteRunde) {
+      const lr = ei.letzteRunde;
+      const name = (t) => t === "wasser" ? "Wasser" : "Feuer";
+      // Alex 10.12.: beim Ei zählen nur die Eier – ohne Ablieferung ist die Runde unentschieden
+      el.eiZwischenText.innerHTML =
+        (lr.ablieferte ? `🥚 ${name(lr.ablieferte)} hat das Ei abgeliefert.<br><b>${name(lr.ablieferte)} gewinnt die Runde.</b>`
+          : `Niemand hat das Ei abgeliefert.<br><b>Die Runde ist unentschieden.</b>`) +
+        `<br>Match: 💧 ${ei.rundenSiege.wasser} : ${ei.rundenSiege.feuer} 🔥 · Ziel ${ei.ziel}`;
+    }
+  }
+  // Feind-Balken: kleine poolte HTML-Überlagerungen (pro Drache einer)
+  const feindBalken = new Map();   // id -> {el, fill}
+
+  function aktualisiereKampfHud({ leben, trefferMarke, rotRand, meldungen, einstiegSek, feinde }) {
+    // eigener Gesundheitsbalken
+    const lp = Math.round(leben * 100);
+    if (lp !== letzteLeben) {
+      letzteLeben = lp;
+      el.lebenFill.style.width = lp + "%";
+      el.lebenFill.style.background = lp > 60
+        ? "linear-gradient(90deg,#3ec46e,#7fe89a)"
+        : lp > 30
+          ? "linear-gradient(90deg,#cfae3a,#e8d060)"
+          : "linear-gradient(90deg,#c04a32,#e07850)";
+    }
+    // Treffer-Markierung im Fadenkreuz + roter Rand
+    el.trefferZeichen.style.opacity = trefferMarke ? "1" : "0";
+    el.trefferBlende.style.opacity = rotRand ? "1" : "0";
+    // Abschussmeldungen (oben rechts, verschwinden nach 5 s – der Kampf
+    // liefert nur aktive Meldungen)
+    const mText = meldungen.join("|");
+    if (mText !== letzteMeldungen) {
+      letzteMeldungen = mText;
+      el.abschussMeldungen.innerHTML = "";
+      for (const m of meldungen) {
+        const d = document.createElement("div");
+        d.className = "abschuss-meldung";
+        d.textContent = m;
+        el.abschussMeldungen.appendChild(d);
+      }
+    }
+    // Wiedereinstieg-Countdown
+    if (einstiegSek !== null && einstiegSek !== undefined) {
+      el.einstiegAnzeige.hidden = false;
+      const text = "Wiedereinstieg in " + einstiegSek + " …";
+      if (text !== letzteEinstiegText) {
+        letzteEinstiegText = text;
+        el.einstiegAnzeige.textContent = text;
+      }
+    } else {
+      el.einstiegAnzeige.hidden = true;
+      letzteEinstiegText = null;
+    }
+    // kleine Gesundheitsbalken über anderen Drachen (bis ~150 m)
+    const seen = new Set();
+    for (const f of feinde || []) {
+      let b = feindBalken.get(f.id);
+      if (!b) {
+        const d2 = document.createElement("div");
+        d2.className = "feind-balken";
+        const fill = document.createElement("div");
+        d2.appendChild(fill);
+        el.feindBalkenWurzel.appendChild(d2);
+        b = { el: d2, fill };
+        feindBalken.set(f.id, b);
+      }
+      seen.add(f.id);
+      b.el.style.display = "block";
+      b.el.style.left = f.x + "px";
+      b.el.style.top = f.y + "px";
+      b.fill.style.width = Math.round(f.anteil * 100) + "%";
+      b.fill.style.background = f.art === "feuer"
+        ? "linear-gradient(90deg,#e05a20,#ffb040)"
+        : "linear-gradient(90deg,#2f8fd8,#6fd0e8)";
+    }
+    for (const [id, b] of feindBalken) {
+      if (!seen.has(id)) b.el.style.display = "none";
+    }
+  }
+
+  function aktualisiereHud({ stadt, boost, tank, glut, art, dt, fps, stadtSichtbar }) {
+    pruefeHinweis();
+    // Etappe 5e: Stadtbalken (Beschriftung + Balken) nur, wenn die Stadt zählt
+    const stadtBalkenEl = document.getElementById("stadt-balken");
+    if (stadtBalkenEl) {
+      stadtBalkenEl.hidden = stadtSichtbar === false;
+      if (stadtBalkenEl.previousElementSibling) stadtBalkenEl.previousElementSibling.hidden = stadtSichtbar === false;
+    }
+    if (stadt.zustandProzent !== letzteStadtProzent && stadtSichtbar !== false) {
+      letzteStadtProzent = stadt.zustandProzent;
+      el.stadtProzent.textContent = stadt.zustandProzent + " %";
+      el.stadtFill.style.width = stadt.zustandProzent + "%";
+      // Farbe: grün -> gelb -> rot
+      const p = stadt.zustandProzent;
+      el.stadtFill.style.background = p > 66
+        ? "linear-gradient(90deg,#59c26e,#8fe08a)"
+        : p > 33
+          ? "linear-gradient(90deg,#cfae3a,#e8d060)"
+          : "linear-gradient(90deg,#c04a32,#e07850)";
+    }
+    el.boostFill.style.width = Math.round(boost * 100) + "%";
+    // Etappe 2: Wasser- bzw. Glut-Balken je nach Spielerart
+    // Ein Balken für beide Arten: Wasserdrache zeigt den Tank, Feuerdrache die Glut
+    const vorrat = art === "feuer" ? glut : tank;
+    if (vorrat !== undefined) {
+      el.tankFill.style.width = Math.round(vorrat * 100) + "%";
+    }
+    if (zeigeFps && fps !== undefined) {
+      el.fps.textContent = `${Math.round(fps)} B/s · ${dt.toFixed(1)} ms`;
+    }
+  }
+
+  function zeigeArtModus(art) {
+    el.hudWurzel.classList.toggle("feuer-modus", art === "feuer");
+    el.tankText.textContent = art === "feuer" ? "Glut" : "Wasser";
+  }
+
+  function zeigeSchalterFlugzeug(an) {
+    el.schalterFlugzeug.setAttribute("aria-checked", an ? "true" : "false");
+    el.schalterFlugzeug.textContent = an ? "An" : "Aus";
+  }
+
+  function zeigeSchalterZielhilfe(an) {
+    el.schalterZielhilfe.setAttribute("aria-checked", an ? "true" : "false");
+    el.schalterZielhilfe.textContent = an ? "An" : "Aus";
+  }
+
+  // Etappe 5b: Tornado-Ladebalken für BEIDE Teams („Wassertornado lädt 60 %“)
+  let tornadoLetzterText = "";
+  function zeigeTornado(daten) {
+    if (!el.tornadoAnzeige) return;
+    if (!daten) { el.tornadoAnzeige.hidden = true; return; }
+    const zeilen = [];
+    for (const art of ["wasser", "feuer"]) {
+      const d = daten[art];
+      if (!d || (d.ladung <= 0 && !d.kraft)) continue;
+      const name = art === "wasser" ? "Wassertornado" : "Feuertornado";
+      const farbe = art === "wasser" ? "#4ec3e8" : "#ff8a3c";
+      const wert = d.kraft !== null ? d.kraft : d.ladung;
+      const text = d.kraft !== null
+        ? `${name} ${Math.round(d.kraft * 100)} %`
+        : `${name} lädt ${Math.round(d.ladung * 100)} %`;
+      zeilen.push(`<div class="tornado-ein"><span>${text}</span>` +
+        `<div class="balken"><div class="fuellung" style="width:${Math.round(wert * 100)}%;background:${farbe}"></div></div></div>`);
+    }
+    const html = zeilen.join("");
+    if (html !== tornadoLetzterText) {
+      tornadoLetzterText = html;
+      el.tornadoAnzeige.innerHTML = html;
+    }
+    el.tornadoAnzeige.hidden = !html;
+  }
+
+  return {
+    zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis,
+    zeigeSchalterFlugzeug, zeigeSchalterZielhilfe, zeigeArtModus,
+    zeigeRundenZeit, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
+    zeigeKatapult, zeigeKatapultZiel, zeigeTornado, zeigeTdmStand,
+    wahl: () => ({ team: teamWahl, schwierigkeit: schwierigkeitWahl, dauerMin: dauerWahl,
+      modus: modusWahl, tdmZiel, tdmStadtZaehlt: tdmStadt, eiZiel }),
+    setzeModusWahl, setzeTdmZiel, setzeTdmStadt,
+    zeigeEi, zeigeRundenende,
+    eiWeiterKnopf: el.eiWeiterKnopf, eiZwischenHauptmenue: el.eiZwischenHauptmenue,
+    startKnopf: el.startKnopf, weiterKnopf: el.weiterKnopf,
+    startStadtKnopf: el.startStadtKnopf,
+    endeNochMalKnopf: el.endeNochMalKnopf, endeHauptmenueKnopf: el.endeHauptmenueKnopf,
+    einstellungenKnopf: el.einstellungenKnopf, einstellungenPauseKnopf: el.einstellungenPauseKnopf,
+    einstellungenZurueck: el.einstellungenZurueck, schalterFlugzeug: el.schalterFlugzeug,
+    schalterZielhilfe: el.schalterZielhilfe,
+  };
+}

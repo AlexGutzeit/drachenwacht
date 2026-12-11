@@ -1,0 +1,1 @@
+{"name":"drachenwacht-server","version":"0.1.0","private":true,"type":"module","description":"Mehrspieler-Server der Drachenwacht (Etappe 6b1)","main":"spielserver.mjs","scripts":{"start":"node spielserver.mjs","test":"node ../pi-tests/50-server.mjs"},"dependencies":{"ws":"^8.23.2"}}

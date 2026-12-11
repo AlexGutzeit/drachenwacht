@@ -1,0 +1,21 @@
+[Unit]
+Description=Drachenwacht: Mehrspieler-Server (WebSocket /ws)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Ein Worker je Raum (~200–300 MB), höchstens DW_MAX_RAEUME Räume
+Environment=PORT=8790 HOST=127.0.0.1 NODE_ENV=production DW_MAX_RAEUME=2
+WorkingDirectory=/opt/drachenwacht/server
+ExecStart=/usr/bin/node /opt/drachenwacht/server/spielserver.mjs
+DynamicUser=yes
+MemoryMax=700M
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+spiele.example.org {
+	# WebSocket des Spielservers (der Server erwartet den Pfad /ws)
+	handle /drachenwacht/ws {
+		rewrite * /ws
+		reverse_proxy 127.0.0.1:8790
+	}
+	# Das Spiel selbst: statische Dateien aus spiel/
+	handle_path /drachenwacht/* {
+		root * /opt/drachenwacht/spiel
+		file_server
+	}
+}

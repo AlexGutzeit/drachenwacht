@@ -1,0 +1,348 @@
+// brennen.js – Etappe 4: Häuser brennen, löschen, zerstören, wiederaufbauen.
+//
+// Zustände je Haus (Datenfelder in stadt.js): zustand ∈ heil|brennt|
+// zerstoert|aufbau, feuer 0..1 (Brandstärke), gesundheit 0..1, russ 0..1,
+// aufbau 0..1. Brennbar: alle Häuser + Kirche; NICHT mauer/tor/turm.
+//
+// Wirkung folgt der getroffenen Strahl-MENGE (wie bei Testfeuern in
+// feuer.js): Treffer auf das Haus (strahlen.js -> reaktionHaus) ODER auf
+// einen Brandherd (feuer.js -> hausBrandCb) zählen hier zusammen.
+//
+// Ereignisse (für den Modus „Kampf um die Stadt“): setzeEreignisCb
+// (cb({typ: "entzuendet"|"geloescht"|"zerstoert"|"wiederhergestellt",
+//      hausId, pos:[x,y,z]})).
+//
+// AlleBalance-Werte als Konstanten unten – Tabelle in NOTIZEN.md.
+
+import * as THREE from "three";
+
+// ---- Brand
+const WACHSTUM = 0.04;             // Feuerstärke je Sekunde (von selbst, bis 1)
+const SCHADEN_RATE = 0.035;        // Gesundheit/s bei feuer=1 (~30 s bis Ruine)
+const RUSS_RATE = 0.07;            // Ruß je Sekunde (steigt mit dem Feuer)
+// ---- Übergreifen
+const UEBERGRIEF_SCHWELLE = 0.6;   // Feuerstärke ab der Übergreifen möglich ist
+const UEBERGRIEF_WARTEZEIT = 8;    // s über der Schwelle
+const UEBERGRIEF_DISTANZ = 30;     // m bis zum Nachbarn (Auftrag sagt 14 m;
+                                   // im aktuellen Stadtgrundriss liegen Häuser
+                                   // aber ~25 m auseinander – mit 14 m würde
+                                   // Übergreifen nie greifen. Siehe NOTIZEN.)
+const UEBERGRIEF_CHANCE = 0.06;    // Wahrscheinlichkeit pro Sekunde (Claude 07.12.: 0,04 → Wasser gewann immer)
+// ---- Löschen / Erholung
+const HAUS_WASSER_WIRKUNG = 0.65;  // Feuerstärke runter je Wassermenge
+                                   // (voller Strahl ≈ 0,3/s -> 3–4 s bis heil)
+const HAUS_FEUER_WIRKUNG = 2.4;    // Feuerstärke hoch je Flammenmenge
+                                   // (guter 1–2-s-Anflug entzündet sicher)
+const NAehe_FEUER_WIRKUNG = 1.1;   // Brandspray am Haus-Rand (aufs Land)
+const NAehe_FEUER_REICHweite = 4;  // m um das Haus
+const ERHOLUNG_RATE = 0.004;       // Gesundheit/s bei heil ohne Feuer (07.12.: 0,01 → 0,006; 08.12.: 0,004)
+const ERHOLUNG_VERZÖGERUNG = 10;   // s ohne Feuer
+const RUSS_ABBLAUEN = 0.012;       // Ruß abbauen je Sekunde
+// ---- Zerstörung / Wiederaufbau
+const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
+const AUFBAU_WARTEZEIT = 70;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 75; 10.12. abends nach Strahl-Angleichung: 70 + Katapult 60 s → 14 : 16, Ø 47 % in 30 Runden)
+const AUFBAU_DAUER = 70;           // s bis fertig (07.12.: 35 → 50; 08.12.: 70)
+// ---- Quellen (quellen.js saugt Glut)
+const SAUGE_RATE = 0.05;           // Hausfeuer runter je Sekunde beim Saugen
+
+export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
+  let ereignisCb = null;
+  const _p = new THREE.Vector3();
+
+  function melde(typ, haus) {
+    if (!ereignisCb) return;
+    ereignisCb({
+      typ, hausId: haus.id,
+      pos: [haus.position.x, haus.position.y, haus.position.z],
+    });
+  }
+
+  // ------------------------------------------------------------ Brandherde
+  function herdeAnzahl(haus) {
+    if (haus.art === "kirche") return 3;
+    return haus.groesse >= 11 ? 3 : haus.groesse >= 8 ? 2 : 1;
+  }
+
+  /** Brandherde (Dach/Fenster) je Haus (nach Größe) setzen/entfernen. */
+  function syncHerde(haus) {
+    const brennt = haus.zustand === "brennt" && haus.feuer > 0.02;
+    if (!brennt) {
+      if (haus.herde) {
+        for (const f of haus.herde) feuer.liste.splice(feuer.liste.indexOf(f), 1);
+        haus.herde = null;
+      }
+      return;
+    }
+    if (!haus.herde) {
+      const n = herdeAnzahl(haus);
+      haus.herde = [];
+      const c = Math.cos(haus.rotationY), s = Math.sin(haus.rotationY);
+      for (let k = 0; k < n; k++) {
+        // Verteilt über Dach/Fassade, etwas außerhalb der Mitte
+        const a = (k / n) * Math.PI * 2 + haus.id * 1.7;
+        const r = haus.halbmesser * (k === 0 ? 0.15 : 0.5);
+        const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
+        const wx = haus.position.x + lx * c + lz * s;
+        const wz = haus.position.z - lx * s + lz * c;
+        const wy = haus.position.y + haus.hoehe * (0.45 + 0.35 * ((k * 0.37 + 0.2) % 1));
+        const f = feuer.erzeugeBrandHerde(haus.id, [wx, wy, wz]);
+        haus.herde.push(f);
+      }
+    }
+    // Stärke der Herde folgt dem Hausfeuer (leicht gestaffelt)
+    haus.herde.forEach((f, k) => {
+      f.staerke = Math.max(0.05, haus.feuer * (k === 0 ? 1 : 0.75));
+      f.brennt = true;
+    });
+  }
+
+  // ------------------------------------------------------------ Zustand
+  function entzuende(haus, staerke = 0.35) {
+    if (!haus.brennbar) return false;
+    if (haus.zustand === "zerstoert") return false;
+    const warHeil = haus.zustand !== "brennt";
+    haus.feuer = Math.max(haus.feuer, staerke);
+    haus.zustand = "brennt";
+    haus.vollZeit = 0;
+    if (warHeil) melde("entzuendet", haus);
+    syncHerde(haus);
+    stadt.setzeHausBild(haus);
+    return true;
+  }
+
+  function loesche(haus) {
+    if (haus.zustand !== "brennt") return false;
+    haus.feuer = 0;
+    haus.zustand = "heil";   // Gesundheit bleibt, wie sie ist
+    haus.zeitOhneFeuer = letzterZeit;
+    syncHerde(haus);
+    feuer.dampfSaeule(new THREE.Vector3(haus.position.x, haus.position.y + haus.hoehe * 0.7, haus.position.z));
+    melde("geloescht", haus);
+    stadt.setzeHausBild(haus);
+    return true;
+  }
+
+  function zerstoere(haus) {
+    haus.feuer = 0;
+    haus.zustand = "zerstoert";
+    haus.gesundheit = 0;
+    haus.glimmst = 1;                 // glimmt/raucht noch GLIMM_DAUER s
+    haus.zeitZerstoert = letzterZeit;
+    syncHerde(haus);
+    melde("zerstoert", haus);
+    stadt.setzeHausBild(haus);
+  }
+
+  function beginneAufbau(haus) {
+    haus.zustand = "aufbau";
+    haus.aufbau = haus.aufbau || 0;   // Zwischenstand bleibt erhalten
+    stadt.setzeHausBild(haus);
+  }
+
+  // ------------------------------------------------------------ Wirkung
+  /** Treffer auf ein Haus oder dessen Brandherd (wasser|feuer, menge). */
+  function reaktionHaus(hausId, art, menge, pos) {
+    const haus = stadt.haeuser.find(h => h.id === hausId);
+    if (!haus || !haus.brennbar) return;
+    if (haus.zustand === "zerstoert") return;
+    if (art === "wasser") {
+      if (haus.feuer <= 0) {
+        // Wasser auf einem nicht brennenden Haus: nur benetzen (Dampf)
+        if (pos && Math.random() < 0.3) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
+        return;
+      }
+      haus.feuer = Math.max(0, haus.feuer - HAUS_WASSER_WIRKUNG * (menge || 0));
+      if (pos && Math.random() < 0.25) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
+      if (haus.feuer <= 0) loesche(haus);
+    } else {
+      if (haus.zustand === "aufbau") {
+        // Feuer im Aufbau: fängt wieder Feuer, Aufbau stoppt
+        entzuende(haus, Math.max(0.2, haus.feuer));
+      } else if (haus.zustand === "heil") {
+        // Anzünden nach getroffener Menge (ein guter Anflug entzündet)
+        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * 0.5);
+        if (haus.feuer >= 0.12) entzuende(haus, haus.feuer);
+        else stadt.setzeHausBild(haus);
+      } else if (haus.zustand === "brennt") {
+        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0));
+      }
+    }
+  }
+
+  /** Brandspray aufs Land in der Nähe eines Hauses (Feuerstrahl). */
+  function feuerNaehe(pos, menge) {
+    for (const haus of stadt.haeuser) {
+      if (!haus.brennbar || haus.zustand === "zerstoert") continue;
+      const r = haus.halbmesser;
+      const dx = pos[0] - haus.position.x, dz = pos[2] - haus.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d > r + NAehe_FEUER_REICHweite) continue;
+      const fall = d <= r ? 1 : 1 - (d - r) / NAehe_FEUER_REICHweite;
+      reaktionHaus(haus.id, "feuer", (menge || 0) * fall * (NAehe_FEUER_WIRKUNG / HAUS_FEUER_WIRKUNG), pos);
+    }
+  }
+
+  /** Glut saugen (Feuerdrache nahe einem brennenden Haus, quellen.js).
+   *  Solange gesaugt wird, wächst das Feuer nicht nach ( nets-enkung
+   *  -0,05/s wie in der Gleichgewichtstabelle). */
+  function saugeGlut(hausId, dt) {
+    const haus = stadt.haeuser.find(h => h.id === hausId);
+    if (!haus || haus.zustand !== "brennt") return false;
+    haus.feuer = Math.max(0, haus.feuer - SAUGE_RATE * dt);
+    haus.gesaugtBis = letzterZeit + 0.5;
+    if (haus.feuer <= 0) loesche(haus);
+    return true;
+  }
+
+  // ------------------------------------------------------------ Schritt
+  let letzterZeit = 0;
+
+  function aktualisiere(dt, zeit) {
+    letzterZeit = zeit;
+    for (const haus of stadt.haeuser) {
+      if (!haus.brennbar) continue;
+
+      if (haus.zustand === "brennt") {
+        // Feuer wächst von selbst langsam bis 1 – außer es wird gerade
+        // Glut abgesaugt (dann sinkt es netto)
+        if (zeit > (haus.gesaugtBis ?? -100)) {
+          haus.feuer = Math.min(1, haus.feuer + WACHSTUM * dt);
+        }
+        // Brennen kostet Gesundheit; Ruß steigt mit
+        haus.gesundheit = Math.max(0, haus.gesundheit - SCHADEN_RATE * haus.feuer * dt);
+        haus.russ = Math.min(1, haus.russ + RUSS_RATE * haus.feuer * dt);
+        // Übergreifen: voll über der Schwelle seit > 8 s -> Nachbar
+        if (haus.feuer > UEBERGRIEF_SCHWELLE) {
+          haus.vollZeit = (haus.vollZeit || 0) + dt;
+          if (haus.vollZeit > UEBERGRIEF_WARTEZEIT) {
+            for (const nachbar of stadt.haeuser) {
+              if (nachbar === haus || !nachbar.brennbar) continue;
+              if (nachbar.zustand === "zerstoert" || nachbar.zustand === "brennt") continue;
+              const d = Math.hypot(nachbar.position.x - haus.position.x,
+                nachbar.position.z - haus.position.z);
+              if (d < UEBERGRIEF_DISTANZ && Math.random() < UEBERGRIEF_CHANCE * dt) {
+                entzuende(nachbar, 0.3);
+              }
+            }
+          }
+        } else {
+          haus.vollZeit = 0;
+        }
+        // Brandherde folgen der Feuerstärke
+        syncHerde(haus);
+        if (haus.gesundheit <= 0) zerstoere(haus);
+
+      } else if (haus.zustand === "zerstoert") {
+        // Glimmen/Räuchern noch eine Weile
+        if (haus.glimmst > 0) {
+          haus.glimmst = Math.max(0, haus.glimmst - dt / GLIMM_DAUER);
+          if (Math.random() < dt * 6 * haus.glimmst) {
+            const a = Math.random() * Math.PI * 2, r = Math.random() * haus.halbmesser * 0.7;
+            partikel.feuer.spawn({
+              x: haus.position.x + Math.cos(a) * r,
+              y: haus.position.y + haus.hoehe * 0.15 + Math.random(),
+              z: haus.position.z + Math.sin(a) * r,
+              vx: 0, vy: 1 + Math.random() * 1.5, vz: 0,
+              groesse: 0.16, grow: 0, leben: 0.4 + Math.random() * 0.4,
+              r: 1, g: 0.45, b: 0.1, r1: 0.5, g1: 0.08, b1: 0.02,
+              deckkraft: 0.8, fadeStart: 0.3, ohneKollision: true,
+            });
+          }
+          if (Math.random() < dt * 3 * haus.glimmst) feuer.dampfEinzel(_p.set(
+            haus.position.x + (Math.random() - 0.5) * haus.halbmesser,
+            haus.position.y + haus.hoehe * 0.3,
+            haus.position.z + (Math.random() - 0.5) * haus.halbmesser));
+        }
+        // Nach 25 s ohne Feuer: Wiederaufbau
+        if (zeit - (haus.zeitZerstoert || 0) > AUFBAU_WARTEZEIT) beginneAufbau(haus);
+
+      } else if (haus.zustand === "aufbau") {
+        // Gerüst sichtbar, Gesundheit steigt mit dem Fortschritt
+        haus.aufbau = Math.min(1, haus.aufbau + dt / AUFBAU_DAUER);
+        haus.gesundheit = Math.max(haus.gesundheit, haus.aufbau);
+        if (haus.aufbau >= 1) {
+          haus.zustand = "heil";
+          haus.gesundheit = 1;
+          haus.russ = Math.min(haus.russ, 0.3);
+          haus.zeitOhneFeuer = zeit;
+          melde("wiederhergestellt", haus);
+          stadt.setzeHausBild(haus);
+        }
+
+      } else {
+        // heil: Beschädigung erholt sich langsam, Ruß bläst ab
+        if (zeit - (haus.zeitOhneFeuer ?? -100) > ERHOLUNG_VERZÖGERUNG && haus.gesundheit < 1) {
+          haus.gesundheit = Math.min(1, haus.gesundheit + ERHOLUNG_RATE * dt);
+        }
+        if (haus.russ > 0) haus.russ = Math.max(0, haus.russ - RUSS_ABBLAUEN * dt);
+      }
+
+      // Bild nur aktualisieren, wenn sich der sichtbare Zustand ändert
+      const visuell = [haus.zustand, Math.round(haus.russ * 20),
+        Math.round(haus.gesundheit * 20), Math.round(haus.aufbau * 10),
+        Math.round(haus.glimmst * 10)].join("|");
+      if (visuell !== haus._visuell) {
+        haus._visuell = visuell;
+        stadt.setzeHausBild(haus);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ Prüfschnitt
+  function haeuserDaten() {
+    return stadt.haeuser.filter(h => h.brennbar).map(h => ({
+      id: h.id, art: h.art, zustand: h.zustand,
+      feuer: +h.feuer.toFixed(3), gesundheit: +h.gesundheit.toFixed(3),
+      russ: +h.russ.toFixed(3), aufbau: +h.aufbau.toFixed(3),
+      x: +h.position.x.toFixed(1), y: +h.position.y.toFixed(1), z: +h.position.z.toFixed(1),
+      brennbar: h.brennbar,
+    }));
+  }
+
+  function setzeHaus(id, o) {
+    const haus = stadt.haeuser.find(h => h.id === id);
+    if (!haus || !haus.brennbar || !o) return false;
+    if (typeof o.gesundheit === "number") haus.gesundheit = THREE.MathUtils.clamp(o.gesundheit, 0, 1);
+    if (typeof o.feuer === "number") haus.feuer = THREE.MathUtils.clamp(o.feuer, 0, 1);
+    if (o.zustand === "heil" || o.zustand === "brennt" || o.zustand === "zerstoert" || o.zustand === "aufbau") {
+      if (o.zustand === "brennt") return entzuende(haus, Math.max(0.4, haus.feuer));
+      if (o.zustand === "zerstoert") { zerstoere(haus); return true; }
+      if (o.zustand === "aufbau") { haus.zustand = "aufbau"; stadt.setzeHausBild(haus); return true; }
+      loescheOderHeil(haus);
+    }
+    haus._visuell = null;
+    stadt.setzeHausBild(haus);
+    // Konsistenz: feuer > 0 => brennt; feuer 0 => nicht mehr brennend
+    if (haus.feuer > 0.05 && (haus.zustand === "heil" || haus.zustand === "aufbau")) {
+      entzuende(haus, haus.feuer);
+    } else if (haus.feuer <= 0.001 && haus.zustand === "brennt") {
+      loesche(haus);
+    }
+    return true;
+  }
+  function loescheOderHeil(haus) {
+    if (haus.zustand === "brennt") { loesche(haus); return; }
+    haus.feuer = 0; haus.zustand = "heil";
+    syncHerde(haus);
+    stadt.setzeHausBild(haus);
+  }
+
+  function reset() {
+    for (const haus of stadt.haeuser) {
+      if (!haus.brennbar) continue;
+      haus.herde = null;
+      haus.glimmst = 0;
+      haus.vollZeit = 0;
+      haus.zeitOhneFeuer = 0;
+      haus.zeitZerstoert = -100;
+    }
+    feuer.liste.length = 0;   // auch Testfeuer raus (Rundenstart)
+    stadt.zuruecksetzen();
+  }
+
+  return {
+    aktualisiere, reaktionHaus, feuerNaehe, saugeGlut, entzuende, loesche,
+    haeuserDaten, setzeHaus, reset,
+    setzeEreignisCb: (cb) => { ereignisCb = cb; },
+  };
+}
