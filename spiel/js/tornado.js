@@ -81,8 +81,9 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
 
   // ---- Zustand
   const team = {   // je Team: {ladung, stockungBis, storer, letzteLadung}
-    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map() },
-    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map() },
+    // auflader: wer beim Aufladen mitgekreist ist (Claude 11.12., Alex: „sollen extra belohnt werden“)
+    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set() },
+    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set() },
   };
   const aktive = new Map();   // art -> Tornado (je Team höchstens einer)
   let zeit = 0;
@@ -201,20 +202,23 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     }
     if (kreisend.length >= noetig && noetig > 0) {
       t.ladung = Math.min(1, t.ladung + dt / LADE_DAUER);
+      for (const dd of kreisend) t.auflader.add(dd.id);
       statistik.ladungMax[art] = Math.max(statistik.ladungMax[art], t.ladung);
       if (t.ladung >= 1) {
         t.ladung = 0;
         statistik.entstanden[art]++;   
-        erzeuge(art, 1);
+        erzeuge(art, 1, null, [...t.auflader]);
+        t.auflader.clear();
       }
     } else {
       t.ladung = Math.max(0, t.ladung - LADE_SINKEN * dt);
+      if (t.ladung <= 0) t.auflader.clear();   // Ladung verfallen: neuer Anlauf, neue Auflader
     }
   }
 
   // ---- Tornado erzeugen / Wirkung
 
-  function erzeuge(art, kraft = 1, ort = null) {
+  function erzeuge(art, kraft = 1, ort = null, auflader = []) {
     if (aktive.has(art)) return false;
     const r = region(art);
     const start = ort || (r ? { x: r.x, z: r.z } : { x: see.x, z: see.z });
@@ -229,6 +233,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       ziel: { x: markt.x, z: markt.z },
       versatz: { x: 0, z: 0 },                        // Ablenk-Versatz (seitlich)
       tempo: dist / QUELLE_MARKT_ZEIT,
+      auflader,                                       // Drachen-Ids: bekommen Tornado-Abschüsse gutgeschrieben
     };
     modell.setzeKraft(kraft);
     aktive.set(art, t);
@@ -411,7 +416,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       const nah = ab <= r ? 1 : 1 - (ab - r) / (r * 0.5);
       d.gesundheit = Math.max(0, d.gesundheit - DRACHE_SCHADEN_RATE * k * nah * dt);
       d.letzterTrefferZeit = zeit;
-      d.tornadoTreffer = { art: t.art, team: t.art, alter: 0 };   // Tod im Tornado zählt für dessen Team (kampf.js)
+      d.tornadoTreffer = { art: t.art, team: t.art, alter: 0, auflader: t.auflader || [] };   // Tod im Tornado: Team + Auflader (kampf.js)
     }
   }
 
@@ -486,6 +491,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     for (const a of ["wasser", "feuer"]) {
       team[a].ladung = 0; team[a].stockungBis = -1; team[a].storer = null;
       team[a].gesehen.clear();
+      team[a].auflader.clear();
       statistik.entstanden[a] = 0; statistik.ladungMax[a] = 0;
     }
     statistik.abbrueche = {};

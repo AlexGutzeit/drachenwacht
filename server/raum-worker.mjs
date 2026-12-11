@@ -54,6 +54,42 @@ let laufend = false;
 let schleifenId = null;
 let statistikZeitpunkt = 0;
 
+// Claude 11.12. (Alex: „Teleport flicken“): Der Client meldet seine Position selbst. Der Server nimmt
+// sie nur an, soweit sie seit der letzten erreichbar war: höchstens PLAUS_TEMPO m/s (Boost 45, Looping ~63)
+// plus Puffer. Weiter entfernt → der Drache rückt am Server nur so weit wie erlaubt in diese Richtung.
+// Ehrliche Spieler merken nichts; ein Teleport wird zum Flug mit Höchsttempo (Ei/Nest/Schaden rechnet der
+// Server mit dieser Position). Nach Phasenwechsel (Abheben, Wiedereinstieg) gilt ein größerer Puffer.
+// Wegbudget (Token-Bucket): füllt sich mit PLAUS_TEMPO m/s bis PLAUS_BUDGET_MAX m, jede Bewegung verbraucht
+// ihren Weg. Ehrlicher Flug (≤ 63 m/s) hält es voll; Netz-Zittern und ein Funkloch von ~1,5 s passen hinein;
+// ein Teleport verbraucht es einmal und kommt danach nur mit 75 m/s voran.
+const PLAUS_TEMPO = 75;          // m/s (Boost 45, Looping ~63)
+const PLAUS_BUDGET_MAX = 80;     // m
+const PLAUS_PUFFER_WECHSEL = 40; // m nach Phasenwechsel (Abheben 14 m vor dem Nest usw.), Bezug Server-Position
+let lageKorrekturen = 0;         // Zähler (Statistik/Tests)
+function plausiblePos(d, pos) {
+  const jetzt = performance.now() / 1000;
+  const lp = d.lagePruef;
+  const gleichePhase = !!lp && lp.phaseSeit === d.zeitPhase && lp.phase === d.phase;
+  // Bezug: zuletzt angenommene Meldung; nach Phasenwechsel die Server-Position
+  const g = d.gruppe.position;
+  const ref = gleichePhase ? lp.pos : [g.x, g.y, g.z];
+  const budget = gleichePhase
+    ? Math.min(PLAUS_BUDGET_MAX, lp.budget + PLAUS_TEMPO * Math.max(0, jetzt - lp.zeit))
+    : PLAUS_PUFFER_WECHSEL;
+  const dx = pos[0] - ref[0], dy = pos[1] - ref[1], dz = pos[2] - ref[2];
+  const dist = Math.hypot(dx, dy, dz);
+  let neu = pos, rest = budget - dist;
+  if (dist > budget) {
+    lageKorrekturen++;
+    const f = budget / dist;
+    neu = [+(ref[0] + dx * f).toFixed(2), +(ref[1] + dy * f).toFixed(2), +(ref[2] + dz * f).toFixed(2)];
+    rest = 0;
+  }
+  d.lagePruef = { zeit: jetzt, phaseSeit: d.zeitPhase, phase: d.phase, pos: neu,
+    budget: gleichePhase ? rest : PLAUS_BUDGET_MAX };   // nach dem Wechsel startet das Budget voll
+  return neu;
+}
+
 // Etappe 6c: Verbindung weg während der Runde – der Drache fliegt von selbst
 // zum eigenen Nest zurück (auf dem Rückflug angreifbar, im Nest sicher);
 // nach botUebernehmen steuert er weiter wie ein Bot (Patrouille Stadt <-> Höhle).
@@ -140,7 +176,7 @@ function takt() {
       statistikZeitpunkt = jetzt;
       sende({ t: "statistik", schritte: schritteGesamt,
         msMittel: +(msSumme / Math.max(1, schritteGesamt)).toFixed(3), msMax: +msMax.toFixed(2),
-        rssMB: Math.round(process.memoryUsage().rss / 1e6) });
+        rssMB: Math.round(process.memoryUsage().rss / 1e6), lageKorrekturen });
     }
   } catch (err) {
     // Kein Ausnahme darf den Worker beenden – Schleife läuft weiter
@@ -256,6 +292,7 @@ function verarbeite(n) {
   if (n.t === "lage") {
     const d = dracheVon.get(n.id);
     if (!d) return;
+    n.pos = plausiblePos(d, n.pos);
     kern.verwaltung.setzeFernLage(d, { pos: n.pos, yaw: n.yaw, pitch: n.pitch,
       roll: n.roll, tempo: n.tempo, spucken: !!n.spucken });
     // Für Katapult-Zielmodus: „spucken“ als Eingabeflanke + Zielkreis-

@@ -303,8 +303,9 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   // ---- Schritt
   function aktualisiere(dt) {
     // Benutzer verschwunden (abgeschossen/entfernt)? -> Modus schließen
-    if (benutzer && (!benutzer.lebt ||
-        (benutzer.phase !== "geparkt" && benutzer.phase !== "flug"))) {
+    // Claude 11.12.: auch „flug“ schließt – sonst blieb am Server nach dem
+    // Abheben ohne Schuss der Zielmodus offen (Spucken im Flug hätte gefeuert)
+    if (benutzer && (!benutzer.lebt || benutzer.phase !== "geparkt")) {
       benutzer = null;
       kreis.visible = false;
     }
@@ -357,7 +358,9 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     }
   }
 
-  function holeZiel() { return { x: ziel.x, z: ziel.z }; }
+  // Claude 11.12.: mit y – die Zielkamera (main.js) rechnet zi.y + 95; ohne y
+  // wurde die Kamera NaN und blieb es auch nach dem Abheben
+  function holeZiel() { return { x: ziel.x, y: ziel.y, z: ziel.z }; }
 
   // ---- Etappe 6b3: Netz-Übernahme (Mehrspieler-Client)
   // Der Server meldet fliegende Feuerbälle (von/nach/t) im Zustand; der

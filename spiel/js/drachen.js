@@ -302,6 +302,9 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     d.zeitPhase = zeit;
     d.abhebenZeit = Infinity;
     d.schutzBis = Math.max(d.schutzBis, zeit + 1.5);
+    // Claude 11.12.: erst wieder ans Katapult, wenn er die Zone verlassen hat
+    // (sonst parkte ihn das geladene Katapult sofort wieder – Abheben ohne Schuss ging nie)
+    d.katapultSperre = true;
     return true;
   }
 

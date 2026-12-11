@@ -250,9 +250,18 @@ pruefe("zustand kommt (~20/s)", zustandAnzahl >= 45 && zustandAnzahl <= 75, `${z
 
 let z = [...a.nachrichten].reverse().find(n => n.t === "zustand").daten;
 pruefe("6 Drachen (3 gegen 3, Bots „gleich“)", z.drachen.length === 6, `${z.drachen.length}`);
-const eigenerA = z.drachen.find(d => d.i === losA.dracheId);
-const posGemeldet = [80 * Math.cos(zeit * 0.7 - 0.05), 60, 80 * Math.sin(zeit * 0.7 - 0.05)];
-const distEigen = eigenerA ? Math.hypot(eigenerA.p[0] - posGemeldet[0], eigenerA.p[1] - posGemeldet[1], eigenerA.p[2] - posGemeldet[2]) : 1e9;
+// Claude 11.12.: Der Server nimmt Lagen nur mit plausiblem Tempo an (Teleport-Schutz, ≤ 75 m/s) – A „springt“
+// hier vom Nest auf den Kreis über der Stadt und kommt am Server erst nach einigen Sekunden an.
+let distEigen = 1e9, distAB = 1e9;
+for (let i = 0; i < 75 && (distEigen >= 25 || distAB >= 30); i++) {
+  z = [...a.nachrichten].reverse().find(n => n.t === "zustand").daten;
+  const eigenerA = z.drachen.find(d => d.i === losA.dracheId);
+  const dB = z.drachen.find(d => d.i === losB.dracheId);
+  const posGemeldet = [80 * Math.cos(zeit * 0.7 - 0.05), 60, 80 * Math.sin(zeit * 0.7 - 0.05)];
+  distEigen = eigenerA ? Math.hypot(eigenerA.p[0] - posGemeldet[0], eigenerA.p[1] - posGemeldet[1], eigenerA.p[2] - posGemeldet[2]) : 1e9;
+  distAB = eigenerA && dB ? Math.hypot(eigenerA.p[0] - dB.p[0], eigenerA.p[2] - dB.p[2]) : 1e9;   // B folgt A (12 m daneben)
+  if (distEigen >= 25 || distAB >= 30) await pause(200);
+}
 pruefe("eigener Drache steht an der gemeldeten Lage", distEigen < 25, `Abstand ${distEigen.toFixed(1)} m`);
 const kiDrachen = z.drachen.filter(d => d.i !== losA.dracheId && d.i !== losB.dracheId);
 pruefe("Bots in der Runde", kiDrachen.length === 4, `${kiDrachen.length} KI`);

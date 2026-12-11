@@ -41,8 +41,9 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 | **Goldenes Ei** | Nur abgelieferte Eier zählen. Das Ei liegt auf dem Marktplatz und muss ins eigene Nest. | Wer abliefert, gewinnt die Runde; ohne Ablieferung unentschieden. Wird das Ei bei Zeitablauf getragen, läuft die Runde weiter, bis es ankommt oder fällt. Gewonnene Runden 1–9 (Standard 3) |
 
 Abschüsse, Tode, gelöschte und entzündete Häuser stehen in jedem Modus in der Wertung. Stirbt ein Drache an einer
-Gefahr (Flammen, See, Dampf, Tornado), zählt der Abschuss für den Gegner, der ihn in den letzten 5 s getroffen hat –
-bzw. für das Team des Tornados.
+Gefahr (Flammen, See, Dampf, Tornado), zählt der Abschuss für den Gegner, der ihn in den letzten 5 s getroffen hat.
+Stirbt er im gegnerischen Tornado ohne solchen Treffer, bekommt **jeder, der den Tornado mit aufgeladen hat**, den
+Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 
 ### Bedienung
 
@@ -53,6 +54,10 @@ bzw. für das Team des Tornados.
 | Spucken | Leertaste | Knopf „Spucken“ |
 | Rolle / Looping | Q/E · R | Knöpfe |
 | Pause | P / Esc | ❚❚ |
+| Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
+
+Eine ausführliche **Anleitung** (Steuerung, Katapult, Tornado, Modi, Schwierigkeit, Mehrspieler) gibt es im Spiel –
+Knopf „Anleitung“ auf dem Startbildschirm und im Pausenmenü.
 
 Heilen und Auftanken geht nur an der großen Quelle des eigenen Teams: Wasser am See, Feuer über dem Lavafeld. Wasser
 füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennenden Häusern.
@@ -63,9 +68,17 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 - **Tornado:** Kreist mindestens die Hälfte eines Teams etwa 10 s gleichsinnig über der eigenen Quelle, zieht ein
   Tornado quer durch die Stadt. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
   und schleudert dich hinaus.
-- **Katapult (Feuer):** neben der Feuerhöhle, setzt im Umkreis alles in Brand. Ein Wasserdrache kann den Feuerball
-  abfangen – er stirbt dabei, aber die Stadt bleibt verschont.
+- **Katapult (Feuer):** neben der Feuerhöhle, lädt jede Minute nach. Tief und dicht heranfliegen – der Drache setzt
+  sich, man verschiebt einen Zielkreis über der Stadt und schießt; der Einschlag setzt im Umkreis alles in Brand.
+  „Abheben“ startet sofort wieder, mit oder ohne Schuss. Ein Wasserdrache kann den Feuerball abfangen – er stirbt
+  dabei, aber die Stadt bleibt verschont.
 - **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden, Feuerdrachen im Dampf.
+
+### Schwierigkeit
+
+Gilt für **alle** KI-Drachen – Gegner und eigene Gefährten –, damit jede Stufe in sich fair bleibt. Sie verändert
+Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genauigkeit beim Anzünden und Löschen
+(Leicht: ungenau und schwebt selten zum Zielen). Katapult und Tornado nutzen alle Stufen gleich.
 
 ### 👥 Mit Freunden
 
@@ -77,6 +90,8 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   oder gleich viele + N; Teams mit Bots haben mindestens 3 Drachen, höchstens 6.
 - **Verbindung weg:** Der Drache fliegt heim (auf dem Rückflug angreifbar, im Nest sicher); nach 15 s übernimmt ein
   Bot – im Raum abschaltbar. Wer zurückkommt (Seite neu laden oder Netz wieder da), übernimmt seinen Drachen wieder.
+- Der Server rechnet die Welt und prüft die gemeldeten Positionen auf ein plausibles Tempo – Teleportieren per
+  manipuliertem Browser bringt nichts.
 - **Nach der Runde** sieht jeder die Wertung und geht mit „Zurück in den Raum“ zurück, wann er will. Startet der
   Raummaster, sind alle dabei. Chat im Raum und auf dem Endbildschirm.
 

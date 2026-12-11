@@ -19,6 +19,7 @@ export function erzeugeOberflaeche() {
     einstellungenKnopf: document.getElementById("einstellungen"),
     einstellungenPauseKnopf: document.getElementById("einstellungen-pause"),
     einstellungenZurueck: document.getElementById("einstellungen-zurueck"),
+    anleitung: document.getElementById("anleitung-bildschirm"),
     schalterFlugzeug: document.getElementById("schalter-flugzeug"),
     schalterZielhilfe: document.getElementById("schalter-zielhilfe"),
     lebenFill: document.getElementById("leben-balken-fill"),
@@ -252,16 +253,37 @@ export function erzeugeOberflaeche() {
   }
 
   // ---- Etappe 5a: Katapult-HUD (Feuerteam) + Abbrechen-Knopf
+  /** Claude 11.12.: Leiste oben in fester Reihenfolge (Uhr → TDM-/Ei-Stand → Katapult → Tornado) –
+   *  ein Element rückt unter das unterste sichtbare der genannten, statt sie zu verdecken. */
+  function reiheUnter(element, ids) {
+    const jetzt = performance.now();
+    if (element._reiheZeit && jetzt - element._reiheZeit < 300) return;   // nicht jedes Bild Layout erzwingen
+    element._reiheZeit = jetzt;
+    element.style.top = "";
+    const basis = element.getBoundingClientRect().top;
+    let unter = 0;
+    for (const id of ids) {
+      const e = document.getElementById(id);
+      if (!e || e.hidden) continue;
+      const r = e.getBoundingClientRect();   // (offsetParent taugt nicht: bei position:fixed immer null)
+      if (r.width === 0 || r.height === 0) continue;
+      // nur Elemente in derselben Spalte (waagerecht überlappend) zählen
+      const me = element.getBoundingClientRect();
+      if (r.right < me.left || r.left > me.right) continue;
+      unter = Math.max(unter, r.bottom);
+    }
+    if (unter + 6 > basis) element.style.top = Math.round(unter + 6) + "px";
+  }
   let letzterKatapultText = "";
   function zeigeKatapult(k) {
     if (!el.katapultAnzeige) return;
     if (!k) {
       el.katapultAnzeige.hidden = true;
-      if (el.katapultAbbrechen) el.katapultAbbrechen.hidden = true;
       letzterKatapultText = "";
       return;
     }
     el.katapultAnzeige.hidden = false;
+    reiheUnter(el.katapultAnzeige, ["runden-zeit", "tdm-stand", "ei-stand"]);
     const text = k.bereit ? "Katapult bereit" :
       `Katapult lädt: ${Math.ceil((1 - k.ladung) * k.ladezeit)} s`;
     if (text !== letzterKatapultText) {
@@ -270,19 +292,40 @@ export function erzeugeOberflaeche() {
       el.katapultAnzeige.classList.toggle("laedt", !k.bereit);
     }
   }
+  /** Claude 11.12.: am Katapult geparkt → „Abheben“-Knopf, Flug-Knöpfe weg;
+   *  im Zielmodus heißt „Spucken“ „Feuer!“. zeigeKatapultZiel(an) bleibt
+   *  für alte Aufrufer: an = Zielmodus (und damit auch geparkt). */
+  let katapultPlatzZustand = "";
+  function zeigeKatapultPlatz(geparkt, zielen) {
+    const z = (geparkt ? "p" : "") + (zielen ? "z" : "");
+    if (z === katapultPlatzZustand) return;
+    katapultPlatzZustand = z;
+    if (el.katapultAbbrechen) el.katapultAbbrechen.hidden = !geparkt;
+    document.body.classList.toggle("am-katapult", !!geparkt);
+    document.body.classList.toggle("katapult-ziel", !!zielen);
+    const sp = document.getElementById("knopf-spucken");
+    if (sp) sp.textContent = zielen ? "Feuer!" : "Spucken";
+  }
   function zeigeKatapultZiel(an) {
-    if (el.katapultAbbrechen) el.katapultAbbrechen.hidden = !an;
+    zeigeKatapultPlatz(!!an, !!an);
   }
 
   function zeigeBildschirm(zustand) {
     el.start.hidden = zustand !== "start";
     el.pause.hidden = zustand !== "pause";
     el.einstellungen.hidden = zustand !== "einstellungen";
+    if (el.anleitung) el.anleitung.hidden = zustand !== "anleitung";
     el.ende.hidden = zustand !== "ende";
     if (el.eiZwischen) el.eiZwischen.hidden = zustand !== "zwischen";
-    el.hud.hidden = zustand === "start" || zustand === "einstellungen" || zustand === "zwischen"
+    el.hud.hidden = zustand === "start" || zustand === "einstellungen" || zustand === "anleitung" || zustand === "zwischen"
       || zustand === "mehrspieler" || zustand === "raum";
     if (zustand !== "ende" && el.rundenZeit) el.rundenZeit.hidden = true;
+    // Claude 11.12.: Spiel-Anzeigen (Tornado, Katapult, Hinweis) schienen über Ende-/Zwischenbildschirm durch
+    if (zustand !== "laeuft" && zustand !== "netz") {
+      if (el.tornadoAnzeige) el.tornadoAnzeige.hidden = true;
+      if (el.katapultAnzeige) el.katapultAnzeige.hidden = true;
+      if (el.hinweisAnzeige) el.hinweisAnzeige.hidden = true;
+    }
     if (zustand !== "laeuft" && el.tdmStand) el.tdmStand.hidden = true;
     // Etappe 5f: Ei-HUD nur im laufenden Ei-Spiel
     if (el.eiStand && zustand !== "laeuft") el.eiStand.hidden = true;
@@ -552,13 +595,14 @@ export function erzeugeOberflaeche() {
       el.tornadoAnzeige.innerHTML = html;
     }
     el.tornadoAnzeige.hidden = !html;
+    if (html) reiheUnter(el.tornadoAnzeige, ["runden-zeit", "tdm-stand", "ei-stand", "katapult-anzeige"]);
   }
 
   return {
     zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis,
     zeigeSchalterFlugzeug, zeigeSchalterZielhilfe, zeigeArtModus,
     zeigeRundenZeit, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
-    zeigeKatapult, zeigeKatapultZiel, zeigeTornado, zeigeTdmStand,
+    zeigeKatapult, zeigeKatapultZiel, zeigeKatapultPlatz, zeigeTornado, zeigeTdmStand,
     wahl: () => ({ team: teamWahl, schwierigkeit: schwierigkeitWahl, dauerMin: dauerWahl,
       modus: modusWahl, tdmZiel, tdmStadtZaehlt: tdmStadt, eiZiel }),
     setzeModusWahl, setzeTdmZiel, setzeTdmStadt,

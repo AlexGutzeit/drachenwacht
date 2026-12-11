@@ -46,7 +46,6 @@ const MELDUNG_DAUER = 5;         // s Anzeige der Abschussmeldungen
 const TREFFER_MARKE_DAUER = 0.35;
 const ZUORDNUNG_SEK = 5;         // Alex 10.12.: Umwelt-Tod zählt für den Gegner, der zuletzt (≤ 5 s) getroffen hat
 
-const ART_NAME = { wasser: "Wasserdrache", feuer: "Feuerdrache" };
 
 export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahlen }) {
   const see = hohen.see;
@@ -128,8 +127,23 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
       if (s && s.team !== d.team) return s;
     }
     const t = d.tornadoTreffer;
-    if (t && t.alter <= 1 && t.team !== d.team) return { id: null, art: t.art, team: t.team };
+    if (t && t.alter <= 1 && t.team !== d.team) return { id: null, art: t.art, team: t.team, auflader: t.auflader || [] };
     return null;
+  }
+
+  /** Anzeigename wie in der Wertung (modus.js): Spielername bzw. „Feuer-KI 2“ (Claude 11.12. –
+   *  vorher „Feuerdrache 5“ mit der internen id, passte nicht zur Wertungstabelle). */
+  function nameVon(d) {
+    if (!d) return "?";
+    if (d.spielerName) return d.spielerName;
+    if (d.spieler) return "Du";
+    let n = 0;
+    for (const x of verwaltung.drachen) {
+      if (x.art !== d.art || x.spieler) continue;
+      n++;
+      if (x === d) break;
+    }
+    return `${d.art === "wasser" ? "Wasser" : "Feuer"}-KI ${n}`;
   }
 
   function sterbe(d, schuetze) {
@@ -137,18 +151,25 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
     abschussListe.push({
       zeit: +zeit.toFixed(2),
       opfer: { id: d.id, art: d.art, team: d.team },
-      schuetze: schuetze ? { id: schuetze.id, art: schuetze.art, team: schuetze.team } : null,
+      schuetze: schuetze ? { id: schuetze.id, art: schuetze.art, team: schuetze.team,
+        ...(schuetze.auflader ? { auflader: [...schuetze.auflader] } : {}) } : null,
     });
     d.gegnerTreffer = null;
     d.tornadoTreffer = null;
+    // Verb nach dem Opfer: Feuerdrache wird gelöscht, Wasserdrache verbrannt (vorher immer „gelöscht“)
+    const verb = d.art === "feuer" ? "gelöscht" : "verbrannt";
+    const sd = schuetze && schuetze.id !== null ? verwaltung.finde(schuetze.id) : null;
     if (schuetze && schuetze.id === null) {
-      melde(`${ART_NAME[d.art]} ${d.id} wurde vom ${schuetze.art === "feuer" ? "Feuer" : "Wasser"}tornado erwischt.`);
-    } else if (schuetze && schuetze.spieler) {
-      melde(`Du hast ${ART_NAME[d.art]} ${d.id} gelöscht.`);
-    } else if (d.spieler && schuetze) {
-      melde(`${ART_NAME[schuetze.art]} ${schuetze.id} hat dich ${schuetze.art === "feuer" ? "verbrannt" : "ertränkt"}.`);
-    } else if (schuetze) {
-      melde(`${ART_NAME[schuetze.art]} ${schuetze.id} hat ${ART_NAME[d.art]} ${d.id} gelöscht.`);
+      // Claude 11.12.: die Auflader des Tornados nennen (sie bekommen den Abschuss, modus.js)
+      const wer = (schuetze.auflader || []).map(id => verwaltung.finde(id)).filter(Boolean).map(nameVon);
+      melde(`${d.spieler && !d.spielerName ? "Du wurdest" : nameVon(d) + " wurde"} vom ${schuetze.art === "feuer" ? "Feuer" : "Wasser"}tornado erwischt` +
+        (wer.length ? ` (${wer.join(", ")}).` : "."));
+    } else if (sd && sd.spieler && !sd.spielerName) {
+      melde(`Du hast ${nameVon(d)} ${verb}.`);
+    } else if (d.spieler && !d.spielerName && sd) {
+      melde(`${nameVon(sd)} hat dich ${verb}.`);
+    } else if (sd) {
+      melde(`${nameVon(sd)} hat ${nameVon(d)} ${verb}.`);
     }
   }
 

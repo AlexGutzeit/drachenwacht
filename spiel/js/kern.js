@@ -594,7 +594,18 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           }
           spuckenVorher.set(katapultBenutzer.id, eg.spucken);
         }
-      } else if (kz.bereit && !katapultSys.zielmodusAktiv()) {
+      }
+      // Claude 11.12.: Sperre nach dem Abheben lösen, sobald der Drache die
+      // Zone verlassen hat (weiter weg oder höher als die Anflug-Grenzen)
+      for (const pd of verwaltung.drachen) {
+        if (!pd.katapultSperre) continue;
+        const dist = Math.hypot(pd.gruppe.position.x - kz.x, pd.gruppe.position.z - kz.z);
+        const bodenAbstand = pd.gruppe.position.y - Math.max(welt.hohen.hill(
+          pd.gruppe.position.x, pd.gruppe.position.z), 0);
+        if (!pd.lebt || pd.phase !== "flug" || dist > katapultSys.konstanten.KATAPULT_NAHE + 10 ||
+            bodenAbstand > katapultSys.konstanten.KATAPULT_HOEHE) pd.katapultSperre = false;
+      }
+      if (!spielerAmKatapult && kz.bereit && !katapultSys.zielmodusAktiv()) {
         // Heranfliegen < 25 m und < 30 m über Grund -> Zielmodus
         // (Etappe 6b1: jeder Spieler-/Fern-Drache, nicht nur der Einzel-Spieler)
         for (const pd of verwaltung.drachen) {
@@ -602,7 +613,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           // Zielmodus (ferne Drachen parkt der Server, nicht der Client)
           if (netzModus && pd.steuerung !== "spieler") continue;
           if ((pd.steuerung !== "spieler" && pd.steuerung !== "fern") ||
-              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer") continue;
+              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer" || pd.katapultSperre) continue;
           const dist = Math.hypot(pd.gruppe.position.x - kz.x,
             pd.gruppe.position.z - kz.z);
           const bodenAbstand = pd.gruppe.position.y - Math.max(welt.hohen.hill(

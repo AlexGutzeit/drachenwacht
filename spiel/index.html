@@ -30,6 +30,32 @@
   button:hover { filter: brightness(1.15); }
   .knopf-reihe { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
 
+  /* Claude 11.12.: Anleitung (Start + Pause), aufklappbare Abschnitte, scrollt */
+  #anleitung-bildschirm { overflow-y: auto; justify-content: flex-start; padding: 14px 16px 24px; }
+  #anleitung-bildschirm h1 { margin: 6px 0 4px; }
+  .anleitung { width: 100%; max-width: 760px; text-align: left; color: #d6e6f1; font-size: 15px; line-height: 1.5; }
+  .anleitung > p.einleitung { text-align: center; color: #b9cfdd; margin: 0 0 12px; }
+  .anleitung details { background: rgba(8,18,30,.62); border: 1px solid rgba(255,255,255,.14); border-radius: 12px;
+    margin: 0 0 8px; padding: 0 14px; }
+  .anleitung summary { cursor: pointer; padding: 11px 0; font-weight: 700; font-size: 17px; color: #eef6fb; list-style: none; }
+  .anleitung summary::-webkit-details-marker { display: none; }
+  .anleitung summary::before { content: "▸"; display: inline-block; width: 1.2em; color: #7fd8e8; transition: transform .15s; }
+  .anleitung details[open] summary::before { transform: rotate(90deg); }
+  .anleitung details[open] { padding-bottom: 10px; }
+  .anleitung h3 { font-size: 15px; margin: 12px 0 4px; color: #9fe0f0; }
+  .anleitung p { margin: 4px 0 8px; }
+  .anleitung ul { margin: 4px 0 8px; padding-left: 1.2em; }
+  .anleitung li { margin: 2px 0; }
+  .anleitung table { border-collapse: collapse; width: 100%; margin: 4px 0 10px; font-size: 14px; }
+  .anleitung td { padding: 4px 8px 4px 0; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .anleitung td:first-child { white-space: nowrap; font-weight: 600; color: #eef6fb; width: 1%; }
+  .anleitung kbd { display: inline-block; padding: 0 6px; border: 1px solid rgba(255,255,255,.35); border-radius: 5px;
+    background: rgba(255,255,255,.08); font: 600 13px/1.5 system-ui, sans-serif; color: #fff; }
+  .anleitung .wasser { color: #6fd0f0; font-weight: 600; }
+  .anleitung .feuer { color: #ff9a55; font-weight: 600; }
+  .anleitung .tipp { color: #c9dbe6; font-style: italic; }
+  #anleitung-bildschirm .knopf-reihe { margin-top: 8px; }
+
   /* Einstellungs-Menü */
   /* Liste: Text links, Schalter rechts; scrollt, wenn der Platz (Handy quer) nicht reicht */
   #einstellungen-bildschirm { overflow-y: auto; justify-content: safe center; }
@@ -180,10 +206,39 @@
     text-shadow: 0 1px 2px #000; }
   #tornado-anzeige .balken { width: 90px; height: 8px; background: rgba(0,0,0,0.5); border-radius: 4px; overflow: hidden; }
   #tornado-anzeige .fuellung { height: 100%; width: 0; }
+  /* Claude 11.12. (Alex): „Abbrechen“ → „Abheben“ – startet direkt vom Katapult (ohne Esc/Pause) */
   #katapult-abbrechen { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 26;
-    background: rgba(80,30,10,.85); border: 1px solid #ff9040; border-radius: 10px;
-    color: #ffdcb8; font-size: 16px; padding: 10px 26px; cursor: pointer; }
+    background: rgba(80,30,10,.85); border: 1px solid #ff9040; border-radius: 14px;
+    color: #ffdcb8; font-size: 18px; font-weight: 600; padding: 12px 34px; cursor: pointer;
+    touch-action: manipulation; }
+  #katapult-abbrechen small { display: block; font-size: 11px; font-weight: 400; color: #cfa880; }
+  body.touch #katapult-abbrechen small { display: none; }
+  /* Am Katapult geparkt: Flug-Bedienung hat keine Wirkung → ausblenden */
+  body.am-katapult #knopf-rolle-l, body.am-katapult #knopf-rolle-r, body.am-katapult #knopf-looping,
+  body.am-katapult #knopf-boost, body.schubhebel.am-katapult #schubhebel { display: none; }
+  body.katapult-ziel #knopf-spucken { background: rgba(255,120,40,.45); border-color: #ffb070; font-weight: 700; font-size: 17px; }
 
+  /* Claude 11.12.: Handy hochkant (schmal) – nichts überlappt: Balken schmaler, Uhr rechts unter ❚❚,
+     Stand/Katapult/Tornado unter die Balken, Knüppel + Knöpfe kleiner und auseinander */
+  @media (max-width: 520px) and (orientation: portrait) {
+    #hud-balken { width: 160px; }
+    #leben-balken { width: 150px; }
+    #boost-balken, #tank-balken { width: 120px; }
+    #runden-zeit { left: auto; right: 10px; top: 62px; transform: none; font-size: 20px; padding: 2px 10px; }
+    #abschuss-meldungen, body.touch #abschuss-meldungen { top: 100px; right: 10px; max-width: 62vw; }
+    #tdm-stand, #ei-stand { top: 186px; margin-top: 0; font-size: 16px; }
+    #katapult-anzeige { top: 186px; }   /* mit TDM-/Ei-Stand rückt sie per JS darunter */
+    #tornado-anzeige { top: 290px; }
+    #knueppel-basis { left: 12px; bottom: 16px; width: 112px; height: 112px; }
+    #knopf-rolle-l, #knopf-rolle-r, #knopf-looping { width: 62px; height: 62px; font-size: 12px; }
+    body.schubhebel #knopf-rolle-l { right: 148px; bottom: 90px; }
+    body.schubhebel #knopf-rolle-r { right: 70px; bottom: 90px; }
+    body.schubhebel #knopf-looping { right: 109px; bottom: 164px; }
+    body.schubhebel #knopf-spucken { right: 62px; bottom: 12px; width: 96px; height: 60px; }
+    #schubhebel { right: 6px; width: 48px; height: 210px; }
+    #katapult-abbrechen { bottom: 140px; }
+    body #nest-hinweis { bottom: 250px; max-width: 86vw; }   /* body: Grundregel steht weiter unten */
+  }
   /* Etappe 5a: Wertungstabelle (Pause + Ende), quer lesbar, scrollen erlaubt */
   .wertung-rollo { overflow-x: auto; max-width: min(92vw, 700px); margin: 10px auto; }
   /* Startbildschirm auf dem Handy quer: kompakter und scrollbar */
@@ -202,6 +257,9 @@
   /* Pause mit Wertung muss auf dem Handy quer ganz passen (Knöpfe unten sichtbar) */
   #pause-bildschirm h1 { font-size: clamp(26px, 5vw, 48px); margin-bottom: 2px; }
   #pause-bildschirm { overflow-y: auto; justify-content: flex-start; padding-top: 10px; }
+  /* Claude 11.12.: Ende/Zwischenrunde auf niedrigen Bildschirmen (Handy quer) scrollbar – vorher waren
+     Titel und „Nochmal“/„Hauptmenü“ abgeschnitten und unerreichbar */
+  #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; justify-content: safe center; }
   @media (max-height: 500px) {
     .wertung-tabelle { font-size: 12px; }
     .wertung-tabelle th, .wertung-tabelle td { padding: 1px 8px; }
@@ -371,7 +429,7 @@
 
   <div id="nest-hinweis" hidden>Tippen oder Taste drücken zum Abheben<small>Der Drache startet aus dem Nest seiner Höhle.</small></div>
   <div id="katapult-anzeige" hidden></div>
-  <button id="katapult-abbrechen" hidden>Abbrechen</button>
+  <button id="katapult-abbrechen" hidden>Abheben ↑<small>Umschalt</small></button>
   <div id="tornado-anzeige" hidden></div>
   <div id="schubhebel" data-bereich="normal" aria-label="Schubhebel">
     <div class="zone zone-boost"></div><div class="zone zone-schweben"></div><div class="kerbe"></div>
@@ -444,6 +502,7 @@
       <button id="start">Aufsteigen!</button>
       <button id="mit-freunden">Mit Freunden</button>
       <button id="einstellungen">Einstellungen</button>
+      <button id="anleitung-knopf">Anleitung</button>
     </div>
     <p class="danksagung" style="margin-top:1.4em;font-size:0.72em;opacity:0.7;max-width:36em;text-align:center">
       Drachenmodell: <a href="https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710" target="_blank" rel="noopener" style="color:inherit">„Dragon Flying Cycle“</a>
@@ -477,12 +536,175 @@
     <button id="einstellungen-zurueck">Zurück</button>
   </div>
 
+  <div class="bildschirm" id="anleitung-bildschirm" hidden>
+    <h1>Anleitung</h1>
+    <div class="anleitung">
+      <p class="einleitung"><span class="feuer">Feuerdrachen</span> wollen die Stadt niederbrennen, <span class="wasser">Wasserdrachen</span> wollen sie retten. Drei gegen drei – du und zwei Gefährten. Tippe auf einen Abschnitt, um ihn aufzuklappen.</p>
+
+      <details open>
+        <summary>Steuerung am PC</summary>
+        <table>
+          <tr><td><kbd>W</kbd> <kbd>S</kbd> oder <kbd>↑</kbd> <kbd>↓</kbd></td><td>Nase hoch / runter (in den Einstellungen umkehrbar: „wie Flugzeug“)</td></tr>
+          <tr><td><kbd>A</kbd> <kbd>D</kbd> oder <kbd>←</kbd> <kbd>→</kbd></td><td>Kurve links / rechts</td></tr>
+          <tr><td><kbd>Umschalt</kbd> / <kbd>Strg</kbd> / Mausrad</td><td>Schubhebel vor / zurück (bleibt stehen, wo du ihn lässt)</td></tr>
+          <tr><td><kbd>Leertaste</kbd></td><td>Spucken (Wasser bzw. Feuer), gedrückt halten</td></tr>
+          <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Fassrolle links / rechts</td></tr>
+          <tr><td><kbd>R</kbd></td><td>Looping</td></tr>
+          <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Ton an / aus</td></tr>
+          <tr><td>Mausklick ins Bild</td><td>Maussteuerung: die Maus lenkt, linke Taste spuckt, rechte Taste = Looping. <kbd>Esc</kbd> gibt die Maus wieder frei.</td></tr>
+        </table>
+        <p>Aus dem Nest startest du mit einem Tastendruck oder Klick.</p>
+      </details>
+
+      <details>
+        <summary>Steuerung am Handy</summary>
+        <p class="tipp">Am besten quer halten – hochkant geht es aber auch.</p>
+        <table>
+          <tr><td>Knüppel links</td><td>Nase hoch/runter und Kurve</td></tr>
+          <tr><td>Schubhebel rechts</td><td>Tempo – hochschieben = schneller, ganz oben Boost, ganz unten Schweben. Bleibt stehen, wo du ihn loslässt.</td></tr>
+          <tr><td>Spucken</td><td>gedrückt halten</td></tr>
+          <tr><td>◀ Rolle / Rolle ▶</td><td>Fassrolle</td></tr>
+          <tr><td>Looping ↻</td><td>Looping</td></tr>
+          <tr><td>❚❚</td><td>Pause</td></tr>
+        </table>
+        <p>Aus dem Nest startest du mit einem Tipp irgendwo ins Bild. Du kannst mehrere Finger gleichzeitig benutzen (Knüppel + Spucken + Hebel).</p>
+      </details>
+
+      <details>
+        <summary>Fliegen: Tempo, Schweben, Rolle, Looping</summary>
+        <h3>Schubhebel und Ausdauer</h3>
+        <ul>
+          <li><b>Mitte:</b> normales Reisetempo – kostet nichts.</li>
+          <li><b>Ganz vorn = Boost:</b> schnell, verbraucht Ausdauer (voll reicht gut 3 s). Ist sie leer, springt der Hebel aufs Reisetempo.</li>
+          <li><b>Ganz hinten = Schweben:</b> langsam bis Stillstand, kostet Ausdauer (voll reicht ~10 s). Im Stillstand dreht der Drache auf der Stelle und kann bis ~70° nach unten zielen – ideal zum genauen Löschen oder Anzünden. Die Höhe bleibt.</li>
+          <li>Ausdauer füllt sich im normalen Flug von selbst wieder auf (nach völliger Leere etwas langsamer).</li>
+        </ul>
+        <p class="tipp">Wer den Schubhebel nicht mag, schaltet ihn in den Einstellungen aus – dann gibt es wieder einen Boost-Knopf (Umschalt).</p>
+        <h3>Fassrolle</h3>
+        <p>Schnelle Drehung zum Ausweichen, kostet 15 % Ausdauer.</p>
+        <h3>Looping</h3>
+        <p>Voller Überschlag, kostet 50 % Ausdauer und geht nur ab 35 m über dem Boden. Gut, um einen Verfolger abzuschütteln.</p>
+        <h3>Zielhilfe</h3>
+        <p>Ein Ring zeigt, wo dein Strahl auftrifft (in den Einstellungen abschaltbar).</p>
+      </details>
+
+      <details>
+        <summary>Spucken und Nachfüllen</summary>
+        <p>Dein Strahl reicht etwa 40–50 m. <span class="wasser">Wasser</span> löscht Häuser und schadet Feuerdrachen, <span class="feuer">Feuer</span> zündet Häuser an und schadet Wasserdrachen. Ein gut gezielter Wasserstrahl löscht ein voll brennendes Haus in 2–3 Sekunden.</p>
+        <p>Der Vorrat (Balken <span class="wasser">Wasser</span> bzw. <span class="feuer">Glut</span>) reicht voll für etwa 7–8 Sekunden Dauerstrahl und füllt sich von selbst nur langsam nach. Schneller geht es hier:</p>
+        <ul>
+          <li><span class="wasser">Wasser:</span> dicht über dem <b>See</b> fliegen (bis ~12 m darüber) – füllt schnell und heilt. Langsamer: der <b>Brunnen</b> auf dem Marktplatz (hat selbst nur begrenzt Wasser).</li>
+          <li><span class="feuer">Feuer:</span> über der <b>Lavaspalte</b> oder der Lava an der Feuerhöhle – füllt schnell und heilt. Langsamer: dicht an <b>brennenden Häusern</b> Glut saugen (das Hausfeuer wird dabei schwächer).</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Gesundheit, Gefahren, Wiedereinstieg</summary>
+        <ul>
+          <li>Gegnerische Strahlen kosten Gesundheit – mittige Treffer mehr als Streifschüsse. Teamkameraden schaden dir nicht.</li>
+          <li><span class="wasser">Wasserdrachen</span> nehmen Schaden <b>in den Flammen</b> stark brennender Häuser.</li>
+          <li><span class="feuer">Feuerdrachen</span> nehmen Schaden <b>im Dampf</b>, wo Wasser auf Feuer trifft (und verlieren Glut), und <b>dicht über dem See</b>.</li>
+          <li>Heilen geht nur an der eigenen großen Quelle (See bzw. Lava).</li>
+          <li>Bei 0 stürzt der Drache ab und steigt <b>5 Sekunden nach dem Aufprall</b> im eigenen Nest wieder ein. Im Nest bist du sicher; nach dem Abheben schützt dich kurz ein schimmernder Schild.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Die Stadt: Brand und Wiederaufbau</summary>
+        <ul>
+          <li>Ein brennendes Haus brennt immer stärker und ist nach etwa einer halben Minute eine Ruine.</li>
+          <li>Stark brennende Häuser können auf Nachbarhäuser übergreifen.</li>
+          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit ~70 s, Bauzeit ~70 s).</li>
+          <li>Der Balken „Stadtzustand“ zeigt, wie viel der Stadt noch steht.</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Katapult (nur Feuer)</summary>
+        <p>Neben der Feuerhöhle steht ein Katapult. Es ist zu Rundenbeginn geladen und lädt nach jedem Schuss eine Minute nach. Oben im Bild steht „Katapult bereit“ bzw. die Ladezeit.</p>
+        <h3>So geht's</h3>
+        <ul>
+          <li><b>Hinsetzen:</b> Langsam und tief (unter ~30 m) dicht ans geladene Katapult fliegen – der Drache setzt sich automatisch, die Kamera schaut von oben auf einen Zielkreis.</li>
+          <li><b>Zielen:</b> Den Kreis mit dem Knüppel bzw. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> verschieben (bis ~550 m weit).</li>
+          <li><b>Feuer!:</b> Der Spucken-Knopf heißt jetzt „Feuer!“ (am PC <kbd>Leertaste</kbd>). Der Feuerball fliegt ~3 s im hohen Bogen und setzt beim Einschlag alle Häuser im Umkreis von ~55 m in Brand.</li>
+          <li><b>Abheben:</b> Knopf „Abheben ↑“ (am PC <kbd>Umschalt</kbd>) – mit oder ohne Schuss. Nach einem Schuss reicht auch ein Tipp/Tastendruck.</li>
+        </ul>
+        <p>Am Katapult bist du angreifbar. <span class="wasser">Wasserdrachen</span> können den fliegenden Feuerball <b>abfangen</b>: Wer ihn berührt, löscht ihn (große Dampfwolke) – stürzt dabei aber selbst ab.</p>
+      </details>
+
+      <details>
+        <summary>Tornado</summary>
+        <p>Jedes Team kann einen Tornado beschwören – <span class="wasser">Wassertornado</span> oder <span class="feuer">Feuertornado</span>.</p>
+        <h3>Aufladen</h3>
+        <ul>
+          <li>Mindestens die <b>Hälfte der lebenden Drachen eines Teams</b> kreist über der eigenen großen Quelle (See bzw. Lavaspalte, bis ~40 m Höhe) – <b>alle im selben Drehsinn</b>.</li>
+          <li>Dann füllt sich die Tornado-Anzeige oben in etwa 10 Sekunden. Wird ein Kreisender getroffen oder verlässt er den Kreis, verliert die Ladung 15 % und stockt kurz.</li>
+        </ul>
+        <h3>Wirkung</h3>
+        <ul>
+          <li>Der Tornado zieht von der Quelle über den Marktplatz und weiter. Ein <span class="wasser">Wassertornado</span> löscht Häuser in seiner Schneise, ein <span class="feuer">Feuertornado</span> zündet sie an.</li>
+          <li>Gegnerische Drachen darunter und dicht daneben nehmen Schaden.</li>
+          <li>Seine Kraft sinkt mit der Zeit. Der Strahl des <b>eigenen</b> Teams macht ihn stärker, der des Gegners schwächt ihn und lenkt ihn seitlich ab.</li>
+          <li><b>Belohnung:</b> Stirbt ein Gegner im Tornado, bekommt jeder, der beim Aufladen mitgekreist ist, einen Abschuss (hat ihn kurz vorher ein Gegner getroffen, zählt der Abschuss für diesen).</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Spielmodi</summary>
+        <h3>Kampf um die Stadt</h3>
+        <p>Es zählt nur die Stadt. Sinkt sie unter <b>20 %</b>, gewinnt Feuer sofort. Sonst entscheidet das Rundenende: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Rundenlänge 5–30 Minuten.</p>
+        <h3>Team-Death-Match</h3>
+        <p>Es zählen nur Abschüsse. Wer zuerst das Ziel erreicht (10, 20 oder 30), gewinnt sofort; sonst nach 10 Minuten das Team mit mehr Abschüssen. Bei Gleichstand gibt es bis zu 2 Minuten Verlängerung – der nächste Abschuss gewinnt.</p>
+        <h3>Goldenes Ei</h3>
+        <ul>
+          <li>Auf dem Marktplatz liegt ein goldenes Drachenei. Flieg dicht darüber, um es aufzunehmen.</li>
+          <li>Der Träger leuchtet, fliegt etwas langsamer und kann nicht boosten.</li>
+          <li>Bring es ins <b>eigene Nest</b> – dann gewinnt dein Team die Runde.</li>
+          <li>Wird der Träger abgeschossen, fällt das Ei herunter und jeder kann es aufnehmen. Liegt es 20 Sekunden unberührt am Boden, kehrt es auf den Marktplatz zurück.</li>
+          <li>Läuft die Zeit ab, während jemand das Ei trägt, geht die Runde weiter, bis es abgeliefert wird oder fällt. Sonst ist die Runde unentschieden.</li>
+          <li>Gespielt wird über mehrere Runden, bis ein Team die eingestellte Zahl an Rundensiegen hat (1–9).</li>
+        </ul>
+      </details>
+
+      <details>
+        <summary>Schwierigkeit</summary>
+        <p>Die Schwierigkeit verändert, wie gut <b>alle KI-Drachen</b> sind – die gegnerischen <b>und</b> deine KI-Gefährten. Jede Stufe bleibt so in sich fair; auf „Leicht“ zählt dein eigener Beitrag am meisten.</p>
+        <table>
+          <tr><td></td><td><b>Leicht</b></td><td><b>Normal</b></td><td><b>Schwer</b></td></tr>
+          <tr><td>Zielfehler</td><td>groß (±13°)</td><td>mittel (±6°)</td><td>klein (±2°)</td></tr>
+          <tr><td>Reaktion</td><td>0,7 s</td><td>0,35 s</td><td>0,15 s</td></tr>
+          <tr><td>Vorhalten auf bewegte Ziele</td><td>wenig</td><td>meist</td><td>voll</td></tr>
+          <tr><td>Ausweichen mit Rolle</td><td>selten</td><td>manchmal</td><td>oft</td></tr>
+          <tr><td>Zielen beim Anzünden/Löschen</td><td>ungenau</td><td>fast genau</td><td>genau</td></tr>
+          <tr><td>Schwebt zum genauen Zielen</td><td>selten</td><td>manchmal</td><td>manchmal</td></tr>
+        </table>
+        <p>Katapult und Tornado nutzen alle KI-Drachen auf jeder Stufe gleich.</p>
+      </details>
+
+      <details>
+        <summary>Mit Freunden (Mehrspieler)</summary>
+        <ul>
+          <li><b>Mit Freunden</b> → Namen eingeben → Raum eröffnen. Freunde sehen deinen Raum in der Liste und fragen an; du als Raumleiter nimmst sie an.</li>
+          <li>Bis zu 12 Spieler je Raum (6 je Team). Jeder kann vor dem Start das Team wechseln.</li>
+          <li>Der Raumleiter stellt Modus, Dauer und Schwierigkeit ein und ob <b>Bots</b> die Teams auffüllen.</li>
+          <li>Bricht deine Verbindung ab, fliegt dein Drache heim, und nach kurzer Zeit übernimmt ein Bot (abschaltbar). Lädst du die Seite neu, kommst du wieder in deine Runde.</li>
+          <li>Im Raum und nach der Runde gibt es einen Chat.</li>
+        </ul>
+      </details>
+    </div>
+    <div class="knopf-reihe">
+      <button id="anleitung-zurueck">Zurück</button>
+    </div>
+  </div>
+
   <div class="bildschirm" id="pause-bildschirm" hidden>
     <h1>Pause</h1>
     <div id="pause-wertung"></div>
     <div class="knopf-reihe">
       <button id="weiter">Weiter fliegen</button>
       <button id="einstellungen-pause">Einstellungen</button>
+      <button id="anleitung-pause">Anleitung</button>
       <button id="pause-ton" class="schalter" aria-checked="true">Ton: an</button>
     </div>
   </div>

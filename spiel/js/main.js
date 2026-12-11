@@ -85,13 +85,9 @@ const zielhilfe = erzeugeZielhilfe({
   holeDrachen: () => verwaltung.kugeln(verwaltung.spielerId()),
 });
 
-  // Etappe 5a: Pause wie ❚❚/P/Esc (Tests + HUD-Knopf); im Katapult-Zielmodus
-  // verlässt Esc/❚❚ zuerst den Zielmodus (statt zu pausieren)
+  // Etappe 5a: Pause wie ❚❚/P/Esc (Tests + HUD-Knopf). Claude 11.12.: auch
+  // am Katapult echte Pause – Weiterfliegen geht über den Knopf „Abheben“.
   function pausiereOderWeiter() {
-    if (katapultSys.zielmodusAktiv() && zustand === "laeuft") {
-      katapultSys.verlasseZielmodus();
-      return;
-    }
     if (zustand === "laeuft") setzeZustand("pause");
     else if (zustand === "pause") setzeZustand("laeuft");
   }
@@ -135,6 +131,26 @@ function schliesseEinstellungen() {
 oberflaeche.einstellungenKnopf.addEventListener("click", oeffneEinstellungen);
 oberflaeche.einstellungenPauseKnopf.addEventListener("click", oeffneEinstellungen);
 oberflaeche.einstellungenZurueck.addEventListener("click", schliesseEinstellungen);
+// Claude 11.12.: Anleitung (vom Start- und Pause-Bildschirm), „Zurück“ dorthin, wo man herkam
+let anleitungVorher = "start";
+function oeffneAnleitung() {
+  anleitungVorher = zustand;
+  oberflaeche.zeigeBildschirm("anleitung");
+  const a = document.getElementById("anleitung-bildschirm");
+  if (a) {
+    a.scrollTop = 0;
+    // am Handy die Handy-Steuerung aufklappen, am PC die Tasten
+    const touch = document.body.classList.contains("touch");
+    for (const d of a.querySelectorAll("details")) {
+      const t = d.querySelector("summary").textContent;
+      if (/Steuerung am PC/.test(t)) d.open = !touch;
+      else if (/Steuerung am Handy/.test(t)) d.open = touch;
+    }
+  }
+}
+document.getElementById("anleitung-knopf").addEventListener("click", oeffneAnleitung);
+document.getElementById("anleitung-pause").addEventListener("click", oeffneAnleitung);
+document.getElementById("anleitung-zurueck").addEventListener("click", () => oberflaeche.zeigeBildschirm(anleitungVorher));
 oberflaeche.schalterFlugzeug.addEventListener("click", () => setzeFlugzeug(!einstellungen.flugzeug));
 // Schubhebel-Steuerung (Testflug, Claude 08.12.)
 const schalterSchub = document.getElementById("schalter-schubhebel");
@@ -164,9 +180,15 @@ function kernEreignisse(e) {
     case "hinweis":
       oberflaeche.zeigeHinweis(e.text);
       break;
-    case "rundenende":
-      oberflaeche.zeigeEnde(e.details);
+    case "rundenende": {
+      // Claude 11.12.: „Eigene …“ = Werte des Spielers (wie im Mehrspieler), nicht die Teamsumme
+      const det = { ...e.details };
+      const meine = det.wertung && det.wertung.zeilen
+        ? det.wertung.zeilen.find(z => spieler && z.id === spieler.id) : null;
+      if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
+      oberflaeche.zeigeEnde(det);
       setzeZustand("ende");
+    }
       break;
     case "rundenwechsel":   // Etappe 5f: Zwischenbildschirm mit Rundenstand
       oberflaeche.zeigeRundenende(e.d);
@@ -176,7 +198,7 @@ function kernEreignisse(e) {
       setzeZustand("start");
       break;
     case "katapultZiel":
-      oberflaeche.zeigeKatapultZiel(e.aktiv);
+      katapultPlatzHud();   // Claude 11.12.: Knopf/Beschriftung aus dem Zustand
       break;
     case "artWechsel":
       spieler = kern.spieler;
@@ -249,10 +271,28 @@ oberflaeche.endeNochMalKnopf.addEventListener("click", () => {
   const r = modus.nochMal();
   if (r) setzeZustand("laeuft");
 });
-// Etappe 5a: „Abbrechen“ verlässt den Katapult-Zielmodus
-document.getElementById("katapult-abbrechen").addEventListener("click", () => {
-  katapultSys.verlasseZielmodus();
-  oberflaeche.zeigeKatapultZiel(false);
+// Claude 11.12. (Alex): „Abheben“ am Katapult – mit oder ohne Schuss sofort
+// weiterfliegen (vorher „Abbrechen“ + zweiter Tipp). Rechner: Umschalt.
+function katapultAbheben() {
+  if (!spieler || !spieler.lebt || spieler.phase !== "geparkt") return;
+  if (zustand !== "laeuft" && zustand !== "netz") return;
+  if (katapultSys.zielmodusAktiv() && katapultSys.info().benutzer === spieler.id) {
+    katapultSys.verlasseZielmodus();
+  }
+  kern.setzeNestTipp(true);              // nächster Kern-Schritt hebt ab
+  if (zustand === "netz") netzAbhebenFallsNest();
+  katapultPlatzHud();
+}
+/** Am Katapult geparkt → Knopf „Abheben“, Flug-Knöpfe weg; Zielmodus → „Feuer!“. */
+function katapultPlatzHud() {
+  const geparkt = (zustand === "laeuft" || zustand === "netz") && !!spieler && spieler.lebt
+    && spieler.phase === "geparkt";
+  const zielen = geparkt && katapultSys.zielmodusAktiv() && katapultSys.info().benutzer === spieler.id;
+  oberflaeche.zeigeKatapultPlatz(geparkt, zielen);
+}
+document.getElementById("katapult-abbrechen").addEventListener("click", katapultAbheben);
+window.addEventListener("keydown", (e) => {
+  if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && !e.repeat) katapultAbheben();
 });
 oberflaeche.endeHauptmenueKnopf.addEventListener("click", () => {
   // Etappe 6b2: im Mehrspieler gibt es kein „nochmal“/Hauptmenü im Kern –
@@ -377,7 +417,7 @@ function netzEreignis(e) {
       oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter });
       setzeZustand("zwischen");
       break;
-    case "katapultZiel": oberflaeche.zeigeKatapultZiel(e.aktiv); break;
+    case "katapultZiel": katapultPlatzHud(); break;
     case "katapultEinschlag":
       // Etappe 6b3: Feuerball des Servers eingeschlagen – Optik zeigen
       if (katapultSys) katapultSys.einschlagNetz(e.pos);
@@ -568,6 +608,7 @@ let zustand = "start";
 function setzeZustand(neu) {
   const vorher = zustand;
   zustand = neu;
+  if (spieler) katapultPlatzHud();   // Claude 11.12.: Abheben-Knopf nur im laufenden Spiel
   // Einzelspieler-Start (nur der klassische Einzelstart, NICHT der
   // Modus „Kampf um die Stadt“): 3 Feuer-KIs an der Feuerhöhle.
   if (neu === "laeuft" && vorher === "start" && !einzelstartGestartet && !modusGestartet) {
@@ -601,7 +642,7 @@ function simulationsschritt(dt) {
   // Spieler-Eingabe (Steuerung) an den Kern geben
   kern.setzeEingabe(spieler.id, steuerung.aktuelleEingabe());
   kern.schritt(dt);
-  oberflaeche.zeigeNestHinweis(spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible);
+  oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
 
   // ---- Darstellungsteil, der früher im Schritt lief (Verhalten unverändert)
 
@@ -700,7 +741,8 @@ function aktualisiereKampfHud() {
     });
   }
   let einstiegSek = null;
-  if (spieler.phase !== "flug" && spieler.phase !== "nest" && spieler.phase !== "katapult") {
+  // Claude 11.12.: die Katapult-Phase heißt „geparkt“ (vorher „katapult“ → „Wiedereinstieg in 5“ am Katapult)
+  if (spieler.phase !== "flug" && spieler.phase !== "nest" && spieler.phase !== "geparkt") {
     // Countdown ab dem Aufprall (nicht im Nest – dort steht der Abheben-Hinweis) (5 s Wiedereinstieg nach Aufprall)
     einstiegSek = spieler.aufprallZeit > 0
       ? Math.max(1, Math.ceil(5 - (kern.zeit() - spieler.aufprallZeit)))
@@ -812,7 +854,7 @@ function schleife(zeit) {
     if (zustand === "netz") {
       // Etappe 6b2: HUD aus dem Server-Zustand (kein lokales modus.holeRunde)
       netzHud(dtRahmen, fps);
-      oberflaeche.zeigeNestHinweis(spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible);
+      oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
     } else {
     oberflaeche.aktualisiereHud({
       stadt: stadt.zustandsUebersicht(),
@@ -833,7 +875,6 @@ function schleife(zeit) {
       const kz = katapultSys.info();
       oberflaeche.zeigeKatapult(spielerArt === "feuer" && modus.laeuft()
         ? { bereit: kz.bereit, ladung: kz.ladung, ladezeit: kz.ladezeit } : null);
-      if (!katapultSys.zielmodusAktiv()) oberflaeche.zeigeKatapultZiel(false);
       // Etappe 5b: Tornado-Ladebalken für beide Teams
       const l = tornadoSys.ladung();
       const aktiv = {};
@@ -846,7 +887,7 @@ function schleife(zeit) {
     }
     aktualisiereEiHud();   // Etappe 5f: Runde · Stand · Ei-Ort + Randpfeil
     // Etappe 5a: großer Hinweis „Tippen zum Abheben“ in der Nest-Phase
-    oberflaeche.zeigeNestHinweis(spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible);
+    oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
     aktualisiereKampfHud();
     }
   }

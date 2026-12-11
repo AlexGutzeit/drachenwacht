@@ -35,11 +35,14 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
   // ------------------------------------------------------------ Zuschreibung
   /** Nächste Strahl-Quelle (Drache) in der Nähe des Ereignisses.
    *  q.pos ist ein THREE.Vector3 (main.js) – nicht ein Array! */
-  function schuetzeNah(pos, holeQuellen) {
+  function schuetzeNah(pos, holeQuellen, art) {
     const qs = holeQuellen ? holeQuellen() : [];
     let bester = null, besteDist = 70;
     for (const q of qs) {
       if (!q.aktiv) continue;
+      // Claude 11.12.: nur das passende Team (entzündet = Feuer, gelöscht = Wasser) –
+      // vorher bekam ein löschender Wasserdrache „entzündet“ für Übergreifen nebenan
+      if (art && q.art !== art) continue;
       const qx = q.pos.x !== undefined ? q.pos.x : q.pos[0];
       const qz = q.pos.z !== undefined ? q.pos.z : q.pos[2];
       const px = Array.isArray(pos) ? pos[0] : pos.x;
@@ -61,7 +64,8 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
 
   function verarbeiteEreignis(e, holeQuellen) {
     debugZ.verarbeitet++;
-    const q = schuetzeNah(e.pos, holeQuellen);
+    const art = e.typ === "entzuendet" ? "feuer" : e.typ === "geloescht" ? "wasser" : null;
+    const q = schuetzeNah(e.pos, holeQuellen, art);
     const schuetzeId = q ? q.id : null;
     if (q) debugZ.schuetze++; else debugZ.ohneSchuetze++;
     if (e.typ === "entzuendet") {
@@ -81,6 +85,14 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       if (a.schuetze) {
         const s = statistikId(a.schuetze.id);
         if (s) s.abschuesse++;
+        // Claude 11.12. (Alex): Tod im Tornado ohne Strahltreffer → jeder, der den Tornado aufgeladen hat,
+        // bekommt den Abschuss gutgeschrieben (der Teampunkt im TDM zählt weiter nur einmal, unten)
+        if (a.schuetze.id === null && Array.isArray(a.schuetze.auflader)) {
+          for (const id of a.schuetze.auflader) {
+            const sa = statistikId(id);
+            if (sa) { sa.abschuesse++; sa.tornadoAbschuesse = (sa.tornadoAbschuesse || 0) + 1; }
+          }
+        }
         // Etappe 5e: TDM – Abschuss zählt fürs Team des Schützen
         if (runde && runde.tdm && a.schuetze) {
           // Schütze ohne id = Tod im gegnerischen Tornado → Punkt für dessen Team (Alex 10.12.)

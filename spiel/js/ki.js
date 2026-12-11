@@ -33,7 +33,7 @@ import {
   KI_SCHUB_GRUND, KI_SCHWENKE_ABBRUCH, KI_SCHWEBE_ABSTAND, KI_SCHWEBE_GEGNER,
   KI_KURVE_WINKEL, KI_KURVE_DAUER, KI_KURVE_PAUSE, KI_KAMPF_EIGEN_SCHWACH, KI_KAMPF_EIGEN_ABSTAND,
   KI_TANKEN_SCHUB, KI_TORNADO_SCHUB, KI_SCHWEBE_HOEHE,
-  KI_ANFLUG_SCHUB, KI_ANFLUG_ABSTAND, KI_SCHWEBE_ABSTAND_MIN, KI_SCHWEBE_CHANCE,
+  KI_ANFLUG_SCHUB, KI_ANFLUG_ABSTAND, KI_SCHWEBE_ABSTAND_MIN, KI_SCHWEBE_CHANCE, KI_BREMS_MIN,
 } from "./ki-schub.js";
 import { erzeugeKiFormat } from "./ki-modus.js";   // Etappe 5e: Modus-Verhalten (TDM)
 
@@ -70,6 +70,10 @@ const NACHTANK_HOEHE = 8;   // KI tankt in 8 m (Strahlen erlaubt bis 12 m)
 const TANKEN_UNTEN = 0.3;        // Vorrat darunter -> zur Quelle
 const TANKEN_OBEN = 0.95;        // genug getankt -> zurück zur Arbeit
 const LOESCH_REICHweite = 240;   // m: so weit fliegt die Wasser-KI zum Löschen
+const LOESCH_UEBERFLUG = 12;     // m vor dem Hausrand: ab hier Überflug (nicht mehr aufs Dach zielen)
+const LOESCH_SPRUEH_ABSTAND = 46; // m: Strahlreichweite – erst ab hier sprühen (Claude 11.12.)
+const LOESCH_ZIEL_HOEHE = 0.6;    // Anteil der Haushöhe: Zielpunkt der Wasser-KI (Claude 11.12.)
+const LOESCH_ZIEL_SPIEL = 3 * Math.PI / 180;   // Spielraum über die scheinbare Hausgröße hinaus (zieltAuf)
 const GLUT_HAUS_REICHweite = 80; // m: Feuer-KI weicht zum Glutsaugen aus
 
 // ---- Verhaltens-Konstanten
@@ -79,6 +83,8 @@ const RUECKZUBIS_OBEN = 75;      // Gesundheit: bis dahin bleibt Rückzug
 const MIN_DIST_UNTEREINANDER = 30;  // m Mindestabstand zwischen KIs
 const KURV_REGLER = 1.7;         // Gain für den Kursregler
 const NICK_REGLER = 2.5;
+const NICK_GRENZE = 38 * Math.PI / 180;        // flug.js MAX_NICK
+const NICK_GRENZE_STAND = 70 * Math.PI / 180;  // flug.js NICK_UNTEN_STAND (Schweben)
 const TERRAIN_ABSTAND = 13;      // Mindesthöhe über Gelände im Cruise
 const ANGRIFF_HOEHE = 11;        // m über First beim Angriffsflug
 
@@ -94,10 +100,13 @@ const ZU_NAH = 14;               // m: darunter immer erst absetzen
 const ABBIEGEN_WASSER = 34;      // m
 
 // ---- Schwierigkeitsgrade (Zielfehler, Reaktionszeit, Ausweichen, Vorhalt)
+// Claude 11.12. (Alex): auch am Haus – hausFehler = Zielfehler (rad) beim Anzünden/Löschen (alle reaktion s neu
+// gezogen, wie im Luftkampf), schweben = Anteil der Zielhäuser, an denen die KI zum genauen Zielen schwebt.
+// Gilt für ALLE KI-Drachen (Gegner und Gefährten) – jede Stufe bleibt in sich fair.
 const SCHWIERIGKEIT = {
-  leicht:  { fehler: 0.22, reaktion: 0.70, ausweichen: 0.15, vorhalt: 0.35 },
-  normal:  { fehler: 0.10, reaktion: 0.35, ausweichen: 0.45, vorhalt: 0.70 },
-  schwer:  { fehler: 0.03, reaktion: 0.15, ausweichen: 0.75, vorhalt: 1.00 },
+  leicht:  { fehler: 0.22, reaktion: 0.70, ausweichen: 0.15, vorhalt: 0.35, hausFehler: 0.10, schweben: 0.20 },
+  normal:  { fehler: 0.10, reaktion: 0.35, ausweichen: 0.45, vorhalt: 0.70, hausFehler: 0.03, schweben: 0.35 },
+  schwer:  { fehler: 0.03, reaktion: 0.15, ausweichen: 0.75, vorhalt: 1.00, hausFehler: 0.00, schweben: 0.35 },   // mehr Schweben half Feuer stärker (Stadt Ø 40 % statt 48 %)
 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -203,6 +212,24 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   }
 
   /** Nächstes brennendes Haus (für Löschen / Glutsaugen). */
+  /** Claude 11.12.: Steht zwischen Drache und Dach des Zielhauses ein anderes Haus (oder Mauerstück) im
+   *  Strahlweg? Dann nicht sprühen – vorher traf die Hälfte des Lösch-Wassers die Häuser davor. */
+  function schussbahnFrei(von, h) {
+    const zx = h.position.x, zz = h.position.z, zy = h.position.y + h.hoehe * LOESCH_ZIEL_HOEHE;
+    const dx = zx - von.x, dz = zz - von.z, dy = zy - von.y;
+    const len2 = dx * dx + dz * dz;
+    if (len2 < 1) return true;
+    for (const o of stadt.haeuser) {
+      if (o === h || !o.halbmesser) continue;
+      const t = ((o.position.x - von.x) * dx + (o.position.z - von.z) * dz) / len2;
+      if (t <= 0 || t >= 1) continue;
+      const ab = Math.hypot(o.position.x - (von.x + dx * t), o.position.z - (von.z + dz * t));
+      if (ab > o.halbmesser) continue;
+      if (von.y + dy * t < o.position.y + (o.hoehe || 0) + 0.5) return false;   // Strahl dort unter dem Dach
+    }
+    return true;
+  }
+
   function findeBrennendesHaus(d, maxDist = Infinity) {
     let bestes = null, besteDist = Infinity;
     for (const h of stadt.haeuser) {
@@ -319,10 +346,18 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
    * Kurs-/Nickregler: steuert die Schnauze Richtung (zielYaw, zielPitch),
    * hält Geländeabstand und weicht anderen KIs aus.
    */
-  function steuere(ki, d, fz, zielYaw, zielPitch, ausweichen, ohneTerrain) {
+  function steuere(ki, d, fz, zielYaw, zielPitch, ausweichen, ohneTerrain, genau) {
     const kursFehler = wrap(zielYaw - fz.yaw);
     let kurve = clamp(kursFehler * KURV_REGLER, -1, 1);
     let nicken = clamp((zielPitch - fz.pitch) * NICK_REGLER, -1, 1);
+    if (genau) {
+      // Claude 11.12.: Die reine P-Regelung oben bleibt dauerhaft zu flach (flug.js macht aus nicken eine
+      // ZIEL-Neigung nicken × Grenze → Gleichgewicht bei ~2/3 des Sollwinkels: −31° gewollt, −21° erreicht;
+      // der Strahl ging übers Dach). Genau: Soll-Neigung direkt vorgeben (wie flug.js rechnet) + Restfehler.
+      const langsam = typeof fz.tempo === "number" ? clamp(1 - fz.tempo / 15, 0, 1) : 0;
+      const grenze = zielPitch < 0 ? NICK_GRENZE + (NICK_GRENZE_STAND - NICK_GRENZE) * langsam : NICK_GRENZE;
+      nicken = clamp(zielPitch / grenze + (zielPitch - fz.pitch) * 1.2, -1, 1);
+    }
     // Etappe 5c: enge Kurve (großer Kurswinkel zum Ziel) -> kurz Hebel zurück
     ki.zeit = laufendeZeit;
     if (Math.abs(kursFehler) > KI_KURVE_WINKEL &&
@@ -409,6 +444,23 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   }
 
   /** Ziel-Yaw/-Pitch für einen Weltpunkt. */
+  /** Claude 11.12.: Zeigt die Nase (= Strahlrichtung) wirklich auf den Punkt? Die Wasser-KI sprühte beim
+   *  Abdrehen nach dem Überflug (Nase bis 140° daneben) und beim Schweben, bevor die Nase unten war (Strahl
+   *  übers Dach) – die Hälfte des Lösch-Wassers traf andere Häuser. Ein Mensch drückt erst ab, wenn er zielt. */
+  function zieltAuf(fz, punkt, h) {
+    const dx = punkt.x - fz.pos.x, dy = punkt.y - fz.pos.y, dz = punkt.z - fz.pos.z;
+    const horiz = Math.max(Math.hypot(dx, dz), 0.001);
+    const yawSoll = Math.atan2(dx, dz);
+    const pitchSoll = Math.atan2(dy, horiz);
+    // Grenze = scheinbare Breite/Höhe des Hauses aus dieser Entfernung + Spielraum (trifft der Strahl das Haus?)
+    const tolY = Math.atan2(h.halbmesser * 0.9, horiz) + LOESCH_ZIEL_SPIEL;
+    const tolP = Math.atan2(h.hoehe * 0.45, horiz) + LOESCH_ZIEL_SPIEL;
+    let dYaw = fz.yaw - yawSoll;
+    while (dYaw > Math.PI) dYaw -= 2 * Math.PI;
+    while (dYaw < -Math.PI) dYaw += 2 * Math.PI;
+    return Math.abs(dYaw) < tolY && Math.abs(fz.pitch - pitchSoll) < tolP;
+  }
+
   function zielpunktWinkel(fz, punkt) {
     const dx = punkt.x - fz.pos.x, dy = punkt.y - fz.pos.y, dz = punkt.z - fz.pos.z;
     const horizontal = Math.max(Math.hypot(dx, dz), 0.001);
@@ -484,6 +536,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const len = Math.hypot(rx, rz) || 1;
     _v2.set(h.position.x - (rx / len) * (h.halbmesser + 20), firstY - 2.5,
             h.position.z - (rz / len) * (h.halbmesser + 20));
+    hausRauschen(ki, fz, _v2);   // Claude 11.12.: Zielfehler je Schwierigkeit
     const w = zielpunktWinkel(fz, _v2);
     Object.assign(eingabe, steuere(ki, d, fz, w.yaw,
       clamp(w.pitch, -0.45, 0.4), null, true));
@@ -511,8 +564,24 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
    */
   // Je Zielhaus einmal würfeln, ob diese KI dort schwebt (KI_SCHWEBE_CHANCE)
   function schwebtBei(ki, h) {
-    if (!ki.schwebWahl || ki.schwebWahl.id !== h.id) ki.schwebWahl = { id: h.id, ja: Math.random() < KI_SCHWEBE_CHANCE };
+    const chance = ki.schwierigkeit && typeof ki.schwierigkeit.schweben === "number" ? ki.schwierigkeit.schweben : KI_SCHWEBE_CHANCE;
+    if (!ki.schwebWahl || ki.schwebWahl.id !== h.id) ki.schwebWahl = { id: h.id, ja: Math.random() < chance };
     return ki.schwebWahl.ja;
+  }
+  /** Claude 11.12.: Zielfehler am Haus je Schwierigkeit – verschiebt den Zielpunkt seitlich/in der Höhe um den
+   *  (alle reaktion s neu gezogenen) Fehlwinkel. Die KI glaubt, genau dorthin zu zielen. */
+  function hausRauschen(ki, fz, p) {
+    const f = ki.schwierigkeit ? ki.schwierigkeit.hausFehler || 0 : 0;
+    if (f <= 0) return p;
+    if (laufendeZeit >= (ki.hausRauschenBis || 0)) {
+      ki.hausRauschenBis = laufendeZeit + ki.schwierigkeit.reaktion;
+      ki.hausRauschenY = (Math.random() * 2 - 1) * f;
+      ki.hausRauschenP = (Math.random() * 2 - 1) * f * 0.7;
+    }
+    const dx = p.x - fz.pos.x, dz = p.z - fz.pos.z, dh = Math.hypot(dx, dz) || 1;
+    const quer = Math.tan(ki.hausRauschenY) * dh, hoch = Math.tan(ki.hausRauschenP) * dh;
+    p.x += (dz / dh) * quer; p.z += (-dx / dh) * quer; p.y += hoch;
+    return p;
   }
   function schwebAmZiel(ki, d, h, fz, eingabe, zeit) {
     if (!schwebtBei(ki, h)) return false;
@@ -540,11 +609,16 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // ---- Schwebe-Position: seitlich/oberhalb, NICHT in den Flammen
     ki.schubWunsch = 0;
     const firstY = h.position.y + h.hoehe;
-    const zielW = zielpunktWinkel(fz,
-      _v2.set(h.position.x, firstY - 2, h.position.z));
+    // Claude 11.12.: Wasser zielt auf die Hausmitte (statt knapp unter den First – das Wasser flog übers Dach
+    // auf die Häuser dahinter); Feuer unverändert
+    const zielW = zielpunktWinkel(fz, hausRauschen(ki, fz,
+      _v2.set(h.position.x, d.art === "wasser" ? h.position.y + h.hoehe * LOESCH_ZIEL_HOEHE : firstY - 2, h.position.z)));
     Object.assign(eingabe, steuere(ki, d, fz, zielW.yaw,
-      clamp(zielW.pitch, -1.1, 0.25), null, true));
-    if (dist < 46 && fz.pos.y > firstY - 6) eingabe.spucken = true;
+      clamp(zielW.pitch, -1.1, 0.25), null, true, d.art === "wasser"));
+    if (dist < 46 && fz.pos.y > firstY - 6 && (d.art !== "wasser" ||
+        (schussbahnFrei(fz.pos, h) && zieltAuf(fz, _v2, h)))) {
+      eingabe.spucken = true;
+    }
     return true;
   }
 
@@ -563,15 +637,24 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       ki.zustand = "löschen";
       const rx = h.position.x - fz.pos.x, rz = h.position.z - fz.pos.z;
       const len = Math.hypot(rx, rz) || 1;
-      // Tauchziel JENSEITS des Hauses, unter Firsthöhe – der Strahl
-      // schneidet das Dach. (Achtung:-flügelstreifen-dabei den
-      // Häuserkastentop; Kompromiss siehe NOTIZEN "Wünsche".)
-      _v2.set(h.position.x - (rx / len) * (h.halbmesser + 20), firstY - 2.5,
-              h.position.z - (rz / len) * (h.halbmesser + 20));
+      // Claude 11.12. (Alex: „die KI soll direkt auf das Haus zielen“ – ein Mensch macht es so): im Anflug
+      // DIREKT auf die Dachmitte zielen und nur dann sprühen. Vorher zielte sie 20 m HINTER das Haus –
+      // 58 % ihres Wassers trafen nicht brennende Nachbarn. Erst kurz vor dem Haus (Überflug) auf den
+      // Punkt dahinter wechseln, ohne Wasser, damit sie nicht ins Dach taucht.
+      const direkt = dist > h.halbmesser + LOESCH_UEBERFLUG;
+      if (direkt) hausRauschen(ki, fz, _v2.set(h.position.x, h.position.y + h.hoehe * LOESCH_ZIEL_HOEHE, h.position.z));   // Hausmitte: was danebengeht, trifft das Dach statt der Häuser dahinter
+      else _v2.set(h.position.x + (rx / len) * (h.halbmesser + 20), firstY - 2.5,
+                   h.position.z + (rz / len) * (h.halbmesser + 20));
       const w = zielpunktWinkel(fz, _v2);
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw,
-        clamp(w.pitch, -0.45, 0.4), null, true));
-      if (dist < h.halbmesser + 34 && fz.pos.y > firstY - 8 && meinVorrat(d).tank > 0.05) {
+        clamp(w.pitch, -0.45, 0.4), null, true, direkt));
+      // Claude 11.12.: Haus in Reichweite, aber nicht vor der Nase → Hebel zurück (enger drehen statt ums
+      // Haus zu kreisen – mit 25 m/s ist der Wendekreis ~22 m). Bremsen, kein erzwungenes Schweben.
+      if (direkt && dist < 60 && Math.abs(wrap(w.yaw - fz.yaw)) > Math.atan2(h.halbmesser, dist) + LOESCH_ZIEL_SPIEL) {
+        ki.schubWunsch = Math.min(ki.schubWunsch, KI_BREMS_MIN);
+      }
+      if (direkt && dist < LOESCH_SPRUEH_ABSTAND && fz.pos.y > firstY - 8 && meinVorrat(d).tank > 0.05
+          && schussbahnFrei(fz.pos, h) && zieltAuf(fz, _v2, h)) {
         eingabe.spucken = true;
       }
     } else {

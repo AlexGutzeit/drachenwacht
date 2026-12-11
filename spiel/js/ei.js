@@ -141,6 +141,10 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
     // Aufnehmen: wer < 6 m über dem Ei fliegt (zustand markt oder liegt). Sind es mehrere, bekommt es der
     // NÄCHSTE (Claude 10.12.: vorher der erste in der Drachenliste – das waren immer die zuerst angelegten
     // Wasserdrachen; bei Gleichstand am Ei gewann so stets Wasser, Messung 40 Runden 32 : 8)
+    // Claude 11.12.: NUR wenn es liegt (Markt/abgeworfen) – vorher lief das auch beim Tragen: der Träger
+    // „nahm“ sein hängendes Ei (5,2 m < 6 m) jedes Bild neu auf (Wertung zählte Hunderte Aufnahmen) und
+    // jeder Drache, der dicht unter dem Träger durchflog, konnte es ihm abnehmen – auch ein Teamkollege
+    if (zustand !== "markt" && zustand !== "liegt") return;
     let bester = null, besteDist = AUFHEMEN_DIST;
     for (const d of drachen()) {
       if (!d.lebt || d.phase !== "flug" || d.unverwundbar) continue;
