@@ -31,6 +31,7 @@ lässt herein. `beitreten{code}` entfällt.
 | `chat` | `text` (1–200 Zeichen) | Etappe 6c: Chat-Nachricht (Flutbremse 1/s, Server kürzt Steuerzeichen weg) |
 | `zurueck` | – | Etappe 6c: „Zurück in den Raum“ vom Endbildschirm (nur zwischen den Runden) |
 | `verlassen` | – | Raum verlassen |
+| `zurueckInRaum` | `schluessel` (aus `raumSchluessel`) | Claude 11.12.: nach Verbindungsabbruch im wartenden Raum ohne neue Anfrage zurück (Name, Team, Raummaster bleiben). Antwort: `raum` – oder `raumWeg`, wenn die Frist (`DW_LOBBY_GNADE`, 90 s) vorbei/der Raum zu/die Runde schon gestartet ist |
 
 Bots: `keine` (auch ungleich), `gleich` (beide Teams auf die Größe des größeren,
 mind. 3), `gleichPlus` (+N). Nie mehr als 6 je Team. Mit Bots „gleich“/„gleichPlus“
@@ -46,6 +47,8 @@ und `testFeuere{x,z}` lösen im Raum Tornado/Feuerball aus (pi-tests/51).
 | `anfrage` | `raum`, `raumName`, `name` (Raummaster), optional `zustand`: `abgelehnt`\|`aufgeloest` | ohne `zustand`: Anfrage angenommen wartet auf Antwort („Warte auf …“); mit `zustand`: Outcome für den Anfragenden |
 | `raum` | `id`, `name`, `du`, `leiter`, `spieler:[{id,name,team,z}]`, `einstellungen`, `zustand`, optional `anfragen:[{id,name}]` (nur Raummaster), optional `wertung` (Ende-Details der letzten Runde, Etappe 6c) | Raumübersicht (bei Beitritt/Änderung). `z` = Status je Spieler: `raum` im Raum \| `wertung` = „📊 schaut die Wertung an“ |
 | `entfernt` | – | Raummaster hat dich aus dem Raum entfernt |
+| `raumSchluessel` | `schluessel` | geheimer Raum-Schlüssel für `zurueckInRaum` (beim Beitritt, nach jeder Rückkehr und nach dem Rundenende neu) |
+| `raumWeg` | – | Rückkehr nicht möglich – Platz ist weg |
 | `los` | `seed`, `modus`, `dauer`, `dracheId`, `team`, `art`, `schluessel`, optional `wieder: true` | Runde started – eigene Drache-Id + geheimer Wiederverbindungs-Schlüssel (≥ 16 Bytes, nur je laufende Runde gültig) |
 | `chat` | `von`, `text`, `zeit` – oder `verlauf:[…]` (beim Beitritt/Wiederkehren) | Etappe 6c: Chat (letzte 50 je Raum, nur im Speicher) |
 | `zustand` | `daten` (Welt-Abbild, 20×/s) | siehe unten |
@@ -102,4 +105,4 @@ Test-Rundenlängen `dauerMin` 0.25/0.5/1).
 
 Der Server schickt jeder Verbindung alle `DW_HERZSCHLAG_MS` (Standard 15 000) ein WebSocket-Ping; Browser antworten
 selbst. Bleiben zwei Antworten aus, trennt der Server die Verbindung (wie ein Verbindungsabbruch: im Raum → Platz frei,
-in der Runde → Heimflug + Bot). So belegen tote Verbindungen (Handy weg, Netzwechsel) keinen Platz.
+in der Runde → Heimflug + Bot; im wartenden Raum bleibt der Spieler 90 s als „weg“ (`z: "weg"`) und kann mit `zurueckInRaum` zurück). So belegen tote Verbindungen (Handy weg, Netzwechsel) keinen Platz.

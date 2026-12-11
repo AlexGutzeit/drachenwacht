@@ -25,6 +25,10 @@ const BOTZEIT_S = Number(process.env.DW_BOTZEIT || 15);          // s bis ein Bo
 // zweimal keine Antwort (Browser antworten selbst) → Verbindung trennen. Sonst hielt eine tote Verbindung
 // (Handy weg, Netzwechsel) ihren Platz im Raum stundenlang.
 const HERZSCHLAG_MS = Number(process.env.DW_HERZSCHLAG_MS || 15000);
+// Claude 11.12. (Alex: Chrome + DuckDuckGo am Handy, App-Wechsel → „komische Effekte“): Verbindung im Raum (vor/nach
+// der Runde) weg → der Spieler bleibt LOBBY_GNADE_S mit Name/Team/Raummaster im Raum („Verbindung weg“) und kann
+// mit seinem Raum-Schlüssel ohne neue Anfrage zurück (zurueckInRaum). Erst danach wird er entfernt.
+const LOBBY_GNADE_S = Number(process.env.DW_LOBBY_GNADE || 90);
 const LEERZEIT_RUNDE_S = Number(process.env.DW_LEERZEIT_RUNDE || 120); // s: leerer Raum während der Runde wartet
 const CHATPAUSE_MS = Number(process.env.DW_CHATPAUSE ?? 1000);   // Chat-Flutbremse je Spieler (Test: 0)
 const MAX_SPIELER = 12;                              // je Raum (6 je Team: so viele Nester)
@@ -102,7 +106,8 @@ function raeumeBild() {
   const liste = [];
   for (const r of raeume.values()) {
     if (r.zustand !== "wartet" || r.spieler.size >= MAX_SPIELER) continue;
-    if (r.spieler.size === 0) continue;   // Claude 11.12.: leerer Raum (schließt gleich) nicht mehr anbieten
+    // Claude 11.12.: leerer Raum (schließt gleich) bzw. nur Spieler mit „Verbindung weg“ – nicht anbieten
+    if (![...r.spieler.values()].some(x => !x.getrennt)) continue;
     liste.push({ id: r.id, name: r.name, master: masterName(r),
       spieler: r.spieler.size, modus: r.einstellungen.modus, max: MAX_SPIELER });
   }
@@ -143,6 +148,8 @@ function closeRaum(raum) {
   for (const s of raum.spieler.values()) {
     if (s.botTimer) { clearTimeout(s.botTimer); s.botTimer = null; }
     if (s.schluessel) { schlüsselMap.delete(s.schluessel); s.schluessel = null; }
+    if (s.trennTimer) { clearTimeout(s.trennTimer); s.trennTimer = null; }
+    if (s.raumSchluessel) { raumSchluesselMap.delete(s.raumSchluessel); s.raumSchluessel = null; }
   }
   raeume.delete(raum.id);
   raumStatistik.delete(raum.id);
@@ -178,6 +185,33 @@ function planeLeerraumRunde(raum) {
 
 // Etappe 6c: Wiederverbinden – Schlüssel → {raumId, spielerId} (nur je Runde)
 const schlüsselMap = new Map();
+const raumSchluesselMap = new Map();   // Raum-Schlüssel (Lobby) → {raumId, spielerId}
+
+/** Neuen Raum-Schlüssel ausgeben (alter wird ungültig) und dem Spieler schicken. */
+function gibRaumSchluessel(raum, s) {
+  if (s.raumSchluessel) raumSchluesselMap.delete(s.raumSchluessel);
+  s.raumSchluessel = randomBytes(16).toString("hex");
+  raumSchluesselMap.set(s.raumSchluessel, { raumId: raum.id, spielerId: s.id });
+  if (s.ws) sende(s.ws, { t: "raumSchluessel", schluessel: s.raumSchluessel });
+}
+/** Spieler endgültig aus dem Raum nehmen (ohne Verbindung) – Raummaster wandert, leerer Raum schließt später. */
+function entferneSpieler(raum, id) {
+  const s = raum.spieler.get(id);
+  if (!s) return;
+  if (s.trennTimer) { clearTimeout(s.trennTimer); s.trennTimer = null; }
+  if (s.raumSchluessel) { raumSchluesselMap.delete(s.raumSchluessel); s.raumSchluessel = null; }
+  raum.spieler.delete(id);
+  if (raum.spieler.size > 0) {
+    if (![...raum.spieler.values()].some(x => x.leiter)) {
+      const naechster = [...raum.spieler.values()].find(x => !x.getrennt) || [...raum.spieler.values()][0];
+      if (naechster) naechster.leiter = true;
+    }
+    raumAnClients(raum);
+  } else {
+    planeLeerraum(raum);
+  }
+  pusheRaeume();
+}
 
 /** Etappe 6c: Rundenende (oder Match-Ende beim Ei): Worker beenden, Raum
  *  wieder „wartet“ (steht wieder in der Liste), Wertung merken, alle Spieler
@@ -200,6 +234,7 @@ function beendeRunde(raum, wertung) {
     s.getrennt = false;
     s.status = "wertung";
     s.losDaten = null;
+    gibRaumSchluessel(raum, s);
   }
   if (![...raum.spieler.values()].some(s => s.leiter)) {
     const naechster = [...raum.spieler.values()][0];
@@ -357,6 +392,19 @@ wss.on("connection", (ws) => {
         return;
       }
     }
+    // Claude 11.12.: im wartenden Raum Gnadenfrist statt sofort entfernen (App-Wechsel am Handy)
+    if (raum && raum.zustand === "wartet") {
+      const s = raum.spieler.get(verbund.spielerId);
+      if (s && s.ws === ws && LOBBY_GNADE_S > 0) {
+        s.ws = null; s.getrennt = true; s.status = "weg";
+        s.trennTimer = setTimeout(() => { s.trennTimer = null; entferneSpieler(raum, s.id); }, LOBBY_GNADE_S * 1000);
+        trenneAnfrage(ws, verbund);
+        connectionen.delete(ws);
+        raumAnClients(raum);
+        pusheRaeume();
+        return;
+      }
+    }
     trenneAnfrage(ws, verbund); verlasseRaum(ws); connectionen.delete(ws); pusheRaeume();
   });
   ws.on("error", () => {});
@@ -384,9 +432,12 @@ function rateLimitet(ws) {
 function trenneAnfrage(ws, v) {
   if (!v.anfrageId || !v.anfrageRaum) return;
   const raum = raeume.get(v.anfrageRaum);
+  // Claude 11.12.: Id VOR dem Zurücksetzen merken – vorher wurde mit null gelöscht, die Anfrage blieb beim
+  // Raummaster stehen, obwohl der Anfragende längst weg war
+  const anfrageId = v.anfrageId;
   v.anfrageId = null; v.anfrageRaum = null;
   if (!raum) return;
-  if (raum.anfragen.delete(v.anfrageId)) {
+  if (raum.anfragen.delete(anfrageId)) {
     const master = [...raum.spieler.values()].find(s => s.leiter);
     if (master) sende(master.ws, raumBild(raum, master.id));
   }
@@ -402,6 +453,8 @@ function verlasseRaum(ws) {
   if (war) {
     if (war.botTimer) { clearTimeout(war.botTimer); war.botTimer = null; }
     if (war.schluessel) { schlüsselMap.delete(war.schluessel); war.schluessel = null; }
+    if (war.trennTimer) { clearTimeout(war.trennTimer); war.trennTimer = null; }
+    if (war.raumSchluessel) { raumSchluesselMap.delete(war.raumSchluessel); war.raumSchluessel = null; }
   }
   raum.spieler.delete(v.spielerId);
   if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: v.spielerId }); } catch {}
@@ -437,6 +490,8 @@ function verarbeiteClientNachricht(ws, daten, binary) {
   try { n = JSON.parse(daten); } catch { return fehler(ws, "Nachricht ist kein gültiges JSON."); }
   if (!n || typeof n !== "object" || typeof n.t !== "string") return fehler(ws, "Unbekanntes Nachrichtenformat.");
   const v = connectionen.get(ws);
+  // Nur mit DW_TEST=1 (test/rueckkehr.mjs): Verbindungsabbruch auslösen wie ein schlafendes Handy
+  if (n.t === "testTrennen" && process.env.DW_TEST === "1") { ws.terminate(); return; }
   switch (n.t) {
     case "erstelle": {
       if (v.raumId) return fehler(ws, "Du bist schon in einem Raum.");
@@ -445,6 +500,9 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen).");
       const raum = neuerRaum(name);
       if (!raum) return fehler(ws, "Räume fehlen.");
+      // Claude 11.12.: offene Anfrage woanders zurücknehmen – sonst konnte deren Raummaster annehmen und man
+      // stand in zwei Räumen
+      trenneAnfrage(ws, v);
       joine(ws, v, raum, name);
       break;
     }
@@ -503,6 +561,28 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       sende(ws, { t: "chat", verlauf: raum.chat.slice() });
       break;
     }
+    case "zurueckInRaum": {
+      // Claude 11.12.: nach Verbindungsabbruch im wartenden Raum ohne neue Anfrage zurück (Raum-Schlüssel)
+      if (v.raumId) return fehler(ws, "Du bist schon in einem Raum.");
+      const sc = typeof n.schluessel === "string" ? n.schluessel : "";
+      const e = raumSchluesselMap.get(sc);
+      const raum = e ? raeume.get(e.raumId) : null;
+      const s = raum ? raum.spieler.get(e.spielerId) : null;
+      if (!raum || !s || raum.zustand !== "wartet" || !s.getrennt || s.ws) {
+        sende(ws, { t: "raumWeg" });
+        return;
+      }
+      if (s.trennTimer) { clearTimeout(s.trennTimer); s.trennTimer = null; }
+      if (raum.leerTimer) { clearTimeout(raum.leerTimer); raum.leerTimer = null; }
+      trenneAnfrage(ws, v);
+      s.ws = ws; s.getrennt = false; s.status = "raum";
+      v.spielerId = s.id; v.raumId = raum.id;
+      sende(ws, { t: "chat", verlauf: raum.chat.slice() });
+      raumAnClients(raum);
+      gibRaumSchluessel(raum, s);
+      pusheRaeume();
+      break;
+    }
     default: {
       const raum = v.raumId ? raeume.get(v.raumId) : null;
       if (!raum) return fehler(ws, "Du bist in keinem Raum.");
@@ -520,6 +600,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           raum.anfragen.delete(a.id);
           // Der Anfragende tritt bei (kleineres Team)
           const vc = connectionen.get(a.ws);
+          if (vc && vc.raumId) return fehler(ws, "Der Spieler ist inzwischen in einem anderen Raum.");   // Absicherung
           if (vc) { vc.anfrageId = null; vc.anfrageRaum = null; joine(a.ws, vc, raum, a.name); }
           raumAnClients(raum);
           pusheRaeume();
@@ -544,6 +625,8 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           if (!ziel || ziel === du) return fehler(ws, "Spieler nicht gefunden.");
           if (ziel.botTimer) { clearTimeout(ziel.botTimer); ziel.botTimer = null; }
           if (ziel.schluessel) { schlüsselMap.delete(ziel.schluessel); ziel.schluessel = null; }
+          if (ziel.trennTimer) { clearTimeout(ziel.trennTimer); ziel.trennTimer = null; }
+          if (ziel.raumSchluessel) { raumSchluesselMap.delete(ziel.raumSchluessel); ziel.raumSchluessel = null; }
           raum.spieler.delete(ziel.id);
           if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: ziel.id }); } catch {}
           sende(ziel.ws, { t: "entfernt" });
@@ -606,6 +689,9 @@ function verarbeiteClientNachricht(ws, daten, binary) {
         case "start": {
           if (!master) return fehler(ws, "Nur der Raummaster kann starten.");
           if (raum.zustand === "laeuft") return fehler(ws, "Runde läuft schon.");
+          if (raum.spieler.size < 1) return;
+          // Claude 11.12.: Spieler mit „Verbindung weg“ fliegen nicht mit – sie verlieren ihren Platz
+          for (const x of [...raum.spieler.values()]) if (x.getrennt && !x.ws) entferneSpieler(raum, x.id);
           if (raum.spieler.size < 1) return;
           const g = teamGroessen(raum);
           if (g.wasser > MAX_PRO_TEAM || g.feuer > MAX_PRO_TEAM) return fehler(ws, "Zu viele Drachen in einem Team (max. 6).");
@@ -687,6 +773,7 @@ function joine(ws, v, raum, name) {
   v.spielerId = id; v.raumId = raum.id;
   if (raum.leerTimer) { clearTimeout(raum.leerTimer); raum.leerTimer = null; }
   sende(ws, raumBild(raum, id));
+  gibRaumSchluessel(raum, spieler);
   sende(ws, { t: "chat", verlauf: raum.chat.slice() });
   for (const s of raum.spieler.values()) if (s.ws !== ws) sende(s.ws, raumBild(raum, s.id));
   pusheRaeume();

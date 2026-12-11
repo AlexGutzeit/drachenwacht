@@ -60,6 +60,10 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   const elWertungKnopf = document.getElementById("raum-wertung-knopf");
 
   let raumDaten = null;     // letzte "raum"-Nachricht
+  // Claude 11.12.: Raum-Schlüssel (vom Server) – nach einem Verbindungsabbruch im wartenden Raum ohne neue Anfrage
+  // zurück (App-Wechsel am Handy: Android legt die App schlafen, der Server trennt sie nach ~30–45 s)
+  let raumSchluessel = null;
+  let rueckkehrTimer = null, rueckkehrBis = 0;
   let raumListe = [];       // letzte "raeume"-Nachricht
   let warteAuf = null;      // {name, raum} – laufende Anfrage
   let verbunden = false;
@@ -134,7 +138,12 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   }
 
   // ------------------------------------------------------------ Lobby: Raumliste
-  elZurueck.addEventListener("click", () => zeige(null));
+  // Claude 11.12. (Alex): „Zurück“ ins Hauptmenü nimmt eine offene Anfrage mit zurück – vorher blieb sie beim
+  // Raummaster stehen, und er konnte jemanden „annehmen“, der längst im Hauptmenü war
+  elZurueck.addEventListener("click", () => {
+    if (warteAuf) { netz.sende({ t: "anfrageZurueck" }); zeigeWarte(null); }
+    zeige(null);
+  });
   document.getElementById("ms-erstellen").addEventListener("click", async () => {
     const n = name(); if (!n) return;
     await verbindeUndSende({ t: "erstelle", name: n });
@@ -183,7 +192,8 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     s.textContent = `Warte auf ${auf.name} …  `;
     elWarte.appendChild(s);
     const b = document.createElement("button");
-    b.textContent = "Zurück";
+    b.id = "ms-anfrage-zurueck";
+    b.textContent = "Anfrage zurücknehmen";   // Claude 11.12. (Alex): vorher zweimal „Zurück“ untereinander
     b.addEventListener("click", () => {
       netz.sende({ t: "anfrageZurueck" });
       zeigeWarte(null);
@@ -278,7 +288,52 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   elVerlassen.addEventListener("click", () => {
     netz.sende({ t: "verlassen" });
     raumDaten = null;
+    raumSchluessel = null;
+    stoppeRueckkehr();
     zeige(null);
+  });
+
+  // ------------------------------------------------------------ Rückkehr in den Raum (Claude 11.12.)
+  function rueckkehrHinweis(text) {
+    let el = document.getElementById("raum-verbindung");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "raum-verbindung";
+      el.setAttribute("role", "status");
+      elRaum.insertBefore(el, elRaum.children[1] || null);
+    }
+    el.textContent = text || "";
+    el.hidden = !text;
+  }
+  function stoppeRueckkehr() {
+    if (rueckkehrTimer) { clearTimeout(rueckkehrTimer); rueckkehrTimer = null; }
+    rueckkehrHinweis("");
+  }
+  async function versucheRueckkehr() {
+    rueckkehrTimer = null;
+    if (!raumSchluessel || !raumDaten) return stoppeRueckkehr();
+    if (Date.now() > rueckkehrBis) {
+      // aufgegeben – zurück zur Raumliste
+      raumDaten = null; raumSchluessel = null; stoppeRueckkehr();
+      zeige("mehrspieler");
+      zeigeFehler("Die Verbindung zum Raum ist abgerissen. Bitte neu anfragen oder einen Raum eröffnen.");
+      return;
+    }
+    try {
+      if (!verbunden) { await netz.verbinde(serverUrl()); verbunden = true; }
+      netz.sende({ t: "zurueckInRaum", schluessel: raumSchluessel });
+    } catch { /* nächster Versuch */ }
+    rueckkehrTimer = setTimeout(versucheRueckkehr, 3000);
+  }
+  function starteRueckkehr() {
+    if (rueckkehrTimer || !raumSchluessel || !raumDaten) return;
+    rueckkehrBis = Date.now() + 85000;   // Server hält den Platz 90 s
+    rueckkehrHinweis("Verbindung unterbrochen – verbinde neu …");
+    rueckkehrTimer = setTimeout(versucheRueckkehr, 300);
+  }
+  // App wieder im Vordergrund: sofort versuchen (nicht auf den Timer warten)
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && rueckkehrTimer) { clearTimeout(rueckkehrTimer); rueckkehrTimer = setTimeout(versucheRueckkehr, 100); }
   });
   elStart.addEventListener("click", () => netz.sende({ t: "start" }));
 
@@ -424,7 +479,8 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         z.className = "ms-spieler";
         const name = document.createElement("span");
         name.textContent = `${s.name}${s.id === masterId ? " 👑" : ""}${s.id === n.du ? " (du)" : ""}` +
-          (s.z === "wertung" ? " 📊 schaut die Wertung an" : "");
+          (s.z === "wertung" ? " 📊 schaut die Wertung an" : "") +
+          (s.z === "weg" ? " 📶 Verbindung weg …" : "");   // Claude 11.12.: wartet 90 s auf Rückkehr
         z.appendChild(name);
         if (raummaster() && s.id !== n.du) {
           const x = document.createElement("button");
@@ -504,7 +560,14 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         zeige("mehrspieler");
         zeigeFehler("Der Raummaster hat dich aus dem Raum entfernt.");
         break;
-      case "raum": zeigeRaum(n); break;
+      case "raum": stoppeRueckkehr(); zeigeRaum(n); break;
+      case "raumSchluessel": raumSchluessel = n.schluessel; break;
+      case "raumWeg":
+        // Claude 11.12.: Rückkehr nicht mehr möglich (Raum zu, Frist vorbei, Runde läuft schon)
+        raumDaten = null; raumSchluessel = null; stoppeRueckkehr();
+        zeige("mehrspieler");
+        zeigeFehler("Du warst zu lange weg – dein Platz im Raum ist nicht mehr frei.");
+        break;
       case "chat":
         // Etappe 6c: einzelne Nachricht ({von,text,zeit}) oder Verlauf ({verlauf})
         if (Array.isArray(n.verlauf)) chatZuruecksetzen(n.verlauf);
@@ -528,11 +591,18 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     }
   });
   netz.beiClose(() => {
-    if (verbunden && (seitStartSichtbar || raumDaten)) {
+    const warVerbunden = verbunden;
+    verbunden = false;
+    // Claude 11.12.: im wartenden Raum (vor/nach der Runde) selbst zurückkehren
+    if (raumDaten && raumDaten.zustand !== "laeuft" && raumSchluessel) {
+      seitStartSichtbar = false;
+      starteRueckkehr();
+      return;
+    }
+    if (warVerbunden && (seitStartSichtbar || raumDaten)) {
       seitStartSichtbar = false;
       beiVerbindungVerloren();
     }
-    verbunden = false;
   });
 
   // ------------------------------------------------------------ Test-/Debug-Haken
@@ -549,7 +619,8 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     team: (t) => { if (raumDaten) netz.sende({ t: "team", team: t }); },
     stelle: (o) => { if (raumDaten) netz.sende({ t: "einstellungen", ...o }); },
     starte: () => { if (raumDaten) netz.sende({ t: "start" }); },
-    verlassen: () => { netz.sende({ t: "verlassen" }); raumDaten = null; zeige(null); },
+    verlassen: () => { netz.sende({ t: "verlassen" }); raumDaten = null; raumSchluessel = null; stoppeRueckkehr(); zeige(null); },
+    raumSchluessel: () => raumSchluessel,
     info: () => raumDaten,
     raeume: () => raumListe,
     warteAuf: () => warteAuf,
