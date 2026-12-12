@@ -137,6 +137,18 @@ export function erzeugeOberflaeche() {
     z.knopf.addEventListener("click", () => setzeEiZiel(z.n));
   }
   setzeEiZiel(3);
+  // Einleitung auf dem Startbildschirm je Modus (Alex 12.12.)
+  const MODUS_TEXT = {
+    stadt: "Feuerdrachen wollen die Stadt niederbrennen, Wasserdrachen wollen sie retten. " +
+      "Wähle dein Team – drei gegen drei, Seite an Seite mit zwei Gefährten. Löschen oder anzünden, Katapult, Tornado: " +
+      "Am Ende zählt, ob noch mindestens die Hälfte der Stadt steht.",
+    tdm: "Feuer gegen Wasser – drei gegen drei, Seite an Seite mit zwei Gefährten. Die Stadt ist diesmal nur Kulisse: " +
+      "Es zählen allein die Abschüsse. Spucken, ausweichen, den eigenen Tornado aufladen: Wer zuerst das Ziel erreicht, " +
+      "gewinnt – sonst nach 10 Minuten das Team mit mehr Abschüssen.",
+    ei: "Auf dem Marktplatz liegt ein goldenes Drachenei. Schnapp es dir und bring es ins eigene Nest – " +
+      "drei gegen drei, Seite an Seite mit zwei Gefährten. Der Träger ist langsamer und kann nicht boosten; " +
+      "wird er abgeschossen, fällt das Ei herunter. Wer zuerst die eingestellten Rundensiege hat, gewinnt.",
+  };
   function setzeModusWahl(m) {
     modusWahl = ["tdm", "ei"].includes(m) ? m : "stadt";
     if (el.modusKnopfe.stadt) el.modusKnopfe.stadt.setAttribute("aria-checked", String(modusWahl === "stadt"));
@@ -145,6 +157,8 @@ export function erzeugeOberflaeche() {
     if (el.tdmEinstellungen) el.tdmEinstellungen.hidden = modusWahl !== "tdm";
     if (el.eiEinstellungen) el.eiEinstellungen.hidden = modusWahl !== "ei";
     if (el.dauerZeile) el.dauerZeile.hidden = modusWahl === "tdm";   // TDM: fest 10 min
+    const g = document.getElementById("start-geschichte");
+    if (g) g.textContent = MODUS_TEXT[modusWahl];
   }
   function setzeTdmZiel(z) {
     tdmZiel = [10, 20, 30].includes(z) ? z : 20;
