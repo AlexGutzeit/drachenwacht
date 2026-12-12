@@ -19,7 +19,7 @@ import { erzeugeNetz, erzeugeInterpolation, serverUrl, istLokal,
   speichereWieder, laeseWieder, vergissWieder } from "./netz.js";              // Etappe 6b2 + 6c
 import { erzeugeMehrspielerMenue } from "./mehrspieler-menue.js";           // Etappe 6b2
 import { spur } from "./spur.js";      // Tornado-Spuren am Boden (Claude)
-import { installiereFehlerAnzeige, installiereVollbild, erzeugeWachhalter, erzeugeRadar } from "./komfort.js";
+import { installiereFehlerAnzeige, installiereVollbild, erzeugeWachhalter, erzeugeRadar, installiereZurueckTaste } from "./komfort.js";
 import { setzeTornadoPartikel } from "./tornado-modell.js";
 if (new URLSearchParams(location.search).has("debug")) window.__spur = spur;
 
@@ -1095,6 +1095,28 @@ function setzeFps(an) {
 }
 setzeFps(einstellungen.fps);
 schalterFps?.addEventListener("click", () => setzeFps(!einstellungen.fps));
+
+// ------------------------------------------------------------------
+// Zurück-Taste des Handys (Alex 12.12.): wirkt wie die Pause-Taste – einmal = Pause, noch einmal = weiter.
+// Die Runde verlässt man NUR über die Knöpfe („Hauptmenü“ / „Runde verlassen“), nie über die Zurück-Taste.
+const _sichtbar = (id) => { const e = document.getElementById(id); return !!e && !e.hidden; };
+installiereZurueckTaste({
+  istHauptmenue: () => zustand === "start" && oberflaeche.startSeite() === "menue" &&
+    !["einstellungen-bildschirm", "anleitung-bildschirm", "mehrspieler-bildschirm", "raum-bildschirm"].some(_sichtbar),
+  zurueck: () => {
+    // Unterseiten (auch aus der Pause heraus geöffnet): eine Ebene zurück
+    if (_sichtbar("einstellungen-bildschirm")) return schliesseEinstellungen();
+    if (_sichtbar("anleitung-bildschirm")) return document.getElementById("anleitung-zurueck").click();
+    if (_sichtbar("raum-bildschirm")) return;                       // den Raum verlässt man nur über „Raum verlassen“
+    if (_sichtbar("mehrspieler-bildschirm")) return document.getElementById("ms-zurueck").click();
+    // im Spiel: Pause an/aus (Mehrspieler: das Menü über dem weiterlaufenden Spiel auf/zu)
+    if (zustand === "netz") return zeigeNetzMenue(!netzMenueOffen);
+    if (zustand === "laeuft") return setzeZustand("pause");
+    if (zustand === "pause") { setzeHauptmenueKnopf(false); return setzeZustand("laeuft"); }
+    if (zustand === "ende") return;                                 // Rundenende: nur über die Knöpfe weiter
+    if (zustand === "start" && oberflaeche.startSeite() === "einzel") return oberflaeche.zeigeStartSeite("menue");
+  },
+});
 
 // ------------------------------------------------------------------
 // Claude 12.12.: Vollbild, Bildschirm wach halten, Radar

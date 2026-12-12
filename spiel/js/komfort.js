@@ -179,3 +179,48 @@ export function erzeugeRadar(canvas, { reichweite = 520 } = {}) {
   }
   return { zeichne, zeige: (an) => { canvas.hidden = !an; } };
 }
+
+// ---------------------------------------------------------------- Zurück-Taste (Handy)
+/** Alex 12.12.: Die Zurück-Taste des Handys verließ mitten im Spiel sofort die Seite. Jetzt wirkt sie wie die
+ *  Pause-Taste (einmal = Pause, noch einmal = weiter) bzw. geht in Unterseiten eine Ebene zurück; die Seite verlässt
+ *  sie erst vom Hauptmenü aus. Was „zurück“ jeweils heißt, bestimmt der Aufrufer (zurueck()).
+ *  Technik: Solange man NICHT im Hauptmenü ist, liegen bis zu SOLL zusätzliche Einträge im Browser-Verlauf. Die
+ *  Zurück-Taste verbraucht je einen (Ereignis „popstate“), und wir führen stattdessen zurueck() aus.
+ *  Wichtig (Chrome überspringt Einträge, die eine Seite OHNE Fingertipp anlegt): Einträge entstehen nur direkt nach
+ *  einem ECHTEN Tipp/Klick/Tastendruck (isTrusted) und höchstens einer je Geste. Beim Spielen füllt jedes Loslassen
+ *  des Fingers den Vorrat wieder auf; vier Stück reichen für Pause–weiter–Pause–weiter ganz ohne Berührung dazwischen.
+ *  Erst ein fünfter Druck ohne jede Berührung würde die Seite verlassen. */
+export function installiereZurueckTaste({ istHauptmenue, zurueck }) {
+  const SOLL = 4;
+  let tiefe = (history.state && +history.state.drachenwacht) || 0;   // nach „Neu laden“ liegen sie evtl. noch da
+  let selbst = false;                                                // das nächste popstate haben wir selbst ausgelöst
+  const haupt = () => { try { return !!istHauptmenue(); } catch { return true; } };
+  /** Zurück im Hauptmenü: Zusatz-Einträge herausnehmen, damit EIN Druck die Seite verlässt. */
+  function raeumeAuf() {
+    if (!haupt() || tiefe <= 0 || selbst) return;
+    const n = tiefe; tiefe = 0; selbst = true;
+    try { history.go(-n); } catch { selbst = false; }
+  }
+  /** Nach einer Nutzergeste: einen Eintrag nachlegen (bis SOLL) bzw. im Hauptmenü aufräumen. */
+  let zuletzt = -1e9;
+  function nachGeste() {
+    if (selbst) return;
+    if (haupt()) { raeumeAuf(); return; }
+    // ein Tipp löst „pointerup“ UND „click“ aus – trotzdem nur EIN Eintrag je Geste (den zweiten würde Chrome überspringen)
+    const jetzt = performance.now();
+    if (jetzt - zuletzt < 300) return;
+    if (tiefe < SOLL) { zuletzt = jetzt; try { history.pushState({ drachenwacht: tiefe + 1 }, ""); tiefe++; } catch { /* gesperrter Rahmen */ } }
+  }
+  window.addEventListener("popstate", () => {
+    if (selbst) { selbst = false; return; }
+    tiefe = Math.max(0, tiefe - 1);
+    if (haupt()) { raeumeAuf(); return; }
+    try { zurueck(); } catch (e) { console.error("Zurück-Taste:", e); }
+    setTimeout(raeumeAuf, 0);
+  });
+  for (const art of ["click", "pointerup", "keyup"]) {
+    window.addEventListener(art, (ev) => { if (ev.isTrusted) setTimeout(nachGeste, 0); }, true);
+  }
+  setTimeout(raeumeAuf, 0);
+  return { tiefe: () => tiefe };
+}

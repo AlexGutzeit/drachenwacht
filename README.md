@@ -62,6 +62,9 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 **Gamepad:** linker Stick = Nicken/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück,
 B = Abheben vom Katapult, Start = Pause.
 
+**Zurück-Taste des Handys:** wirkt wie die Pause-Taste (einmal = Pause, noch einmal = weiterspielen). Die Runde
+verlässt man nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“; erst vom Hauptmenü aus verlässt „Zurück“ die Seite.
+
 Oben rechts zeigt ein kleines **Radar**, wo Stadt, eigenes Nest, Quelle, Katapult, Ei, Gefährten und Tornados liegen
 (Gegner zeigt es nicht). In den Einstellungen: Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch – die
 Automatik richtet sich nach der Bildrate), Bildraten-Anzeige, Radar, Vollbild, Ton.
