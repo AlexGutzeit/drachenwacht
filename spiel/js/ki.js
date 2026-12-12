@@ -73,6 +73,12 @@ const LOESCH_REICHweite = 240;   // m: so weit fliegt die Wasser-KI zum Löschen
 const LOESCH_UEBERFLUG = 12;     // m vor dem Hausrand: ab hier Überflug (nicht mehr aufs Dach zielen)
 const LOESCH_SPRUEH_ABSTAND = 46; // m: Strahlreichweite – erst ab hier sprühen (Claude 11.12.)
 const LOESCH_ZIEL_HOEHE = 0.6;    // Anteil der Haushöhe: Zielpunkt der Wasser-KI (Claude 11.12.)
+// Nässe (Alex 11.12.): brennt nichts, weicht die Wasser-KI bedrohte heile Häuser vorsorglich ein
+const EINWEICH_START = 0.5;       // Häuser unter dieser Nässe kommen in Frage
+const EINWEICH_ZIEL = 0.9;        // so nass, dann nächstes Haus
+const EINWEICH_TANK_MIN = 0.4;    // Reserve fürs Löschen bleibt im Tank
+const EINWEICH_FEIND_NAH = 60;    // m: Feuerdrache so nah → erst kämpfen
+const EINWEICH_TORNADO_WERT = 0.3; // Wert eines trockenen heilen Hauses in der Schneise des Wassertornados
 const LOESCH_ZIEL_SPIEL = 3 * Math.PI / 180;   // Spielraum über die scheinbare Hausgröße hinaus (zieltAuf)
 const GLUT_HAUS_REICHweite = 80; // m: Feuer-KI weicht zum Glutsaugen aus
 
@@ -228,6 +234,36 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       if (von.y + dy * t < o.position.y + (o.hoehe || 0) + 0.5) return false;   // Strahl dort unter dem Dach
     }
     return true;
+  }
+
+  /** Alex 11.12.: Welches heile Haus sollte die Wasser-KI einweichen? Das am stärksten bedrohte (nah an einem
+   *  lebenden Feuerdrachen; ohne Feuerdrachen: nah an der Feuerhöhle), das noch trocken ist und das kein anderer
+   *  Wasserdrache gerade einweicht. */
+  function findeEinweichHaus(ki, d) {
+    const andere = new Set();
+    for (const [, k2] of kis) if (k2 !== ki && k2.einweichHaus !== undefined && k2.zustand === "einweichen") andere.add(k2.einweichHaus);
+    // beim gewählten Haus bleiben, bis es nass ist (sonst springt das Ziel mit jedem Feuerdrachen-Flug um)
+    if (ki.einweichHaus !== undefined && !andere.has(ki.einweichHaus)) {
+      const alt = stadt.haeuser.find(h => h.id === ki.einweichHaus);
+      if (alt && (alt.zustand === "heil" || alt.zustand === "aufbau") && (alt.naesse || 0) < EINWEICH_ZIEL) return alt;
+    }
+    const feuerDrachen = verwaltung ? verwaltung.drachen.filter(x => x.lebt && x.art === "feuer" && x.team !== d.team) : [];
+    const hoehle = hoehlen && hoehlen.hoehlen && hoehlen.hoehlen.feuer ? hoehlen.hoehlen.feuer.nest : null;
+    let bestes = null, besteWertung = Infinity;
+    for (const h of stadt.haeuser) {
+      if (!h.brennbar || (h.zustand !== "heil" && h.zustand !== "aufbau")) continue;
+      if ((h.naesse || 0) >= (ki.einweichHaus === h.id ? EINWEICH_ZIEL : EINWEICH_START)) continue;
+      if (andere.has(h.id)) continue;
+      const selbst = Math.hypot(h.position.x - d.gruppe.position.x, h.position.z - d.gruppe.position.z);
+      if (selbst > LOESCH_REICHweite) continue;
+      let bedroht = Infinity;
+      for (const f of feuerDrachen) bedroht = Math.min(bedroht, Math.hypot(h.position.x - f.gruppe.position.x, h.position.z - f.gruppe.position.z));
+      if (bedroht === Infinity) bedroht = hoehle ? Math.hypot(h.position.x - hoehle.x, h.position.z - hoehle.z) : 300;
+      const wertung = bedroht + 0.6 * selbst - (ki.einweichHaus === h.id ? 40 : 0);   // beim Haus bleiben
+      if (wertung < besteWertung) { besteWertung = wertung; bestes = h; }
+    }
+    ki.einweichHaus = bestes ? bestes.id : undefined;
+    return bestes;
   }
 
   function findeBrennendesHaus(d, maxDist = Infinity) {
@@ -596,7 +632,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       return false;
     }
     // ---- Abbruchbedingungen
-    if (d.art === "wasser" && h.zustand !== "brennt") return false;
+    if (d.art === "wasser" && h.zustand !== "brennt" &&
+        !(ki.zustand === "einweichen" && (h.naesse || 0) < EINWEICH_ZIEL)) return false;
     if (d.art === "feuer" && h.zustand !== "heil" && h.zustand !== "aufbau") return false;
     const v = meinVorrat(d);
     if ((d.art === "wasser" ? v.tank : v.glut) <= 0.05) return false;
@@ -622,8 +659,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     return true;
   }
 
-  function zustandWasserLoeschen(ki, d, fz, eingabe, zeit) {
-    const h = findeBrennendesHaus(d, LOESCH_REICHweite);
+  function zustandWasserLoeschen(ki, d, fz, eingabe, zeit, einweichen = false) {
+    const h = einweichen ? findeEinweichHaus(ki, d) : findeBrennendesHaus(d, LOESCH_REICHweite);
     if (!h) { ki.zustand = "patrouille"; return; }
     const firstY = h.position.y + h.hoehe;
     ki.ziel = { typ: "brand", id: h.id };
@@ -634,7 +671,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (dist < 60) {
       // Standoff-Flug seitlich neben dem Haus (Dach + 4 m, Flügel
       // bleiben außerhalb des Kastens) und von dort aufs Dach sprühen.
-      ki.zustand = "löschen";
+      ki.zustand = einweichen ? "einweichen" : "löschen";
       const rx = h.position.x - fz.pos.x, rz = h.position.z - fz.pos.z;
       const len = Math.hypot(rx, rz) || 1;
       // Claude 11.12. (Alex: „die KI soll direkt auf das Haus zielen“ – ein Mensch macht es so): im Anflug
@@ -1172,6 +1209,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       if (t < 0 || t > L + 160 || Math.abs(px * uz - pz * ux) > TORNADO_SCHNEISE + h.halbmesser) continue;
       if (art === "feuer" && (h.zustand === "heil" || h.zustand === "aufbau")) wert += kiFormat.hausGewicht();
       if (art === "wasser" && h.zustand === "brennt") wert += kiFormat.hausGewicht();
+      // Alex 11.12.: der Wassertornado macht heile Häuser nass – das ist auch etwas wert (weniger als Löschen)
+      if (art === "wasser" && (h.zustand === "heil" || h.zustand === "aufbau") && (h.naesse || 0) < EINWEICH_START) wert += EINWEICH_TORNADO_WERT;
     }
     return wert;
   }
@@ -1364,6 +1403,12 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (d.art === "wasser") {
       if (kiFormat.stadtArbeit(d) && findeBrennendesHaus(d, LOESCH_REICHweite) && v.tank > 0.05) return "löschen";
       if (v.tank < TANKEN_UNTEN && zeit - (ki.tankBis || 0) > 3) return "tanken";
+      // Alex 11.12.: brennt nichts → bedrohte Häuser vorsorglich einweichen (außer ein Feuerdrache ist ganz nah)
+      if (kiFormat.stadtArbeit(d) && v.tank > EINWEICH_TANK_MIN) {
+        const feindNah = findeFeind(ki, d);
+        const nah = feindNah && feindNah.gruppe.position.distanceTo(d.gruppe.position) < EINWEICH_FEIND_NAH;
+        if (!nah && findeEinweichHaus(ki, d)) return "einweichen";
+      }
     } else {
       // Katapult nach Nutzen (Claude 10.12., Alex: „nicht zwingen – es soll sich lohnen“): kein fester
       // Katapult-Drache, kein Warten; siehe katapultLohnt()
@@ -1443,6 +1488,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         break;
       case "löschen":
         zustandWasserLoeschen(ki, d, fz, eingabe, zeit);
+        break;
+      case "einweichen":   // Alex 11.12.: Nässe – vorsorglich einweichen
+        zustandWasserLoeschen(ki, d, fz, eingabe, zeit, true);
         break;
       case "angriff":
         zustandFeuerAngriff(ki, d, fz, eingabe, zeit);

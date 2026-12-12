@@ -57,6 +57,8 @@ const LENKUNG_PRO_MENGE = 1.2;     // m Seitverschub je Wirkmengeneinheit
 const LENKUNG_MAX = 6;             // m maximaler Seitversatz
 const LENKUNG_WINKEL = 0.35;       // rad max. Abweichung der Zugrichtung
 const LENKUNG_ZURUECK = 0.12;      // Versatz-Abklingen pro Sekunde
+const NAESSE_TORNADO = 3;           // Nässe/s × Kraft (Alex 11.12.: Wassertornado macht heile Häuser sofort nass)
+const TROCKNEN_TORNADO = 1.5;       // Nässe/s × Kraft, die ein Feuertornado wegtrocknet
 const WASSER_LOESCH_RATE = 2.5;    // Feuerstärke/s × Kraft (Claude 10.12.: 0,5 → 2,5 – Löschen muss auf 0, Zünden nur über 0,12)
 const FEUER_ZUEND_RATE = 1.0;      // Feuerstärke/s × Kraft (heile Häuser; Claude 10.12.: 0,4 → 1,0)
 const DRACHE_SCHADEN_RATE = 8;     // Gesundheit/s × Kraft (feindliche Drachen)
@@ -391,10 +393,15 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         if (haus.zustand === "brennt" && haus.feuer > 0) {
           haus.feuer = Math.max(0, haus.feuer - WASSER_LOESCH_RATE * k * fall * dt);
           if (haus.feuer <= 0) brennen.loesche(haus);
+        } else if (brennen.benetze) {
+          brennen.benetze(haus, NAESSE_TORNADO * k * fall * dt);   // Alex 11.12.: macht klatschnass
         }
       } else {
+        // Alex 11.12.: Nässe – erst trocknen, schwächer zünden
+        const schutz = brennen.schutzFaktor ? brennen.schutzFaktor(haus) : 1;
+        if (brennen.trockne) brennen.trockne(haus, TROCKNEN_TORNADO * k * fall * dt);
         if (haus.zustand === "heil") {
-          haus.feuer = Math.min(1, haus.feuer + FEUER_ZUEND_RATE * k * fall * dt);
+          haus.feuer = Math.min(1, haus.feuer + FEUER_ZUEND_RATE * k * fall * dt * schutz);
           if (haus.feuer >= 0.12) brennen.entzuende(haus, haus.feuer);
         } else if (haus.zustand === "brennt") {
           haus.feuer = Math.min(1, haus.feuer + FEUER_ZUEND_RATE * k * fall * dt);

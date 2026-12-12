@@ -88,6 +88,9 @@ const zielhilfe = erzeugeZielhilfe({
   // Etappe 5a: Pause wie ❚❚/P/Esc (Tests + HUD-Knopf). Claude 11.12.: auch
   // am Katapult echte Pause – Weiterfliegen geht über den Knopf „Abheben“.
   function pausiereOderWeiter() {
+    // Claude 11.12. (Alex: „in der Pause das Spiel verlassen“): im Mehrspieler gibt es keine echte Pause –
+    // ❚❚/P/Esc öffnet dort ein Menü über dem weiterlaufenden Spiel (vorher: ❚❚ ohne Wirkung)
+    if (zustand === "netz") { zeigeNetzMenue(!netzMenueOffen); return; }
     if (zustand === "laeuft") setzeZustand("pause");
     else if (zustand === "pause") setzeZustand("laeuft");
   }
@@ -252,7 +255,46 @@ oberflaeche.startKnopf.addEventListener("click", () => {
   starteStadtRunde({ modus: w.modus, art: w.team, schwierigkeit: w.schwierigkeit,
     dauer: w.dauerMin * 60, ziel: w.modus === "ei" ? w.eiZiel : w.tdmZiel, stadtZaehlt: w.tdmStadtZaehlt });
 });
-oberflaeche.weiterKnopf.addEventListener("click", () => setzeZustand("laeuft"));
+oberflaeche.weiterKnopf.addEventListener("click", () => {
+  if (zustand === "netz") { zeigeNetzMenue(false); return; }
+  setzeZustand("laeuft");
+});
+
+// Claude 11.12.: Menü im Mehrspieler (Pause-Bildschirm über dem weiterlaufenden Spiel)
+let netzMenueOffen = false;
+function zeigeNetzMenue(an) {
+  netzMenueOffen = !!an;
+  document.getElementById("pause-bildschirm").hidden = !an;
+  document.getElementById("pause-titel").textContent = an ? "Menü" : "Pause";
+  document.getElementById("pause-netz-hinweis").hidden = !an;
+  document.getElementById("pause-wertung").hidden = !!an;
+  setzeHauptmenueKnopf(false);
+}
+// „Hauptmenü“ (Einzelspieler) bzw. „Runde verlassen“ (Mehrspieler) – mit Rückfrage: erster Tipp fragt nach
+const hauptmenueKnopf = document.getElementById("pause-hauptmenue");
+let hauptmenueFrageBis = 0;
+function setzeHauptmenueKnopf(frage) {
+  const netzRunde = zustand === "netz";
+  hauptmenueKnopf.textContent = frage ? (netzRunde ? "Wirklich verlassen?" : "Runde wirklich beenden?")
+    : (netzRunde ? "Runde verlassen" : "Hauptmenü");
+  hauptmenueKnopf.classList.toggle("warnung", !!frage);
+  hauptmenueFrageBis = frage ? performance.now() + 4000 : 0;
+}
+hauptmenueKnopf.addEventListener("click", () => {
+  if (performance.now() > hauptmenueFrageBis) {
+    setzeHauptmenueKnopf(true);
+    setTimeout(() => { if (hauptmenueFrageBis && performance.now() > hauptmenueFrageBis) setzeHauptmenueKnopf(false); }, 4100);
+    return;
+  }
+  if (zustand === "netz") {
+    try { netz.sende({ t: "verlassen" }); } catch { /* egal */ }
+    vergissWieder();            // sonst holte das Neuladen den Drachen wieder zurück
+    setTimeout(() => location.reload(), 150);
+    return;
+  }
+  setzeHauptmenueKnopf(false);
+  modus.zumHauptmenue();
+});
 
 // Modus „Kampf um die Stadt“ (Etappe 4): Start-/Ende-Bildschirm
 oberflaeche.startStadtKnopf.addEventListener("click", () => {
@@ -608,6 +650,8 @@ let zustand = "start";
 function setzeZustand(neu) {
   const vorher = zustand;
   zustand = neu;
+  if (netzMenueOffen) zeigeNetzMenue(false);   // Claude 11.12.: Mehrspieler-Menü schließt mit jedem Zustandswechsel
+  if (neu === "pause" && typeof setzeHauptmenueKnopf === "function") setzeHauptmenueKnopf(false);
   if (spieler) katapultPlatzHud();   // Claude 11.12.: Abheben-Knopf nur im laufenden Spiel
   // Einzelspieler-Start (nur der klassische Einzelstart, NICHT der
   // Modus „Kampf um die Stadt“): 3 Feuer-KIs an der Feuerhöhle.

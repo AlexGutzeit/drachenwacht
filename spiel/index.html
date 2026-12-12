@@ -266,6 +266,7 @@
   /* Pause mit Wertung muss auf dem Handy quer ganz passen (Knöpfe unten sichtbar) */
   #pause-bildschirm h1 { font-size: clamp(26px, 5vw, 48px); margin-bottom: 2px; }
   #pause-bildschirm { overflow-y: auto; justify-content: flex-start; padding-top: 10px; }
+  #pause-hauptmenue.warnung { background: rgba(140,40,30,.85); border-color: #ff9070; }
   /* Claude 11.12.: Ende/Zwischenrunde auf niedrigen Bildschirmen (Handy quer) scrollbar – vorher waren
      Titel und „Nochmal“/„Hauptmenü“ abgeschnitten und unerreichbar */
   #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; justify-content: safe center; }
@@ -561,7 +562,7 @@
           <tr><td><kbd>Leertaste</kbd></td><td>Spucken (Wasser bzw. Feuer), gedrückt halten</td></tr>
           <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Fassrolle links / rechts</td></tr>
           <tr><td><kbd>R</kbd></td><td>Looping</td></tr>
-          <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause</td></tr>
+          <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause (dort auch „Hauptmenü“ – Runde beenden)</td></tr>
           <tr><td><kbd>M</kbd></td><td>Ton an / aus</td></tr>
           <tr><td>Mausklick ins Bild</td><td>Maussteuerung: die Maus lenkt, linke Taste spuckt, rechte Taste = Looping. <kbd>Esc</kbd> gibt die Maus wieder frei.</td></tr>
         </table>
@@ -603,6 +604,7 @@
       <details>
         <summary>Spucken und Nachfüllen</summary>
         <p>Dein Strahl reicht etwa 40–50 m. <span class="wasser">Wasser</span> löscht Häuser und schadet Feuerdrachen, <span class="feuer">Feuer</span> zündet Häuser an und schadet Wasserdrachen. Ein gut gezielter Wasserstrahl löscht ein voll brennendes Haus in 2–3 Sekunden.</p>
+        <p><b>Vorarbeiten:</b> Wasser auf ein <b>heiles</b> Haus macht es nass (nach etwa 3 Sekunden klatschnass, dunkles glänzendes Dach). Ein nasses Haus fängt viel schwerer Feuer, und Brände springen nicht auf es über. Die Nässe trocknet in 45 Sekunden ab. <span class="feuer">Feuer</span> muss ein nasses Haus erst trocknen (es dampft), bevor es brennt.</p>
         <p>Der Vorrat (Balken <span class="wasser">Wasser</span> bzw. <span class="feuer">Glut</span>) reicht voll für etwa 7–8 Sekunden Dauerstrahl und füllt sich von selbst nur langsam nach. Schneller geht es hier:</p>
         <ul>
           <li><span class="wasser">Wasser:</span> dicht über dem <b>See</b> fliegen (bis ~12 m darüber) – füllt schnell und heilt. Langsamer: der <b>Brunnen</b> auf dem Marktplatz (hat selbst nur begrenzt Wasser).</li>
@@ -626,7 +628,8 @@
         <ul>
           <li>Ein brennendes Haus brennt immer stärker und ist nach etwa einer halben Minute eine Ruine.</li>
           <li>Stark brennende Häuser können auf Nachbarhäuser übergreifen.</li>
-          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit ~70 s, Bauzeit ~70 s).</li>
+          <li>Nasse Häuser (vom Wasserstrahl oder Wassertornado) fangen schwerer Feuer und werden nicht angesteckt, bis sie nach 45 Sekunden wieder trocken sind.</li>
+          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit gut 70 s, Bauzeit ~70 s).</li>
           <li>Der Balken „Stadtzustand“ zeigt, wie viel der Stadt noch steht.</li>
         </ul>
       </details>
@@ -638,7 +641,7 @@
         <ul>
           <li><b>Hinsetzen:</b> Langsam und tief (unter ~30 m) dicht ans geladene Katapult fliegen – der Drache setzt sich automatisch, die Kamera schaut von oben auf einen Zielkreis.</li>
           <li><b>Zielen:</b> Den Kreis mit dem Knüppel bzw. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> verschieben (bis ~550 m weit).</li>
-          <li><b>Feuer!:</b> Der Spucken-Knopf heißt jetzt „Feuer!“ (am PC <kbd>Leertaste</kbd>). Der Feuerball fliegt ~3 s im hohen Bogen und setzt beim Einschlag alle Häuser im Umkreis von ~55 m in Brand.</li>
+          <li><b>Feuer!:</b> Der Spucken-Knopf heißt jetzt „Feuer!“ (am PC <kbd>Leertaste</kbd>). Der Feuerball fliegt ~3 s im hohen Bogen und setzt beim Einschlag alle Häuser im Umkreis von ~55 m in Brand – nasse Häuser nur schwach.</li>
           <li><b>Abheben:</b> Knopf „Abheben ↑“ (am PC <kbd>Umschalt</kbd>) – mit oder ohne Schuss. Nach einem Schuss reicht auch ein Tipp/Tastendruck.</li>
         </ul>
         <p>Am Katapult bist du angreifbar. <span class="wasser">Wasserdrachen</span> können den fliegenden Feuerball <b>abfangen</b>: Wer ihn berührt, löscht ihn (große Dampfwolke) – stürzt dabei aber selbst ab.</p>
@@ -654,7 +657,7 @@
         </ul>
         <h3>Wirkung</h3>
         <ul>
-          <li>Der Tornado zieht von der Quelle über den Marktplatz und weiter. Ein <span class="wasser">Wassertornado</span> löscht Häuser in seiner Schneise, ein <span class="feuer">Feuertornado</span> zündet sie an.</li>
+          <li>Der Tornado zieht von der Quelle über den Marktplatz und weiter. Ein <span class="wasser">Wassertornado</span> löscht brennende Häuser in seiner Schneise und macht heile klatschnass, ein <span class="feuer">Feuertornado</span> trocknet und zündet sie an.</li>
           <li>Gegnerische Drachen darunter und dicht daneben nehmen Schaden.</li>
           <li>Seine Kraft sinkt mit der Zeit. Der Strahl des <b>eigenen</b> Teams macht ihn stärker, der des Gegners schwächt ihn und lenkt ihn seitlich ab.</li>
           <li><b>Belohnung:</b> Stirbt ein Gegner im Tornado, bekommt jeder, der beim Aufladen mitgekreist ist, einen Abschuss (hat ihn kurz vorher ein Gegner getroffen, zählt der Abschuss für diesen).</li>
@@ -702,6 +705,8 @@
           <li>Der Raumleiter stellt Modus, Dauer und Schwierigkeit ein und ob <b>Bots</b> die Teams auffüllen.</li>
           <li>Bricht deine Verbindung ab, fliegt dein Drache heim, und nach kurzer Zeit übernimmt ein Bot (abschaltbar). Lädst du die Seite neu, kommst du wieder in deine Runde.</li>
           <li>Im Raum und nach der Runde gibt es einen Chat.</li>
+          <li>Eine Pause gibt es im Mehrspieler nicht: <b>❚❚</b> (am PC <kbd>P</kbd>/<kbd>Esc</kbd>) öffnet ein Menü, während das Spiel weiterläuft – dort kannst du auch die <b>Runde verlassen</b>.</li>
+          <li>Wechselst du am Handy kurz die App, hält der Raum deinen Platz 90 Sekunden; die Seite verbindet sich beim Zurückkommen selbst neu.</li>
         </ul>
       </details>
     </div>
@@ -711,13 +716,15 @@
   </div>
 
   <div class="bildschirm" id="pause-bildschirm" hidden>
-    <h1>Pause</h1>
+    <h1 id="pause-titel">Pause</h1>
+    <p id="pause-netz-hinweis" class="geschichte" hidden>Im Mehrspieler läuft das Spiel weiter – dein Drache fliegt geradeaus.</p>
     <div id="pause-wertung"></div>
     <div class="knopf-reihe">
       <button id="weiter">Weiter fliegen</button>
       <button id="einstellungen-pause">Einstellungen</button>
       <button id="anleitung-pause">Anleitung</button>
       <button id="pause-ton" class="schalter" aria-checked="true">Ton: an</button>
+      <button id="pause-hauptmenue">Hauptmenü</button>
     </div>
   </div>
 

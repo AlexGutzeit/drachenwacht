@@ -252,7 +252,7 @@ function heimSchritt(zeit) {
 }
 
 function hausKompakt(h) {
-  return { i: h.id, z: h.zustand, f: h.feuer, g: h.gesundheit, a: h.aufbau };
+  return { i: h.id, z: h.zustand, f: h.feuer, g: h.gesundheit, a: h.aufbau, n: h.naesse || 0 };
 }
 
 function sendeZustand() {
@@ -266,7 +266,7 @@ function sendeZustand() {
     aktuell.set(h.id, h);
     const alt = letzteHaeuser.get(h.id);
     if (voll || !alt || alt.zustand !== h.zustand || alt.feuer !== h.feuer ||
-        alt.gesundheit !== h.gesundheit || alt.aufbau !== h.aufbau) delta.push(hausKompakt(h));
+        alt.gesundheit !== h.gesundheit || alt.aufbau !== h.aufbau || alt.naesse !== h.naesse) delta.push(hausKompakt(h));
   }
   letzteHaeuser = aktuell;
   sende({ t: "zustand", daten: {
@@ -321,6 +321,17 @@ function verarbeite(n) {
   } else if (n.t === "verlassen") {
     const d = dracheVon.get(n.id);
     if (!d) return;
+    if (n.bot) {
+      // Claude 11.12.: Raumeinstellung „Bot bei Abbruch“ – die volle Spiel-KI übernimmt sofort (wie botUebernehmen)
+      heimModus.delete(d.id);
+      d.heimBot = null;
+      kern.verwaltung.setzeFernLage(d, null);
+      kern.ki.uebernimm(d, konfig.schwierigkeit || "normal");
+      botUebernommen.add(n.id);
+      d.unverwundbar = false;
+      if (d.phase === "nest") d.abhebenZeit = kern.zeit() + 1.5;
+      return;
+    }
     // Drache bleibt im Nest und ist unverwundbar (6c regelt Nachrücken/Platz)
     kern.verwaltung.setzeNest(d, kern.zeit());
     d.unverwundbar = true;

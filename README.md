@@ -73,6 +73,9 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   „Abheben“ startet sofort wieder, mit oder ohne Schuss. Ein Wasserdrache kann den Feuerball abfangen – er stirbt
   dabei, aber die Stadt bleibt verschont.
 - **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden, Feuerdrachen im Dampf.
+- **Nässe:** Wasserstrahl und Wassertornado machen heile Häuser nass (je länger gesprüht, desto nasser; dunkle,
+  glänzende Dächer). Nasse Häuser fangen schwerer Feuer, Brände springen nicht auf sie über, und Feuer muss sie erst
+  trocknen. Die Nässe trocknet in 45 s ab. So kann Wasser vorarbeiten, statt nur Schäden zu beheben.
 
 ### Schwierigkeit
 
@@ -90,6 +93,10 @@ Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genau
   oder gleich viele + N; Teams mit Bots haben mindestens 3 Drachen, höchstens 6.
 - **Verbindung weg:** Der Drache fliegt heim (auf dem Rückflug angreifbar, im Nest sicher); nach 15 s übernimmt ein
   Bot – im Raum abschaltbar. Wer zurückkommt (Seite neu laden oder Netz wieder da), übernimmt seinen Drachen wieder.
+- **Pause:** Im Einzelspieler gibt es dort „Hauptmenü“ (mit Rückfrage). Im Mehrspieler öffnet ❚❚ ein Menü über
+  dem weiterlaufenden Spiel – dort kann man die Runde verlassen; je nach Raumeinstellung übernimmt ein Bot den Drachen.
+- Verlässt der Raummaster den Raum, wird der verbundene Spieler, der am längsten dabei ist, neuer Raummaster
+  (Ansage im Chat). Wer am Handy kurz die App wechselt, behält 90 s seinen Platz und kehrt selbst zurück.
 - Der Server rechnet die Welt und prüft die gemeldeten Positionen auf ein plausibles Tempo – Teleportieren per
   manipuliertem Browser bringt nichts.
 - **Nach der Runde** sieht jeder die Wertung und geht mit „Zurück in den Raum“ zurück, wann er will. Startet der

@@ -38,9 +38,16 @@ const NAehe_FEUER_REICHweite = 4;  // m um das Haus
 const ERHOLUNG_RATE = 0.004;       // Gesundheit/s bei heil ohne Feuer (07.12.: 0,01 → 0,006; 08.12.: 0,004)
 const ERHOLUNG_VERZÖGERUNG = 10;   // s ohne Feuer
 const RUSS_ABBLAUEN = 0.012;       // Ruß abbauen je Sekunde
+// ---- Nässe (Alex 11.12.: Wasser kann „vorarbeiten“) – Wasserstrahl und Wassertornado machen heile Häuser nass;
+// nasse Häuser fangen schwerer Feuer, Feuer muss sie erst trocknen, Übergreifen springt nicht auf sie über.
+const NAESSE_DAUER = 45;           // s: voll nass → trocken (Alex 11.12.)
+const NAESSE_STRAHL = 0.5;         // Nässe je Wassermenge (voller Strahl ~0,7/s → ~3 s bis klatschnass)
+const NAESSE_SCHUTZ = 0.8;         // Zündwirkung × (1 − 0,8 × Nässe)
+const TROCKNEN_STRAHL = 0.6;       // Nässe runter je Feuermenge (Feuer trocknet zuerst, Dampf)
+const NAESSE_UEBERGRIEF = 0.2;     // ab dieser Nässe springt Feuer nicht über
 // ---- Zerstörung / Wiederaufbau
 const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
-const AUFBAU_WARTEZEIT = 70;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 75; 10.12. abends nach Strahl-Angleichung: 70 + Katapult 60 s → 14 : 16, Ø 47 % in 30 Runden)
+const AUFBAU_WARTEZEIT = 73;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
 const AUFBAU_DAUER = 70;           // s bis fertig (07.12.: 35 → 50; 08.12.: 70)
 // ---- Quellen (quellen.js saugt Glut)
 const SAUGE_RATE = 0.05;           // Hausfeuer runter je Sekunde beim Saugen
@@ -100,6 +107,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   function entzuende(haus, staerke = 0.35) {
     if (!haus.brennbar) return false;
     if (haus.zustand === "zerstoert") return false;
+    haus.naesse = 0;                  // ein brennendes Haus ist nicht nass
     const warHeil = haus.zustand !== "brennt";
     haus.feuer = Math.max(haus.feuer, staerke);
     haus.zustand = "brennt";
@@ -123,6 +131,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   }
 
   function zerstoere(haus) {
+    haus.naesse = 0;
     haus.feuer = 0;
     haus.zustand = "zerstoert";
     haus.gesundheit = 0;
@@ -147,7 +156,8 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     if (haus.zustand === "zerstoert") return;
     if (art === "wasser") {
       if (haus.feuer <= 0) {
-        // Wasser auf einem nicht brennenden Haus: nur benetzen (Dampf)
+        // Wasser auf einem nicht brennenden Haus: macht es nass (Alex 11.12.)
+        benetze(haus, NAESSE_STRAHL * (menge || 0));
         if (pos && Math.random() < 0.3) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
         return;
       }
@@ -155,12 +165,18 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       if (pos && Math.random() < 0.25) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
       if (haus.feuer <= 0) loesche(haus);
     } else {
+      // Nässe: Feuer trocknet zuerst (Dampf) und zündet schwächer (Alex 11.12.)
+      const schutz = schutzFaktor(haus);
+      if ((haus.naesse || 0) > 0) {
+        trockne(haus, TROCKNEN_STRAHL * (menge || 0));
+        if (pos && Math.random() < 0.35) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
+      }
       if (haus.zustand === "aufbau") {
-        // Feuer im Aufbau: fängt wieder Feuer, Aufbau stoppt
-        entzuende(haus, Math.max(0.2, haus.feuer));
+        // Feuer im Aufbau: fängt wieder Feuer, Aufbau stoppt (nass: erst trocknen)
+        if ((haus.naesse || 0) < NAESSE_UEBERGRIEF) entzuende(haus, Math.max(0.2, haus.feuer));
       } else if (haus.zustand === "heil") {
         // Anzünden nach getroffener Menge (ein guter Anflug entzündet)
-        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * 0.5);
+        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * 0.5 * schutz);
         if (haus.feuer >= 0.12) entzuende(haus, haus.feuer);
         else stadt.setzeHausBild(haus);
       } else if (haus.zustand === "brennt") {
@@ -168,6 +184,20 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       }
     }
   }
+
+  // ------------------------------------------------------------ Nässe
+  /** Haus nass machen (Wasserstrahl, Wassertornado) – nur heile/im Aufbau. */
+  function benetze(haus, betrag) {
+    if (!haus.brennbar || (haus.zustand !== "heil" && haus.zustand !== "aufbau")) return;
+    haus.naesse = Math.min(1, (haus.naesse || 0) + Math.max(0, betrag));
+  }
+  /** Feuer trocknet ein nasses Haus (Strahl, Feuertornado, Katapult). */
+  function trockne(haus, betrag) {
+    if ((haus.naesse || 0) <= 0) return;
+    haus.naesse = Math.max(0, haus.naesse - Math.max(0, betrag));
+  }
+  /** Zünd-Faktor eines Hauses: 1 trocken … 0,2 klatschnass. */
+  function schutzFaktor(haus) { return 1 - NAESSE_SCHUTZ * (haus.naesse || 0); }
 
   /** Brandspray aufs Land in der Nähe eines Hauses (Feuerstrahl). */
   function feuerNaehe(pos, menge) {
@@ -201,6 +231,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     letzterZeit = zeit;
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar) continue;
+      if (haus.naesse > 0) haus.naesse = Math.max(0, haus.naesse - dt / NAESSE_DAUER);   // trocknet in 45 s
 
       if (haus.zustand === "brennt") {
         // Feuer wächst von selbst langsam bis 1 – außer es wird gerade
@@ -218,6 +249,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
             for (const nachbar of stadt.haeuser) {
               if (nachbar === haus || !nachbar.brennbar) continue;
               if (nachbar.zustand === "zerstoert" || nachbar.zustand === "brennt") continue;
+              if ((nachbar.naesse || 0) > NAESSE_UEBERGRIEF) continue;   // nass: springt nicht über (Alex 11.12.)
               const d = Math.hypot(nachbar.position.x - haus.position.x,
                 nachbar.position.z - haus.position.z);
               if (d < UEBERGRIEF_DISTANZ && Math.random() < UEBERGRIEF_CHANCE * dt) {
@@ -280,7 +312,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       // Bild nur aktualisieren, wenn sich der sichtbare Zustand ändert
       const visuell = [haus.zustand, Math.round(haus.russ * 20),
         Math.round(haus.gesundheit * 20), Math.round(haus.aufbau * 10),
-        Math.round(haus.glimmst * 10)].join("|");
+        Math.round(haus.glimmst * 10), Math.round((haus.naesse || 0) * 10)].join("|");
       if (visuell !== haus._visuell) {
         haus._visuell = visuell;
         stadt.setzeHausBild(haus);
@@ -293,7 +325,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     return stadt.haeuser.filter(h => h.brennbar).map(h => ({
       id: h.id, art: h.art, zustand: h.zustand,
       feuer: +h.feuer.toFixed(3), gesundheit: +h.gesundheit.toFixed(3),
-      russ: +h.russ.toFixed(3), aufbau: +h.aufbau.toFixed(3),
+      russ: +h.russ.toFixed(3), aufbau: +h.aufbau.toFixed(3), naesse: +(h.naesse || 0).toFixed(2),
       x: +h.position.x.toFixed(1), y: +h.position.y.toFixed(1), z: +h.position.z.toFixed(1),
       brennbar: h.brennbar,
     }));
@@ -304,6 +336,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     if (!haus || !haus.brennbar || !o) return false;
     if (typeof o.gesundheit === "number") haus.gesundheit = THREE.MathUtils.clamp(o.gesundheit, 0, 1);
     if (typeof o.feuer === "number") haus.feuer = THREE.MathUtils.clamp(o.feuer, 0, 1);
+    if (typeof o.naesse === "number") haus.naesse = THREE.MathUtils.clamp(o.naesse, 0, 1);
     if (o.zustand === "heil" || o.zustand === "brennt" || o.zustand === "zerstoert" || o.zustand === "aufbau") {
       if (o.zustand === "brennt") return entzuende(haus, Math.max(0.4, haus.feuer));
       if (o.zustand === "zerstoert") { zerstoere(haus); return true; }
@@ -331,6 +364,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar) continue;
       haus.herde = null;
+      haus.naesse = 0;
       haus.glimmst = 0;
       haus.vollZeit = 0;
       haus.zeitOhneFeuer = 0;
@@ -342,6 +376,8 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
 
   return {
     aktualisiere, reaktionHaus, feuerNaehe, saugeGlut, entzuende, loesche,
+    benetze, trockne, schutzFaktor,
+    naesseKonstanten: { NAESSE_DAUER, NAESSE_STRAHL, NAESSE_SCHUTZ, TROCKNEN_STRAHL, NAESSE_UEBERGRIEF },
     haeuserDaten, setzeHaus, reset,
     setzeEreignisCb: (cb) => { ereignisCb = cb; },
   };

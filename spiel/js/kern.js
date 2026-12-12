@@ -208,7 +208,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     // ---- Häuser (Delta; hv=1 → vollständige Liste, gleiche Behandlung)
     if (Array.isArray(daten.haeuser)) {
       for (const h of daten.haeuser) {
-        brennen.setzeHaus(h.i, { zustand: h.z, feuer: h.f, gesundheit: h.g, aufbau: h.a });
+        brennen.setzeHaus(h.i, { zustand: h.z, feuer: h.f, gesundheit: h.g, aufbau: h.a, naesse: h.n || 0 });
       }
     }
     // ---- Katapult (Etappe 6b3: incl. fliegender Feuerbälle – der Client
@@ -661,7 +661,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       }),
       haeuser: brennen.haeuserDaten().map(h => ({
         id: h.id, zustand: h.zustand, feuer: h.feuer,
-        gesundheit: h.gesundheit, aufbau: h.aufbau,
+        gesundheit: h.gesundheit, aufbau: h.aufbau, naesse: Math.round((h.naesse || 0) * 20) / 20,   // 5-%-Schritte (weniger Netz)
       })),
       tornados: tornadoSys.tornados(),
       katapult: katapultSys.info(),

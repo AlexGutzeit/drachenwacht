@@ -242,8 +242,11 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
         brennen.setzeHaus(haus.id, { feuer: Math.min(1, haus.feuer + 0.3) });
         continue;
       }
-      const staerke = 0.8 - 0.4 * (d / brandRadius);
-      brennen.entzuende(haus, staerke);
+      // Alex 11.12.: nasse Häuser fangen schwächer Feuer; der Einschlag trocknet sie stark
+      const schutz = brennen.schutzFaktor ? brennen.schutzFaktor(haus) : 1;
+      if (brennen.trockne) brennen.trockne(haus, 0.6);
+      const staerke = (0.8 - 0.4 * (d / brandRadius)) * schutz;
+      if (staerke >= 0.12) brennen.entzuende(haus, staerke);
     }
     // Etappe 6b3: Server meldet den Einschlag als Ereignis ins Netz
     if (einschlagCb) { try { einschlagCb([p.x, p.y, p.z]); } catch { /* Anzeige darf nicht brechen */ } }

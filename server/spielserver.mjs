@@ -187,6 +187,20 @@ function planeLeerraumRunde(raum) {
 const schlüsselMap = new Map();
 const raumSchluesselMap = new Map();   // Raum-Schlüssel (Lobby) → {raumId, spielerId}
 
+/** Claude 11.12. (Alex: „Wer wird neuer Raummaster? Wird gewürfelt?“): nicht gewürfelt – wer am längsten im Raum
+ *  ist, und zwar verbunden (nicht „Verbindung weg“). Der Wechsel wird im Chat angesagt. */
+function waehleNeuenLeiter(raum) {
+  if ([...raum.spieler.values()].some(x => x.leiter)) return;
+  const alle = [...raum.spieler.values()];        // Map = Beitrittsreihenfolge
+  const naechster = alle.find(x => !x.getrennt && x.ws) || alle[0];
+  if (!naechster) return;
+  naechster.leiter = true;
+  const nachricht = { t: "chat", von: "Raum", text: `${naechster.name} ist jetzt Raummaster.`, zeit: Date.now() };
+  raum.chat.push(nachricht);
+  if (raum.chat.length > 50) raum.chat.shift();
+  for (const x of raum.spieler.values()) if (x.ws) sende(x.ws, nachricht);
+}
+
 /** Neuen Raum-Schlüssel ausgeben (alter wird ungültig) und dem Spieler schicken. */
 function gibRaumSchluessel(raum, s) {
   if (s.raumSchluessel) raumSchluesselMap.delete(s.raumSchluessel);
@@ -202,10 +216,7 @@ function entferneSpieler(raum, id) {
   if (s.raumSchluessel) { raumSchluesselMap.delete(s.raumSchluessel); s.raumSchluessel = null; }
   raum.spieler.delete(id);
   if (raum.spieler.size > 0) {
-    if (![...raum.spieler.values()].some(x => x.leiter)) {
-      const naechster = [...raum.spieler.values()].find(x => !x.getrennt) || [...raum.spieler.values()][0];
-      if (naechster) naechster.leiter = true;
-    }
+    waehleNeuenLeiter(raum);
     raumAnClients(raum);
   } else {
     planeLeerraum(raum);
@@ -236,10 +247,7 @@ function beendeRunde(raum, wertung) {
     s.losDaten = null;
     gibRaumSchluessel(raum, s);
   }
-  if (![...raum.spieler.values()].some(s => s.leiter)) {
-    const naechster = [...raum.spieler.values()][0];
-    if (naechster) naechster.leiter = true;
-  }
+  waehleNeuenLeiter(raum);
   raumAnClients(raum);
   pusheRaeume();
 }
@@ -457,7 +465,10 @@ function verlasseRaum(ws) {
     if (war.raumSchluessel) { raumSchluesselMap.delete(war.raumSchluessel); war.raumSchluessel = null; }
   }
   raum.spieler.delete(v.spielerId);
-  if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: v.spielerId }); } catch {}
+  // Claude 11.12. (Alex): bewusstes Verlassen während der Runde wie ein Abbruch behandeln – je nach Raumeinstellung
+  // „Bot bei Abbruch“ übernimmt die KI den Drachen (vorher saß er unverwundbar im Nest, das Team in Unterzahl)
+  const mitBot = raum.zustand === "laeuft" && raum.einstellungen.botErsatz !== false;
+  if (raum.worker) try { raum.worker.postMessage({ t: "verlassen", id: v.spielerId, bot: mitBot }); } catch {}
   // Claude 11.12. (Alex: „bin über ‚verlassen‘ raus, aber ‚Du bist schon in einem Raum‘“): die Verbindung gehört
   // jetzt zu KEINEM Raum mehr – vorher blieb raumId stehen: keine Raumliste mehr (pusheRaeume überspringt
   // Verbindungen im Raum) und Erstellen/Anfragen wurde abgelehnt, bis die Seite neu geladen war.
@@ -466,10 +477,7 @@ function verlasseRaum(ws) {
   if (ws.readyState === 1) sende(ws, raeumeBild());
   if (raum.spieler.size > 0) {
     // Raummaster wandern, wenn er geht – offene Anfragen bleiben bei ihm
-    if (![...raum.spieler.values()].some(s => s.leiter)) {
-      const naechster = [...raum.spieler.values()][0];
-      if (naechster) naechster.leiter = true;
-    }
+    waehleNeuenLeiter(raum);
     raumAnClients(raum);
     pusheRaeume();
   } else if (raum.zustand === "laeuft") {

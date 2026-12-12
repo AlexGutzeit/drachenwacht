@@ -707,7 +707,11 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     const mat = haus.klonMat;
     const rußig = haus.zustand === "zerstoert" ? 1 : Math.min(1, haus.russ + (1 - haus.gesundheit) * 0.35);
     const d = 1 - 0.7 * rußig;
-    mat.color.setRGB(d, d * (1 - 0.05 * rußig), d * (1 - 0.09 * rußig));
+    // Alex 11.12.: nass = dunkler, leicht bläulich, glänzend (trocknet in 45 s ab)
+    const n = haus.zustand === "zerstoert" ? 0 : Math.min(1, haus.naesse || 0);
+    mat.color.setRGB(d * (1 - 0.38 * n), d * (1 - 0.05 * rußig) * (1 - 0.32 * n), d * (1 - 0.09 * rußig) * (1 - 0.18 * n));
+    if (haus.rauheitOriginal === undefined) haus.rauheitOriginal = typeof mat.roughness === "number" ? mat.roughness : null;
+    if (haus.rauheitOriginal !== null) mat.roughness = haus.rauheitOriginal * (1 - 0.6 * n);
     haus.objekt.scale.y = 1;
 
     // Ruine
