@@ -84,6 +84,7 @@ export function installiereSpielTest(spiel) {
     erzeugeTornado: (art, ort) => spiel.erzeugeTornado(art, ort),
     setzeTornadoKraft: (art, k) => spiel.setzeTornadoKraft(art, k),
     tornadoStorer: (art) => spiel.tornadoStorer(art),
+    zeigeTornado: (daten, eigen) => spiel.zeigeTornadoTest(daten, eigen),
     dracheKreist: (id) => spiel.dracheKreist(id),
     // Etappe 5d – Tornado-Statistik seit Rundenbeginn:
     tornadoStatistik: () => spiel.tornadoStatistik(),

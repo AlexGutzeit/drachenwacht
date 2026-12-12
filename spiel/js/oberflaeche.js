@@ -616,7 +616,7 @@ export function erzeugeOberflaeche() {
 
   // Etappe 5b: Tornado-Ladebalken für BEIDE Teams („Wassertornado lädt 60 %“)
   let tornadoLetzterText = "";
-  function zeigeTornado(daten) {
+  function zeigeTornado(daten, eigen) {
     if (!el.tornadoAnzeige) return;
     if (!daten) { el.tornadoAnzeige.hidden = true; return; }
     const zeilen = [];
@@ -629,6 +629,14 @@ export function erzeugeOberflaeche() {
         const anteil = Math.min(1, d.abklingen / 30);
         zeilen.push(`<div class="tornado-ein"><span>${name} wieder in ${Math.ceil(d.abklingen)} s</span>` +
           `<div class="balken"><div class="fuellung" style="width:${Math.round(anteil * 100)}%;background:#6b7c88"></div></div></div>`);
+        continue;
+      }
+      // Claude 12.12. (Alex): Die KI-Gefährten beginnen jetzt auch selbst zu kreisen – im EIGENEN Team zeigen, wenn
+      // schon jemand kreist oder dorthin unterwegs ist, aber noch welche fehlen („1 von 2 dabei“): dann weiß man,
+      // dass Mitkreisen hilft. Kommt 20 s lang niemand, bricht die KI ab (ki.js TORNADO_ALLEIN_MAX).
+      if (d && art === eigen && d.kraft === null && d.kreiser > 0 && d.kreiser < d.noetig) {
+        zeilen.push(`<div class="tornado-ein"><span>${name}: ${zahl(d.kreiser)} von ${zahl(d.noetig)} dabei</span>` +
+          `<div class="balken"><div class="fuellung" style="width:${Math.round(Math.min(1, d.ladung || 0) * 100)}%;background:${farbe}"></div></div></div>`);
         continue;
       }
       if (!d || (d.ladung <= 0 && !d.kraft)) continue;

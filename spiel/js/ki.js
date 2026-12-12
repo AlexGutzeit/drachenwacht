@@ -54,6 +54,13 @@ const TORNADO_EPISODE_SEK = 55;
 const TORNADO_SCHNEISE = 24;        // m halbe Breite der erwarteten Schneise (Sog bei ~80 % Kraft)
 const TORNADO_WERT_MIN = 5;         // (ungenutzt seit 10.12. – siehe ki-modus.js STADT_TORNADO_MIN_HAEUSER)
 const TORNADO_PAUSE = 30;           // s nach einem Selbst-Kreis-Versuch bis zum nächsten
+// Claude 12.12. (Alex: „Wenn keiner in absehbarer Zeit dazu kommt, soll abgebrochen werden und zurück in den Kampf“)
+const TORNADO_ALLEIN_MAX = 20;      // s: so lange wartet ein Kreis-Williger auf genug Mitstreiter, dann bricht er ab
+const TORNADO_MENSCH_NAH = 120;     // m: ein Mensch so nah an der Quelle gilt als „kommt vielleicht dazu“
+// Alex 12.12.: „Wenn nach 20 Sekunden aber gerade jemand zum Helfen entgegenkommt, gemeinsam wieder zum See fliegen“
+const TORNADO_ANFLUG_WEIT = 450;    // m: ein Mensch im Anflug auf die Quelle zählt bis zu dieser Entfernung …
+const TORNADO_ANFLUG_COS = 0.906;   // … wenn er höchstens ~25° an der Quelle vorbei zielt
+const TORNADO_RUECKKEHR = 15;       // s nach dem Abbruch: kommt doch noch jemand, kehrt die KI um und kreist mit
 const TORNADO_TORNADO_SCHUSS = 130; // m: KI beschießt Tornados nur so nah
 
 // ---- Flugphysik-Konstanten (Spiegel von flug.js)
@@ -1214,13 +1221,53 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     }
     return wert;
   }
+  /** Wie viele Teamkameraden (ohne d selbst) machen beim Tornado mit? Wer schon kreist, wer als KI gerade zum
+   *  Kreisen fliegt (d.tornadoAbsicht) und ein Mensch, der nahe an der Quelle ist (seine Absicht kennt man nicht). */
+  let alleinAbbrueche = 0, rueckkehren = 0;
+  function tornadoQuelle(art) {
+    const inf = quellen ? quellen.info() : null;
+    return art === "wasser" ? hohen.see : (inf && inf.lavaspalte);
+  }
+  /** Ist dieser Mensch an der Quelle (nah = true) oder fliegt er gerade auf sie zu? Seine Absicht kennt man nicht –
+   *  wer nah ist oder aus bis zu 450 m ziemlich genau auf die Quelle zuhält, gilt als „kommt (vielleicht) dazu“. */
+  function menschKommt(x, c, nurAnflug) {
+    if (!x.spieler || x.unverwundbar || !c || x.phase !== "flug") return false;
+    const fz = flugZustand(x);
+    const dx = c.x - fz.pos.x, dz = c.z - fz.pos.z, weit = Math.hypot(dx, dz);
+    if (weit < TORNADO_MENSCH_NAH) return !nurAnflug;
+    if (weit > TORNADO_ANFLUG_WEIT || !(fz.tempo > 5)) return false;
+    return (Math.sin(fz.yaw) * dx + Math.cos(fz.yaw) * dz) / weit >= TORNADO_ANFLUG_COS;
+  }
+  function tornadoMitstreiter(d) {
+    const kreisend = new Set(tornado.storer(d.art) || []);
+    const c = tornadoQuelle(d.art);
+    let n = 0;
+    for (const x of verwaltung.drachen) {
+      if (x === d || !x.lebt || x.team !== d.art) continue;
+      if (kreisend.has(x.id) || x.tornadoAbsicht || menschKommt(x, c, false)) n++;
+    }
+    return n;
+  }
+  /** Fliegt gerade ein menschlicher Teamkamerad auf die Quelle zu (noch nicht dort)? */
+  function menschImAnflug(d) {
+    const c = tornadoQuelle(d.art);
+    return verwaltung.drachen.some(x => x !== d && x.lebt && x.team === d.art && menschKommt(x, c, true));
+  }
+  /** Läuft bei einem KI-Kameraden gerade ein Kreis-Versuch mit Restzeit? Dann dessen Ende (sonst 0). */
+  function kameradVersuchBis(d, zeit) {
+    let bis = 0;
+    for (const x of verwaltung.drachen) {
+      if (x === d || !x.lebt || x.team !== d.art || !x.tornadoAbsicht) continue;
+      const k = kis.get(x.id);
+      if (k && (k.tornadoBis || 0) > zeit + 1) bis = Math.max(bis, k.tornadoBis);
+    }
+    return bis;
+  }
   function kreisWuenschen(art) {
     if (!tornado || !verwaltung) return false;
-    // Der ausgeblendete Spieler einer ohneSpieler-Runde zählt nicht mit
-    // (unverwundbar = versteckter Platzhalter, main.js aufstellungStarte)
-    const spielerMit = verwaltung.drachen.some(x =>
-      x.spieler && x.lebt && x.team === art && !x.unverwundbar);
-    if (spielerMit) return false;   // mit Spieler: KI kommt bei Spieler-Kreis dazu
+    // Claude 12.12. (Alex: „Es soll im KI-Verhalten keinen Unterschied geben, ob ein Mensch dabei ist oder nicht“):
+    // Früher begann die KI nie selbst, solange ein Mensch im Team lebte – das Team des Spielers bekam dann nur
+    // Tornados, wenn ER kreiste, während das reine KI-Team sie von selbst startete. Jetzt zählt nur der Nutzen.
     return kiFormat.tornadoLohnt(art, tornadoWert(art));   // Bewertung in Punkten des Modus (ki-modus.js)
   }
 
@@ -1288,6 +1335,18 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const eigenTornadoAktiv = tornado &&
       (tornado.tornados().some(t => t.art === d.art) || (tornado.bereit && !tornado.bereit(d.art)));
     // Etappe 5b: Tornado-Kreis beibehalten (höchstens ~25 s pro Episode)
+    if (ki.zustand === "tornadoKreis" && !ki.tornadoAn && !eigenTornadoAktiv &&
+        zeit < (ki.tornadoBis || 0)) {
+      // Claude 12.12. (Alex): Fehlen Mitstreiter und kommt TORNADO_ALLEIN_MAX s lang keiner dazu → abbrechen,
+      // zurück an die Arbeit, TORNADO_PAUSE s kein neuer Versuch (vorher kreiste einer bis zu 55 s allein).
+      const noetigJetzt = Math.ceil(verwaltung.drachen.filter(x => x.lebt && x.team === d.art).length / 2);
+      if (1 + tornadoMitstreiter(d) >= noetigJetzt) ki.tornadoAlleinSeit = null;
+      else if (ki.tornadoAlleinSeit === null || ki.tornadoAlleinSeit === undefined) ki.tornadoAlleinSeit = zeit;
+      else if (zeit - ki.tornadoAlleinSeit > TORNADO_ALLEIN_MAX) {
+        ki.tornadoBis = zeit; ki.tornadoZeit = zeit; ki.tornadoAbbruchZeit = zeit;
+        ki.tornadoAlleinSeit = null; alleinAbbrueche++;
+      }
+    }
     if (ki.zustand === "tornadoKreis" && !ki.tornadoAn && !eigenTornadoAktiv &&
         zeit < (ki.tornadoBis || 0)) {
       const inf = quellen ? quellen.info() : null;
@@ -1369,9 +1428,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         // bereit – sonst verlässt er mitten im Laden den Kreis und stört
         // die Ladung: Befund 5d, „Feuer lädt bis 25–38 % und bricht ab“)
         !(d.art === "feuer" && ki.zustand === "katapult")) {
-      const spielerMit = verwaltung.drachen.some(x => x.spieler && x.lebt && x.team === d.art);
-      // Eigener Kreis-Start (Spieler kreist → KI kommt dazu; ohne Spieler
-      // gelegentlich von selbst)
+      // Eigener Kreis-Start: nach Nutzen von selbst (mit oder ohne Mensch im Team); kreist ein Mensch, kommt
+      // die KI in jedem Fall dazu
       const eigenStorer = tornado.storer(d.art) || [];
       const spielerKreis = (tornado.storer(d.art) || []).some(id => {
         const s = verwaltung.finde(id); return s && s.spieler;
@@ -1379,16 +1437,23 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const kiKreis = eigenStorer.length;
       const noetig = Math.ceil(verwaltung.drachen.filter(x => x.lebt && x.team === d.art).length / 2);
       // Kreis-Start:
-      //  a) ein Spieler kreist -> die KI kommt dazu (Einzelspieler klappt)
-      //  b) ohne Spieler: gelegentlich von selbst (Stadtlage, max. ~alle 90 s,
-      //     Episode höchstens ~25 s)
+      //  a) ein Spieler kreist -> die KI kommt dazu (sein Wunsch gilt, auch ohne Nutzen-Rechnung)
+      //  b) sonst von selbst, wenn es sich lohnt (kreisWuenschen), frühestens TORNADO_PAUSE nach dem letzten Versuch
+      //  c) ein KI-Kamerad hat gerade einen Versuch begonnen -> mitmachen bis zu DESSEN Ende, auch in der eigenen
+      //     Pause (sonst verpassen sich zwei mit versetzten Pausen immer wieder) und auch kurz nach dem eigenen
+      //     Abbruch: Kommt einem der Helfer entgegen, fliegt man gemeinsam zurück (Alex 12.12.)
+      //  d) kurz nach dem eigenen Abbruch fliegt ein MENSCH auf die Quelle zu -> umkehren und mitkreisen
       const abklingt = zeit < (ki.tornadoBis || 0);
-      if (kiKreis < noetig && (spielerKreis ||
-          (!abklingt && kreisWuenschen(d.art) &&
-           zeit - (ki.tornadoZeit || -1e9) > TORNADO_PAUSE))) {
+      const selbst = !abklingt && kreisWuenschen(d.art) && zeit - (ki.tornadoZeit || -1e9) > TORNADO_PAUSE;
+      const kameradBis = !spielerKreis && !selbst ? kameradVersuchBis(d, zeit) : 0;
+      const umkehr = !spielerKreis && !selbst && !(kameradBis > 0) &&
+        zeit - (ki.tornadoAbbruchZeit ?? -1e9) < TORNADO_RUECKKEHR && menschImAnflug(d);
+      if (kiKreis < noetig && (spielerKreis || selbst || kameradBis > 0 || umkehr)) {
         ki.tornadoAn = true;
-        ki.tornadoBis = zeit + TORNADO_EPISODE_SEK;
-        if (!spielerKreis) ki.tornadoZeit = zeit;
+        ki.tornadoBis = kameradBis > 0 ? kameradBis : zeit + TORNADO_EPISODE_SEK;
+        ki.tornadoAlleinSeit = null;
+        if (selbst && !spielerKreis) ki.tornadoZeit = zeit;
+        if (umkehr) { rueckkehren++; ki.tornadoAbbruchZeit = -1e9; }
         return "tornadoKreis";
       }
     }
@@ -1431,6 +1496,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const ki = kis.get(d.id);
     const eingabe = { nicken: 0, kurve: 0, rolle: 0, spucken: false, looping: false,
       schub: KI_SCHUB_GRUND };
+    d.tornadoAbsicht = false;   // wird unten gesetzt, solange diese KI zum Kreisen fliegt/kreist (HUD + Kameraden)
     if (!ki) return eingabe;
 
     // Pausiert: geradeaus fliegen, Terrain im Auge, keine Entscheidungen
@@ -1462,6 +1528,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const zustand = waehleZustand(ki, d, zeit);
     ki.zustand = zustand;
     setzeHeilkreis(d, zustand);
+    d.tornadoAbsicht = zustand === "tornadoKreis";
 
     switch (zustand) {
       case "kampf": {
@@ -1668,6 +1735,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     },
     konstanten: { KAMPF_REICHE, RUECKZUG_UNTEN, RUECKZUBIS_OBEN, SCHWIERIGKEIT },
     // Debug (Etappe 5b)
+    tornadoAlleinAbbrueche: () => alleinAbbrueche,
+    tornadoRueckkehren: () => rueckkehren,
     tornadoDebug: () => ({ wasser: kreisWuenschen("wasser"), feuer: kreisWuenschen("feuer"),
       prozent: stadt.zustandsUebersicht().zustandProzent }),
     kiRoh: (id) => { const k = kis.get(id);

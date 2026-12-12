@@ -37,7 +37,9 @@ if (process.argv[2] === "--runde") {
   console.log("ERGEBNIS " + JSON.stringify({ seed, ergebnis: ende ? ende.ergebnis : "kein Ende", stadt: ende ? ende.stadtProzent : null, stadtMittel: +(stadtSumme / n).toFixed(1),
     zeit: +kern.zeit().toFixed(0), abW: ab.filter(a => a.schuetze && a.schuetze.team === "wasser").length, abF: ab.filter(a => a.schuetze && a.schuetze.team === "feuer").length,
     torn: kern.tornadoSys.statistik().entstanden, kat: kern.katapultSys.info().schuesse, ei: r.rundenSiege || null,
-    entz: summe("feuer", "entzuendet"), gel: summe("wasser", "geloescht") }));
+    entz: summe("feuer", "entzuendet"), gel: summe("wasser", "geloescht"),
+    // Claude 12.12.: wie oft brach eine KI einen Tornado-Versuch ab, weil 20 s niemand dazukam
+    kreisAb: kern.ki.tornadoAlleinAbbrueche ? kern.ki.tornadoAlleinAbbrueche() : null }));
   process.exit(0);
 }
 

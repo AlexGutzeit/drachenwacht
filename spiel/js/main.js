@@ -566,10 +566,12 @@ function netzHud(dtRahmen, fps) {
     const aktiv = {};
     for (const tr of tornadoSys.tornados()) aktiv[tr.art] = tr.kraft;
     const daten = tl ? {
-      wasser: { ladung: tl.w || 0, kraft: aktiv.wasser !== undefined ? aktiv.wasser : null, abklingen: aktiv.wasser !== undefined ? null : (tl.aw || 0) },
-      feuer: { ladung: tl.f || 0, kraft: aktiv.feuer !== undefined ? aktiv.feuer : null, abklingen: aktiv.feuer !== undefined ? null : (tl.af || 0) },
+      wasser: { ladung: tl.w || 0, kraft: aktiv.wasser !== undefined ? aktiv.wasser : null, abklingen: aktiv.wasser !== undefined ? null : (tl.aw || 0),
+        kreiser: tl.kw || 0, noetig: tl.nw || 0 },
+      feuer: { ladung: tl.f || 0, kraft: aktiv.feuer !== undefined ? aktiv.feuer : null, abklingen: aktiv.feuer !== undefined ? null : (tl.af || 0),
+        kreiser: tl.kf || 0, noetig: tl.nf || 0 },
     } : null;
-    oberflaeche.zeigeTornado(r.laeuft && zustand === "netz" ? daten : null);
+    oberflaeche.zeigeTornado(r.laeuft && zustand === "netz" ? daten : null, spielerArt);
   }
   const kz = kern.holeKatapultNetz();
   // Claude 10.12.: nur während der Runde und mit Ladezeit (vorher „Katapult lädt: NaN s“ auch auf dem Endbildschirm)
@@ -961,14 +963,15 @@ function schleife(zeit) {
       oberflaeche.zeigeKatapult(spielerArt === "feuer" && modus.laeuft()
         ? { bereit: kz.bereit, ladung: kz.ladung, ladezeit: kz.ladezeit } : null);
       // Etappe 5b: Tornado-Ladebalken für beide Teams
-      const l = tornadoSys.ladung(), ab = tornadoSys.abklingen();
+      const l = tornadoSys.ladung(), ab = tornadoSys.abklingen(), ks = tornadoSys.kreisStand();
       const aktiv = {};
       for (const tr of tornadoSys.tornados()) aktiv[tr.art] = tr.kraft;
       const daten = {};
       for (const art of ["wasser", "feuer"]) {
-        daten[art] = { ladung: l[art], kraft: aktiv[art] !== undefined ? aktiv[art] : null, abklingen: ab[art] };
+        daten[art] = { ladung: l[art], kraft: aktiv[art] !== undefined ? aktiv[art] : null, abklingen: ab[art],
+          kreiser: ks[art].k, noetig: ks[art].n };
       }
-      oberflaeche.zeigeTornado(modus.laeuft() ? daten : null);
+      oberflaeche.zeigeTornado(modus.laeuft() ? daten : null, spielerArt);
     }
     aktualisiereEiHud();   // Etappe 5f: Runde · Stand · Ei-Ort + Randpfeil
     // Etappe 5a: großer Hinweis „Tippen zum Abheben“ in der Nest-Phase
@@ -1393,6 +1396,7 @@ installiereSpielTest({
   erzeugeTornado: (art, ort) => tornadoSys.erzeuge(art, 1, ort),
   setzeTornadoKraft: (art, k) => tornadoSys.setzeKraft(art, k),
   tornadoStorer: (art) => tornadoSys.storer(art),
+  zeigeTornadoTest: (daten, eigen) => oberflaeche.zeigeTornado(daten, eigen),   // Prüfung der Anzeige „1 von 2 dabei“
   dracheKreist: (id) => tornadoSys.kreist(id),
   // Etappe 5d: Tornado-Statistik seit Rundenbeginn
   tornadoStatistik: () => tornadoSys.statistik(),

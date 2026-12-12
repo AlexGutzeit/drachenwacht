@@ -283,7 +283,9 @@ function sendeZustand() {
     tornados: z.tornados,
     // Claude 12.12.: Tornado-Ladung + Abklingzeit je Team (HUD der Mitspieler)
     tl: z.tornadoLadung ? { w: z.tornadoLadung.l.wasser, f: z.tornadoLadung.l.feuer,
-      aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer } : null,
+      aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer,
+      // kreisende/nötige Drachen je Team („1 von 2 dabei“)
+      kw: z.tornadoLadung.k.wasser.k, nw: z.tornadoLadung.k.wasser.n, kf: z.tornadoLadung.k.feuer.k, nf: z.tornadoLadung.k.feuer.n } : null,
     katapult: { b: z.katapult.bereit ? 1 : 0, l: z.katapult.ladung, s: z.katapult.schuesse,
       x: z.katapult.x, y: z.katapult.y, z: z.katapult.z,
       // Etappe 6b3: fliegende Feuerbälle ({i, v, n, t})

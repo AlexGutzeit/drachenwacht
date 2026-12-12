@@ -160,11 +160,12 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     // Claude 12.12. (Alex): solange der eigene Tornado lebt und 30 s nach seinem Zerfall lädt nichts
     // (vorher lud es weiter und eine volle Ladung verpuffte – oder man lud knapp unter 100 % vor)
     if (aktive.has(art) || zeit < t.bereitAb) {
-      t.ladung = 0; t.auflader.clear(); t.storer = null; t.gesehen.clear(); t.stockungBis = -1;
+      t.ladung = 0; t.auflader.clear(); t.storer = null; t.gesehen.clear(); t.stockungBis = -1; t.noetig = 0;
       return;
     }
     const lebend = verwaltung.drachen.filter(d => d.lebt && d.team === art);
     const noetig = Math.ceil(lebend.length / 2);
+    t.noetig = noetig;
     const kreisend = [];
     let richtung = 0;
     // Claude 10.12. (Alex: „Wenn es Sinn macht, dann bitte schon“): KI, die nur zum Heilen/Tanken über der Quelle
@@ -603,6 +604,19 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     },
     trefferAuf,
     storer: (art) => (team[art].storer || []).map(d => d.id),
+    /** Claude 12.12.: wie viele machen gerade mit (k: kreisen schon ODER fliegen als KI zum Kreisen) und wie viele
+     *  braucht es (n) – für den Hinweis „1 von 2 dabei“ */
+    kreisStand: () => {
+      const stand = (art) => {
+        const t = team[art], ids = new Set((t.storer || []).map(d => d.id));
+        let k = ids.size;
+        if (!aktive.has(art) && !(zeit < t.bereitAb)) {
+          for (const d of verwaltung.drachen) if (d.lebt && d.team === art && d.tornadoAbsicht && !ids.has(d.id)) k++;
+        }
+        return { k, n: t.noetig || 0 };
+      };
+      return { wasser: stand("wasser"), feuer: stand("feuer") };
+    },
     setzeLavaspalte: (pos, feldAbstand) => {
       lavaspaltePos = pos;
       feldAbstandFn = feldAbstand || null;

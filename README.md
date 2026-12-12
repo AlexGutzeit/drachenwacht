@@ -82,6 +82,9 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   Tornado quer durch die Stadt (jeder weitere Kreisende: 2 s schneller, bis 6 s). Pro Team höchstens einer; nach
   seinem Zerfall 30 s Pause, bevor wieder geladen werden kann. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
   und schleudert dich hinaus.
+  Die KI-Gefährten beginnen einen Tornado auch von selbst, wenn er sich lohnt – mit oder ohne Mensch im Team; die
+  Anzeige nennt dann z. B. „Wassertornado: 1 von 2 dabei“. Kommt 20 s lang niemand dazu, brechen sie ab und kämpfen
+  weiter; fliegt ein Helfer auf die Quelle zu, warten sie bzw. kehren um.
 - **Katapult (Feuer):** neben der Feuerhöhle, lädt jede Minute nach. Tief und dicht heranfliegen – der Drache setzt
   sich, man verschiebt einen Zielkreis über der Stadt und schießt; der Einschlag setzt im Umkreis alles in Brand.
   „Abheben“ startet sofort wieder, mit oder ohne Schuss. Ein Wasserdrache kann den Feuerball abfangen – er stirbt
