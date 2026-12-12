@@ -7,7 +7,7 @@ export function istTouchGeraet() {
   return ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 }
 
-export function erzeugeSteuerung({ onPause, aufZeigersperre } = {}) {
+export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben } = {}) {
   const eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false, looping: false };
   const tasten = new Set();
   const touch = { knueppelNicken: 0, knueppelKurve: 0, boost: false, spucken: false, rolle: 0, looping: false };
@@ -84,9 +84,11 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre } = {}) {
   });
   document.addEventListener("mousemove", (e) => {
     if (!mausAktiv) return;
-    // Mausbewegung setzt Ziel-Nicken/-Kurve, klingen langsam ab
-    eingabe.kurve = THREE_Klammer(-e.movementX / 260);
-    eingabe.nicken = THREE_Klammer(-e.movementY / 260); // Maus hoch = hoch nicken
+    // Claude 12.12.: Mausweg aufsummieren (260 px = voller Ausschlag) – wie ein gedachter Knüppel, der in
+    // aktuelleEingabe() zur Mitte zurückfedert. Vorher galt nur der letzte Einzelschritt: die Wirkung hing von der
+    // Abtastrate der Maus ab, und der letzte Wert blieb nach dem Anhalten stehen (Drache driftete).
+    eingabe.kurve = THREE_Klammer(eingabe.kurve - e.movementX / 260);
+    eingabe.nicken = THREE_Klammer(eingabe.nicken - e.movementY / 260); // Maus hoch = hoch nicken
   });
 
   function THREE_Klammer(v) { return Math.max(-1, Math.min(1, v)); }
@@ -180,9 +182,45 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre } = {}) {
   window.addEventListener("resize", pruefeAusrichtung);
   hinweis.addEventListener("click", () => { hinweis.style.display = "none"; });
 
+  // ---------------------------------------------------------------- Gamepad (Claude 12.12.)
+  // Übliche Belegung: linker Stick = Nase/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück
+  // (ohne Schubhebel-Steuerung: RT = Boost), B = Abheben am Katapult, Start = Pause.
+  const pad = { nicken: 0, kurve: 0, spucken: false, boost: false, schubRate: 0, rolle: 0, looping: false };
+  const padVorher = {};
+  function liesPad() {
+    pad.nicken = 0; pad.kurve = 0; pad.spucken = false; pad.boost = false; pad.schubRate = 0; pad.rolle = 0; pad.looping = false;
+    let liste = null;
+    try { liste = navigator.getGamepads ? navigator.getGamepads() : null; } catch { liste = null; }
+    if (!liste) return;
+    for (const g of liste) {
+      if (!g || !g.connected || !g.buttons || g.buttons.length < 4) continue;
+      const tot = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
+      const b = (i) => !!(g.buttons[i] && g.buttons[i].pressed);
+      const w = (i) => (g.buttons[i] ? g.buttons[i].value || (g.buttons[i].pressed ? 1 : 0) : 0);
+      const flanke = (i) => { const jetzt = b(i), vor = padVorher[g.index + ":" + i]; padVorher[g.index + ":" + i] = jetzt; return jetzt && !vor; };
+      pad.kurve += -tot(g.axes[0] || 0);
+      pad.nicken += -tot(g.axes[1] || 0);
+      if (b(0)) pad.spucken = true;
+      if (w(7) > 0.5 && !schubAn) pad.boost = true;
+      pad.schubRate += w(7) - w(6);
+      if (flanke(4)) fordereRolle(-1);
+      if (flanke(5)) fordereRolle(1);
+      if (b(4)) pad.rolle = -1; else if (b(5)) pad.rolle = 1;
+      if (flanke(3)) fordereLooping();
+      if (b(3)) pad.looping = true;
+      if (flanke(1) && aufAbheben) aufAbheben();
+      if (flanke(9) && onPause) onPause();
+    }
+  }
+  // Start-Knopf muss auch in der Pause wirken (dort fragt niemand die Eingabe ab)
+  let letztesPadLesen = 0;
+  setInterval(() => { if (performance.now() - letztesPadLesen > 150) liesPad(); }, 120);
+
   // ---------------------------------------------------------------- Aggregation
   function aktuelleEingabe() {
     if (ueberschreibung) return ueberschreibung;
+    letztesPadLesen = performance.now();
+    liesPad();
 
     let nicken = 0, kurve = 0, rolle = 0;
     if (tasten.has("KeyW") || tasten.has("ArrowUp")) nicken += 1;
@@ -192,26 +230,31 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre } = {}) {
     if (tasten.has("KeyQ")) rolle -= 1;
     if (tasten.has("KeyE")) rolle += 1;
     if (rolle === 0) rolle = touch.rolle;
+    if (rolle === 0) rolle = pad.rolle;
     if (rolle === 0 && rollePuffer !== 0 && performance.now() < rollePufferBis) rolle = rollePuffer;
-    const nickRoh = nicken + touch.knueppelNicken + (mausAktiv ? eingabe.nicken : 0);
-    const looping = tasten.has("KeyR") || touch.looping ||
+    const nickRoh = nicken + touch.knueppelNicken + (mausAktiv ? eingabe.nicken : 0) + pad.nicken;
+    const looping = tasten.has("KeyR") || touch.looping || pad.looping ||
       (loopingPuffer && performance.now() < loopingPufferBis);
 
     // Schubhebel per Tastatur: Umschalt schiebt vor, Strg zieht zurück (Hebel bleibt stehen)
     const jetzt = performance.now(), dtS = Math.min(0.1, (jetzt - letzteSchubZeit) / 1000); letzteSchubZeit = jetzt;
+    // Maus-Knüppel federt zurück (Halbwert ~0,25 s)
+    if (mausAktiv) { const f = Math.exp(-dtS * 2.8); eingabe.kurve *= f; eingabe.nicken *= f; }
+    else { eingabe.kurve = 0; eingabe.nicken = 0; }
     if (schubAn) {
       if (tasten.has("ShiftLeft") || tasten.has("ShiftRight")) setzeSchub(schub + dtS * 0.7);
       if (tasten.has("ControlLeft") || tasten.has("ControlRight")) setzeSchub(schub - dtS * 0.7);
+      if (pad.schubRate) setzeSchub(schub + dtS * 0.7 * Math.max(-1, Math.min(1, pad.schubRate)));
     }
     return {
       // Nicken: +"hoch". Tastatur W = hoch (+1). Mausbewegung relativ: Maus oben = runter.
       // "Flugzeug" kehrt Tastatur, Knüppel und Maus um (Knüppel ziehen = steigen).
       nicken: THREE_Klammer(flugzeug ? -nickRoh : nickRoh),
-      kurve: THREE_Klammer(kurve + touch.knueppelKurve + (mausAktiv ? eingabe.kurve : 0)),
+      kurve: THREE_Klammer(kurve + touch.knueppelKurve + (mausAktiv ? eingabe.kurve : 0) + pad.kurve),
       rolle,
-      boost: schubAn ? false : (tasten.has("ShiftLeft") || tasten.has("ShiftRight") || touch.boost),
+      boost: schubAn ? false : (tasten.has("ShiftLeft") || tasten.has("ShiftRight") || touch.boost || pad.boost),
       ...(schubAn ? { schub } : {}),
-      spucken: tasten.has("Space") || touch.spucken || maustasteSpucken,
+      spucken: tasten.has("Space") || touch.spucken || maustasteSpucken || pad.spucken,
       looping,
     };
   }

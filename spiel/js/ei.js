@@ -15,6 +15,7 @@ const ABLIEFERN_DIST = 15;      // m (horizontal) am eigenen Nest
 const ZURUECK_SEK = 20;         // s unbenutzt liegen gelassen -> zurück zum Markt
 const TRAGE_HOEHE = 5.2;        // m unter dem Träger (Claude 10.12.: 3 → 5,2 – bei 3 m verschwand es zwischen den Beinen)
 const TRAGE_SEITIG = 2.5;       // m hinter dem Träger (Hangage)
+const EI_ABSTAND_KIRCHE = 14;    // m: so weit liegt das Ei von der Marktmitte weg (weg von der Kirche)
 const FALL_BESCHLEUNIGUNG = 22; // m/s² (etwas schneller als 9,8 – fällt zügig)
 
 export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
@@ -29,9 +30,29 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
   function drachen() { return (callbacks && callbacks.holeDrachen) ? callbacks.holeDrachen() : []; }
   function grundY(x, z) { return Math.max(hohen.hill(x, z), 0); }
 
+  // Claude 12.12.: Das Ei liegt nicht mehr genau in der Marktmitte, sondern EI_ABSTAND_KIRCHE m quer zur Linie
+  // Nest–Nest von der Kirche weg (beide Nester bleiben gleich weit). Grund: der 28 m hohe Kirchturm steht 24 m neben
+  // der Mitte auf der Anflugseite der Feuerdrachen – sie kamen zu Rundenbeginn nur halb so oft zuerst ans Ei
+  // (Messung je 45 Runden mit festem Zufall: Mitte 32 : 13 für Wasser, versetzt 22 : 23).
+  let eiVersatz = null;
+  function versatz() {
+    if (eiVersatz) return eiVersatz;
+    eiVersatz = [0, 0];
+    const kirche = stadt.haeuser.find(h => h.art === "kirche");
+    const w = hoehlen.hoehlen.wasser, f = hoehlen.hoehlen.feuer;
+    if (kirche && w && f && w.nest && f.nest) {
+      const ax = f.nest.x - w.nest.x, az = f.nest.z - w.nest.z, l = Math.hypot(ax, az) || 1;
+      let px = -az / l, pz = ax / l;                                     // quer zur Linie Nest–Nest
+      const m = stadt.markt;
+      if ((kirche.position.x - m.x) * px + (kirche.position.z - m.z) * pz > 0) { px = -px; pz = -pz; }   // von der Kirche weg
+      eiVersatz = [px * EI_ABSTAND_KIRCHE, pz * EI_ABSTAND_KIRCHE];
+    }
+    return eiVersatz;
+  }
   function marktPos() {
-    const m = stadt.markt;
-    return { x: m.x, y: grundY(m.x, m.z), z: m.z };
+    const m = stadt.markt, v = versatz();
+    const x = m.x + v[0], z = m.z + v[1];
+    return { x, y: grundY(x, z), z };
   }
   function nestPos(team, nahe) {
     const h = hoehlen.hoehlen[team];
@@ -69,11 +90,16 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
 
   /** Träger abgeschossen: Ei fällt an seine Stelle herunter. */
   function fallenlassen(hoehe) {
+    // Claude 12.12.: das Ei fällt dort, wo es ZULETZT getragen wurde (pos wird beim Tragen jeden Schritt
+    // nachgeführt). Vorher zählte die aktuelle Position des Trägers – verließ er die Runde oder riss seine
+    // Verbindung ab, saß er schon im Nest und das Ei lag im eigenen Horst.
     const d = traeger === null ? null : verwaltung.finde(traeger);
-    const x = d ? d.gruppe.position.x : pos.x;
-    const z = d ? d.gruppe.position.z : pos.z;
+    const imFlug = d && (d.phase === "flug" || d.phase === "sturz");
+    const x = imFlug ? d.gruppe.position.x : pos.x;
+    const z = imFlug ? d.gruppe.position.z : pos.z;
+    const yTrage = imFlug ? d.gruppe.position.y - TRAGE_HOEHE : pos.y;
     pos.x = x; pos.z = z;
-    pos.y = hoehe !== undefined ? hoehe : (d ? Math.max(d.gruppe.position.y - TRAGE_HOEHE, grundY(x, z)) : grundY(x, z));
+    pos.y = hoehe !== undefined ? hoehe : Math.max(yTrage, grundY(x, z));
     setzeTraegerFlug(traeger, false);
     traeger = null;
     zustand = "liegt";

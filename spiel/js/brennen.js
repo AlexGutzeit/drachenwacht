@@ -47,7 +47,10 @@ const TROCKNEN_STRAHL = 0.6;       // Nässe runter je Feuermenge (Feuer trockne
 const NAESSE_UEBERGRIEF = 0.2;     // ab dieser Nässe springt Feuer nicht über
 // ---- Zerstörung / Wiederaufbau
 const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
-const AUFBAU_WARTEZEIT = 73;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
+const AUFBAU_WARTEZEIT = 71;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
+                                   // Claude 12.12. nach den Korrekturen an Tornado (gegnerischer Strahl schwächt jetzt wirklich) und Wiederaufbau
+                                   // (jedes Mal volle Bauzeit), je 36 Runden mit festem Zufall (test/bilanz.mjs): 73 → 39 % Wasser/Ø 47;
+                                   // 70 → 56 %/Ø 52; gewählt 71
 const AUFBAU_DAUER = 70;           // s bis fertig (07.12.: 35 → 50; 08.12.: 70)
 // ---- Quellen (quellen.js saugt Glut)
 const SAUGE_RATE = 0.05;           // Hausfeuer runter je Sekunde beim Saugen
@@ -136,6 +139,8 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     haus.zustand = "zerstoert";
     haus.gesundheit = 0;
     haus.glimmst = 1;                 // glimmt/raucht noch GLIMM_DAUER s
+    haus.aufbau = 0;                  // Claude 12.12.: neu zerstört = Aufbau von vorn (vorher stand ein schon einmal
+                                      // wiederaufgebautes Haus nach 73 s ohne Bauzeit wieder)
     haus.zeitZerstoert = letzterZeit;
     syncHerde(haus);
     melde("zerstoert", haus);

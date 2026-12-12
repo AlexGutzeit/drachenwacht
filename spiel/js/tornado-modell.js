@@ -21,13 +21,19 @@ varying float vRand;
 #include <fog_pars_vertex>
 uniform float uZeit;
 uniform float uWackel;
+uniform vec2 uRadien;   // (unten, oben) des Einheits-Trichters
 void main() {
   vUv = uv;
   vec3 p = position;
-  // Trichter schlängelt sich leicht (oben mehr als unten)
   float h = uv.y;
-  p.x += sin(uZeit * 0.9 + h * 3.2) * uWackel * h * h;
-  p.z += cos(uZeit * 0.7 + h * 2.6) * uWackel * h * h;
+  // Claude 12.12.: Rüssel-Form statt geradem Kegel – unten schlank, erst weit oben trompetenförmig aufgehend
+  // (der gerade Kegel wirkte wie ein Lichtkegel); dazu schlängelt er sich über die ganze Höhe
+  float gerade = mix(uRadien.x, uRadien.y, h);
+  float ruessel = mix(uRadien.x, uRadien.y, pow(h, 2.6)) * (1.0 + 0.10 * sin(h * 17.0 - uZeit * 3.0));
+  p.xz *= ruessel / max(gerade, 0.001);
+  float aus = uWackel * (0.25 * h + 0.75 * h * h);
+  p.x += (sin(uZeit * 0.9 + h * 3.2) + 0.5 * sin(uZeit * 1.7 + h * 7.5)) * aus;
+  p.z += (cos(uZeit * 0.7 + h * 2.6) + 0.5 * cos(uZeit * 1.4 + h * 6.1)) * aus;
   vec3 n = normalize(normalMatrix * normal);
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   vRand = 1.0 - abs(dot(n, normalize(-mvPosition.xyz)));   // Silhouette heller/dichter
@@ -50,13 +56,15 @@ float rausch(vec2 p) {
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
 }
 void main() {
-  // schräg nach oben laufende Wirbelbänder (u wickelt um den Trichter)
-  vec2 q = vec2(vUv.x * 6.0 + vUv.y * 3.0 - uZeit * uDreh, vUv.y * 5.0 - uZeit * 0.6);
-  float n = rausch(q) * 0.6 + rausch(q * 2.3 + 7.0) * 0.4;
-  float band = smoothstep(0.35, 0.75, n);
-  float unten = smoothstep(0.0, 0.08, vUv.y), oben = 1.0 - smoothstep(0.75, 1.0, vUv.y);
-  float a = band * unten * oben * (0.35 + 0.65 * vRand) * uDeck;
-  vec3 farbe = mix(uDunkel, uHell, band * (0.5 + 0.5 * vRand));
+  // steil gewickelte, schnell drehende Wirbelbänder (u wickelt um den Trichter) über einem dichten Grundkörper
+  vec2 q = vec2(vUv.x * 5.0 + vUv.y * 9.0 - uZeit * uDreh * 1.6, vUv.y * 7.0 - uZeit * 1.1);
+  float n = rausch(q) * 0.55 + rausch(q * 2.3 + 7.0) * 0.3 + rausch(q * 5.1 + 3.0) * 0.15;
+  float band = smoothstep(0.38, 0.72, n);
+  float unten = smoothstep(0.0, 0.05, vUv.y), oben = 1.0 - smoothstep(0.62, 1.0, vUv.y);
+  float koerper = 0.30 + 0.70 * band;                       // nie ganz durchsichtig: der Tornado ist ein Körper
+  float a = koerper * unten * oben * (0.45 + 0.55 * vRand) * uDeck * mix(1.15, 0.8, vUv.y);
+  vec3 farbe = mix(uDunkel, uHell, band * (0.35 + 0.65 * vRand));
+  farbe *= mix(0.72, 1.0, smoothstep(0.0, 0.5, vUv.y));     // unten dunkler (aufgewirbelter Staub/Dampf)
   gl_FragColor = vec4(farbe, a);
 #include <fog_fragment>
 }`;
@@ -66,13 +74,15 @@ export function baueTornado(art = "wasser") {
   const gruppe = new THREE.Group();
   const schichten = [];
   const hell = new THREE.Color(feuer ? 0xffb43c : 0xe8f6ff), dunkel = new THREE.Color(feuer ? 0xa82a08 : 0x2f6f9c);
-  for (const [rOben, rUnten, dreh, deck] of [[1.0, 0.18, 1.6, feuer ? 1.0 : 0.9], [1.25, 0.28, -1.1, feuer ? 0.75 : 0.55]]) {
+  // drei Schalen: dichter, schnell drehender Kern + zwei weitere, gegenläufige
+  for (const [rOben, rUnten, dreh, deck] of [[0.62, 0.11, 2.4, 1.0], [1.0, 0.18, 1.6, feuer ? 0.95 : 0.85], [1.3, 0.27, -1.1, feuer ? 0.6 : 0.45]]) {
     // Einheits-Trichter (Höhe 1), skaliert über setzeKraft
     const geo = new THREE.CylinderGeometry(rOben, rUnten, 1, 40, 24, true);
     geo.translate(0, 0.5, 0);
     const mat = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-        uZeit: { value: Math.random() * 10 }, uDreh: { value: dreh }, uDeck: { value: deck }, uWackel: { value: 0.12 },
+        uZeit: { value: Math.random() * 10 }, uDreh: { value: dreh }, uDeck: { value: deck }, uWackel: { value: 0.2 },
+        uRadien: { value: new THREE.Vector2(rUnten, rOben) },
         uHell: { value: hell }, uDunkel: { value: dunkel } }]),
       vertexShader: VERTEX, fragmentShader: FRAGMENT, fog: true,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,   // normal gemischt: additiv verschwand Feuer im Tageslicht

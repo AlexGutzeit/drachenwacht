@@ -59,6 +59,13 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 | Pause | P / Esc | ❚❚ |
 | Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
 
+**Gamepad:** linker Stick = Nicken/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück,
+B = Abheben vom Katapult, Start = Pause.
+
+Oben rechts zeigt ein kleines **Radar**, wo Stadt, eigenes Nest, Quelle, Katapult, Ei, Gefährten und Tornados liegen
+(Gegner zeigt es nicht). In den Einstellungen: Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch – die
+Automatik richtet sich nach der Bildrate), Bildraten-Anzeige, Radar, Vollbild, Ton.
+
 Eine ausführliche **Anleitung** (Steuerung, Katapult, Tornado, Modi, Schwierigkeit, Mehrspieler) gibt es im Spiel –
 Knopf „Anleitung“ im Hauptmenü und im Pausenmenü.
 
@@ -116,6 +123,9 @@ spiel/            das Spiel (statisch: index.html + ES-Module, keine Bauschritte
   js/main.js      Darstellung, Kamera, Steuerung, HUD, Ton; Einzelspieler rechnet den Kern im Browser
   js/netz.js      Mehrspieler-Client: Verbindung, Zustand übernehmen, Interpolation (~100 ms)
   js/strahl-werte.js  gemeinsame Werte beider Strahlen
+  js/komfort.js   Radar, Vollbild, Bildschirm wach halten, Fehleranzeige
+  js/stadt-zierde.js  Zierwerk in der Stadt (Marktstände, Gärten, Obstwiesen) – nur Optik
+  js/version.js   Kennung des Stands; Seite und Server vergleichen sie beim Beitritt
   vendor/         three.js
   modelle/        glTF-Modelle (mit Lizenzdateien)
 server/
@@ -124,7 +134,7 @@ server/
   umgebung.mjs    kleine Browser-Attrappe, damit die Spielmodule in Node laufen
   sim.mjs         eine KI-Runde ohne Browser durchrechnen (Messwerte)
   PROTOKOLL.md    Nachrichten zwischen Browser und Server
-tests/server.mjs  Server-Test (Räume, Anfragen, Bots, Wiederverbinden, Chat, Eingabeprüfung)
+tests/            Prüfungen ohne Browser: server, sicherheit, regeln, bilanz (Balance-Messung)
 dienst/           Beispiele für systemd und Caddy
 ```
 
@@ -158,7 +168,8 @@ Der Browser verbindet sich standardmäßig mit `wss://<host><Pfad des Spiels>ws`
 `https://spiele.example.org/drachenwacht/`, also mit `wss://spiele.example.org/drachenwacht/ws`. Ein Reverse-Proxy
 leitet diesen Pfad an den Server (Pfad `/ws`) weiter, siehe [`dienst/Caddyfile.beispiel`](dienst/Caddyfile.beispiel)
 und [`dienst/drachenwacht-server.service.beispiel`](dienst/drachenwacht-server.service.beispiel). Zum Ausprobieren
-lässt sich die Adresse überschreiben: `index.html?server=ws://127.0.0.1:8790/ws`.
+lässt sich die Adresse überschreiben: `index.html?server=ws://127.0.0.1:8790/ws` – das wirkt nur, wenn die Seite
+selbst von `localhost` kommt (sonst könnte ein Link die Seite an einen fremden Server hängen).
 
 Speicher: ein laufender Raum braucht etwa 200–300 MB, ein Rechenschritt auf einem älteren Mini-PC (i5-4200U) rund 8 ms.
 
@@ -172,6 +183,23 @@ Speicher: ein laufender Raum braucht etwa 200–300 MB, ein Rechenschritt auf ei
 | `DW_LEERZEIT` | 60 | s, bis ein leerer Raum ohne laufende Runde schließt |
 | `DW_LEERZEIT_RUNDE` | 120 | s, bis ein Raum schließt, dessen Spieler während der Runde alle weg sind |
 | `DW_BOTZEIT` | 15 | s nach einem Verbindungsabbruch, bis ein Bot übernimmt |
+| `DW_RAUM_LEERLAUF` | 1800 | s, bis ein wartender Raum ohne jede Regung schließt |
+| `DW_MAX_VERBINDUNGEN` | 300 | höchstens so viele Verbindungen insgesamt |
+| `DW_MAX_PRO_ADRESSE` | 40 | höchstens so viele Verbindungen je Besucheradresse |
+| `DW_RAEUME_PRO_ADRESSE` | wie `DW_MAX_RAEUME` | so viele Räume darf eine Adresse gleichzeitig eröffnen |
+| `DW_PROXY` | – | `1`: Besucheradresse aus `X-Forwarded-For` nehmen (nur hinter einem eigenen Reverse-Proxy setzen!) |
+| `DW_ORIGINS` | – | erlaubte Herkunft der Seite, kommagetrennt (z. B. `https://spiele.example.org`); leer = nicht prüfen |
+| `DW_VERSION_PFLICHT` | – | `1`: Seiten mit anderem Stand (`spiel/js/version.js`) werden zum Neuladen aufgefordert |
+
+### Sicherheit
+
+- Alles, was vom Server kommt (Namen, Chat, Wertung), setzt die Seite nur als Text ein. Namen dürfen keine
+  HTML-Zeichen, Steuer- oder unsichtbaren Zeichen enthalten; gleiche Namen im Raum werden unterscheidbar gemacht.
+- Der Server prüft jede Nachricht (Größe, Häufigkeit, Wertebereiche), begrenzt Verbindungen und Räume je Adresse und
+  schließt Räume, in denen niemand mehr ist. Die gemeldete Position wird auf Plausibilität geprüft (Tempo, nie unter
+  dem Boden); Treffer, Vorrat, Häuser und Wertung rechnet nur der Server.
+- Empfohlen: die Kopfzeilen und Grenzen aus [`dienst/Caddyfile.beispiel`](dienst/Caddyfile.beispiel) und die
+  abgeschottete Einheit aus [`dienst/drachenwacht-server.service.beispiel`](dienst/drachenwacht-server.service.beispiel).
 
 ---
 
@@ -180,6 +208,9 @@ Speicher: ein laufender Raum braucht etwa 200–300 MB, ein Rechenschritt auf ei
 ```sh
 cd server && npm install && cd ..
 node tests/server.mjs                                  # Server-Test (startet einen eigenen Server)
+node tests/sicherheit.mjs                              # Namen, Grenzen je Adresse, Herkunft, Schrott-Nachrichten, Geisterraum
+node tests/regeln.mjs                                  # Spielregeln ohne Browser (Tornado, Wiederaufbau, Ei, Katapult)
+node tests/bilanz.mjs stadt 30                         # Balance: 30 Runden KI gegen KI, wiederholbar (auch tdm, ei)
 node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten
 ```
 

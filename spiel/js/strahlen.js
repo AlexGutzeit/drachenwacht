@@ -210,7 +210,8 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   }
 
   // ---------------------------------------------------------- Kollisionen
-  function kollisionAllgemein(x, y, z) {
+  /** strahlArt/menge nur bei echten Strahl-Partikeln – Zielhilfe und Strahlrohr fragen ohne ab (Claude 12.12.) */
+  function kollisionAllgemein(x, y, z, strahlArt, menge) {
     // Geländehöhe / Wasserfläche
     const h = hohen.hill(x, z);
     if (y <= Math.max(h, WASSER_HOEHE) + 0.12) {
@@ -256,7 +257,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         const r = t.radius + 2;
         if (dx * dx + dz * dz > r * r) continue;
         if (y > t.hoehe) continue;
-        tornadoTrefferCb(t.art, 0.004, x, y, z);
+        // Claude 12.12.: Art des STRAHLS und seine echte Wirkmenge melden. Vorher kam hier die Art des Tornados
+        // mit festen 0,004 an – jeder Treffer (auch gegnerische, sogar die bloße Abfrage der Zielhilfe) stärkte ihn.
+        if (strahlArt) tornadoTrefferCb(t.art, strahlArt, menge || 0, x, y, z);
         return { typ: "tornado", id: t.art, imWasser: false };
       }
     }
@@ -267,7 +270,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     const x = wasser.posX(i), y = wasser.posY(i), z = wasser.posZ(i);
     // Claude 10.12.: fern schwächer wie beim Feuer (strahl-werte.js) – beide Strahlen wirken je Entfernung gleich
     const wm = wasser.menge(i) * strahlAbkuehlen(wasser.alterAnteil(i));
-    let ziel = kollisionAllgemein(x, y, z);
+    let ziel = kollisionAllgemein(x, y, z, "wasser", wm);
     const vx = wasser.velX(i), vy = wasser.velY(i), vz = wasser.velZ(i);
     // Tunnel-Prüfung: keine Punktkollision, aber die Strecke zum Drachen?
     if (!ziel && px !== undefined) {
@@ -322,7 +325,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     const x = feuerP.posX(i), y = feuerP.posY(i), z = feuerP.posZ(i);
     // Flammen kühlen ab: Wirkung nah 100 %, am Ende des Kegels ~40 % (Alex 07.12.: Feuer verteilt sich wie Wasser)
     const fm = feuerP.menge(i) * strahlAbkuehlen(feuerP.alterAnteil(i));
-    let ziel = kollisionAllgemein(x, y, z);
+    let ziel = kollisionAllgemein(x, y, z, "feuer", fm);
     // Tunnel-Prüfung gegen die Drachentrefferkugeln
     if (!ziel && px !== undefined) {
       const seg = dracheSegmentTreffer(px, py, pz, x, y, z);
@@ -387,6 +390,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       z.push(i);
     }
     if (gitter.size === 0) return;
+    const verbraucht = new Set();   // Claude 12.12.: getroffene Tropfen merken und erst am Ende löschen
     // Flammenpartikel von hinten durchlaufen (Swap-Remove bleibt sicher)
     for (let i = feuerP.anzahl() - 1; i >= 0; i--) {
       const x = feuerP.posX(i), y = feuerP.posY(i), z = feuerP.posZ(i);
@@ -397,6 +401,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         const zelle = gitter.get((cx + ox) + "|" + (cy + oy) + "|" + (cz + oz));
         if (!zelle) continue;
         for (const wi of zelle) {
+          if (verbraucht.has(wi)) continue;
           const dx = wasser.posX(wi) - x, dy = wasser.posY(wi) - y, dz = wasser.posZ(wi) - z;
           if (dx * dx + dy * dy + dz * dz < ZELLE * ZELLE) { getroffen = wi; break suche; }
         }
@@ -404,9 +409,11 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       if (getroffen >= 0) {
         dampfWolke(x, y, z, 1.2);
         feuerP.loesche(i);
-        wasser.loesche(getroffen);
+        verbraucht.add(getroffen);
       }
     }
+    // von hinten nach vorn löschen: so bleiben die noch offenen Nummern gültig
+    for (const wi of [...verbraucht].sort((a, b) => b - a)) wasser.loesche(wi);
   }
 
   // ---------------------------------------------------------- Emission
@@ -451,11 +458,14 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
           vx: dir.x * sp + _seite.x * cw + _hoch.x * sw + (vel ? vel.x : 0),
           vy: dir.y * sp + _seite.y * cw + _hoch.y * sw + (vel ? vel.y : 0),
           vz: dir.z * sp + _seite.z * cw + _hoch.z * sw + (vel ? vel.z : 0),
-          groesse: 0.4 + gross * gross * 0.9, grow: 0.6,
+          // Claude 12.12.: Tropfen größer, wachsen im Flug und bleiben blau – aus der Verfolgersicht war der Strahl
+          // (blass, hinter dem Kopf, in Blickrichtung verkürzt) kaum zu sehen; nur Optik, die Wirkung bleibt gleich
+          groesse: 0.55 + gross * gross * 1.1, grow: 1.5,
           leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
-          r: 0.34, g: 0.64, b: 0.95, r1: 0.8, g1: 0.92, b1: 1.0,
-          deckkraft: 0.75 + gross * 0.25, fadeStart: 0.7,
-          menge: tropfenMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
+          r: 0.22, g: 0.56, b: 1.0, r1: 0.55, g1: 0.82, b1: 1.0,
+          deckkraft: 0.85 + gross * 0.15, fadeStart: 0.75,
+          // Claude 12.12.: leerer Tank tröpfelt nur noch zur Schau (vorher ~4 % Restwirkung; Feuer ohne Glut hat keine)
+          menge: leer ? 0 : tropfenMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
         });
       }
     }
@@ -640,7 +650,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   const rohrGeoAussen = erzeugeRohrGeometrie();
   const rohrGeoInnen = erzeugeRohrGeometrie();
   const romAussen = new THREE.Mesh(rohrGeoAussen, new THREE.MeshBasicMaterial({
-    map: rohrTextur, color: 0x9fcdff, transparent: true, opacity: 0.5, vertexColors: true,
+    map: rohrTextur, color: 0x74b6ff, transparent: true, opacity: 0.66, vertexColors: true,
     depthWrite: false, side: THREE.DoubleSide,
   }));
   const roMInnen = new THREE.Mesh(rohrGeoInnen, new THREE.MeshBasicMaterial({

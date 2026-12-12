@@ -85,6 +85,10 @@ function plausiblePos(d, pos) {
     neu = [+(ref[0] + dx * f).toFixed(2), +(ref[1] + dy * f).toFixed(2), +(ref[2] + dz * f).toFixed(2)];
     rest = 0;
   }
+  // Claude 12.12.: nie unter dem Boden (dort war ein Drache unangreifbar – auch als Ei-Träger); die
+  // Flugphysik hält ehrliche Spieler ohnehin 1,6 m über Grund
+  const boden = Math.max(kern.welt.hohen.hill(neu[0], neu[2]), 0) + 1.2;
+  if (neu[1] < boden) { if (neu === pos) neu = [pos[0], pos[1], pos[2]]; neu[1] = +boden.toFixed(2); lageKorrekturen++; }
   d.lagePruef = { zeit: jetzt, phaseSeit: d.zeitPhase, phase: d.phase, pos: neu,
     budget: gleichePhase ? rest : PLAUS_BUDGET_MAX };   // nach dem Wechsel startet das Budget voll
   return neu;
@@ -274,7 +278,7 @@ function sendeZustand() {
     drachen: z.drachen.map(d => ({ i: d.id, a: d.art === "feuer" ? 1 : 0,
       t: d.team === "feuer" ? 1 : 0, p: d.pos, y: d.yaw, pi: d.pitch, r: d.roll,
       te: d.tempo, ph: PHASE_KURZ[d.phase] || d.phase, g: d.gesundheit,
-      sp: d.spuckt ? 1 : 0 })),
+      sp: d.spuckt ? 1 : 0, ...(d.vorrat ? { v: d.vorrat } : {}) })),
     haeuser: delta, hv: voll ? 1 : 0,
     tornados: z.tornados,
     // Claude 12.12.: Tornado-Ladung + Abklingzeit je Team (HUD der Mitspieler)
@@ -388,7 +392,7 @@ parentPort.on("message", (n) => {
       start().then(() => {
         // spielerId -> Drache nach dem Start mappen
         for (const d of kern.fernDrachen()) dracheVon.set(d.spielerId, d);
-      }).catch((err) => sende({ t: "fehler", text: "start: " + (err && err.stack || err) }));
+      }).catch((err) => sende({ t: "fehler", text: "start: " + (err && err.stack || err) }));   // geht nur ins Server-Protokoll
       return;
     }
     verarbeite(n);

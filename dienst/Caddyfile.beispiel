@@ -1,4 +1,14 @@
 spiele.example.org {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	# Nur eigene Skripte: Die sha256-Summe gehört zur importmap in spiel/index.html (das einzige eingebettete Skript).
+	# Berechnen:  python3 -c "import re,hashlib,base64;t=open('spiel/index.html').read();m=re.search(r'<script type=\"importmap\">(.*?)</script>',t,re.S).group(1);print('sha256-'+base64.b64encode(hashlib.sha256(m.encode()).digest()).decode())"
+	@drachenwacht path /drachenwacht /drachenwacht/*
+	header @drachenwacht Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-HIER-DIE-SUMME-DER-IMPORTMAP'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob: wss://spiele.example.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
 	# WebSocket des Spielservers (der Server erwartet den Pfad /ws)
 	handle /drachenwacht/ws {
 		rewrite * /ws

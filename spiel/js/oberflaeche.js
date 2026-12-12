@@ -199,8 +199,12 @@ export function erzeugeOberflaeche() {
   setzeTdmZiel(20);
   setzeTdmStadt(true);
 
-  const zeigeFps = new URLSearchParams(location.search).get("fps") === "1";
+  // Claude 12.12. (Alex): Bildraten-Anzeige als Einstellung (vorher nur mit ?fps=1); dahinter die laufende Grafikstufe
+  let zeigeFps = new URLSearchParams(location.search).get("fps") === "1";
+  let fpsZusatz = "", fpsText = "";
   if (zeigeFps) el.fps.hidden = false;
+  function setzeFpsAnzeige(an) { zeigeFps = !!an; el.fps.hidden = !zeigeFps; }
+  function setzeFpsZusatz(text) { fpsZusatz = text || ""; }
 
   // Claude 12.12.: Kurz-Steuerhilfe auf dem Startbildschirm entfernt (Alex: steht in der Anleitung)
 
@@ -228,40 +232,49 @@ export function erzeugeOberflaeche() {
 
   // ---- Etappe 5a: Wertungstabelle (Pausen- und Ende-Bildschirm)
   /** Tabelle je Drache + Teamsummen + Rundenstand bauen (HTML-String). */
+  /** Claude 12.12.: Text für HTML entschärfen – Spielernamen kommen im Mehrspieler von anderen Leuten
+   *  (vorher roh eingesetzt: vier Namen zu je 16 Zeichen ergaben zusammen ausführbaren Code). */
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v).replace(/[&<>"'`]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  }
+  const zahl = (v) => (Number.isFinite(+v) ? String(Math.round(+v)) : "0");
+
   function baueWertungHtml(w) {
     if (!w || !w.zeilen || w.zeilen.length === 0) return "";
+    const r = w.runde || {};
+    // Claude 12.12.: Spalten je Modus – im TDM zählen keine Häuser, beim Ei das Ei
+    const modus = r.modus || (w.tdm ? "tdm" : String(r.regel || "").startsWith("Goldenes Ei") ? "ei" : "stadt");
+    const spalten = modus === "tdm" ? [["abschuesse", "Abschüsse"], ["tode", "Tode"]]
+      : modus === "ei" ? [["abschuesse", "Abschüsse"], ["tode", "Tode"], ["eiAufgenommen", "Ei geholt"], ["eiAbgeliefert", "abgeliefert"]]
+      : [["abschuesse", "Abschüsse"], ["tode", "Tode"], ["entzuendet", "entzündet"], ["geloescht", "gelöscht"]];
+    const team = (t) => (t === "feuer" ? "feuer" : "wasser");
     let html = '<div class="wertung-rollo">' +
       '<table class="wertung-tabelle"><thead><tr>' +
-      "<th>Drache</th><th>Team</th><th>Abschüsse</th><th>Tode</th>" +
-      "<th>entzündet</th><th>gelöscht</th></tr></thead><tbody>";
+      "<th>Drache</th><th>Team</th>" + spalten.map(s => `<th>${s[1]}</th>`).join("") + "</tr></thead><tbody>";
     for (const z of w.zeilen) {
-      html += `<tr class="team-${z.team}"><td class="wertung-name">${z.name}</td>` +
-        `<td>${z.team === "wasser" ? "Wasser" : "Feuer"}</td>` +
-        `<td>${z.abschuesse}</td><td>${z.tode}</td>` +
-        `<td>${z.entzuendet}</td><td>${z.geloescht}</td></tr>`;
+      html += `<tr class="team-${team(z.team)}"><td class="wertung-name">${esc(z.name)}</td>` +
+        `<td>${team(z.team) === "wasser" ? "Wasser" : "Feuer"}</td>` +
+        spalten.map(s => `<td>${zahl(z[s[0]])}</td>`).join("") + "</tr>";
     }
     html += "</tbody><tfoot>";
-    for (const team of ["wasser", "feuer"]) {
-      const s = w.teamsummen[team];
-      html += `<tr class="team-${team} wertung-summe"><td>Summe ${team === "wasser" ? "Wasser" : "Feuer"}</td><td></td>` +
-        `<td>${s.abschuesse}</td><td>${s.tode}</td>` +
-        `<td>${s.entzuendet}</td><td>${s.geloescht}</td></tr>`;
+    for (const t of ["wasser", "feuer"]) {
+      const s = (w.teamsummen && w.teamsummen[t]) || {};
+      html += `<tr class="team-${t} wertung-summe"><td>Summe ${t === "wasser" ? "Wasser" : "Feuer"}</td><td></td>` +
+        spalten.map(sp => `<td>${zahl(s[sp[0]])}</td>`).join("") + "</tr>";
     }
     html += "</tfoot></table></div>";
-    const r = w.runde;
-    const m = Math.floor(r.zeitRest / 60), s2 = r.zeitRest % 60;
-    // Etappe 5e: TDM – Teamstand + Stadtbonus aufgeschlüsselt
+    const rest = Math.max(0, Math.round(+r.zeitRest || 0));
+    const m = Math.floor(rest / 60), s2 = rest % 60;
+    const uhr = `⏳ ${m}:${String(s2).padStart(2, "0")}`;
+    const erg = r.ergebnis ? ` · Ergebnis: <b>${ergebnisText(r.ergebnis)}</b>` : "";
     if (w.tdm) {
       const t = w.tdm;
-      const bonus = "";   // Alex 10.12.: Stadtbonus abgeschafft
-      html += `<div class="wertung-stand"><b>Team-Death-Match:</b> ⚔ Wasser ${t.teamAbschuesse.wasser} : ` +
-        `${t.teamAbschuesse.feuer} Feuer · Ziel ${t.ziel}${bonus} · ⏳ ${m}:${String(s2).padStart(2, "0")}` +
-        (r.ergebnis ? ` · Ergebnis: <b>${ergebnisText(r.ergebnis)}</b>` : "") + "</div>";
+      html += `<div class="wertung-stand"><b>Team-Death-Match:</b> ⚔ Wasser ${zahl(t.teamAbschuesse && t.teamAbschuesse.wasser)} : ` +
+        `${zahl(t.teamAbschuesse && t.teamAbschuesse.feuer)} Feuer · Ziel ${zahl(t.ziel)} · ${uhr}${erg}</div>`;
       return html;
     }
-    html += `<div class="wertung-stand">Rundenstand: ⏳ ${m}:${String(s2).padStart(2, "0")} · ` +
-      (r.regel.startsWith("Goldenes Ei") ? "" : `🏘 ${r.stadtProzent} % der Stadt · `) + `Regel: ${r.regel}` +
-      (r.ergebnis ? ` · Ergebnis: <b>${ergebnisText(r.ergebnis)}</b>` : "") + "</div>";
+    html += `<div class="wertung-stand">Rundenstand: ${uhr} · ` +
+      (modus === "ei" ? "" : `🏘 ${zahl(r.stadtProzent)} % der Stadt · `) + `Regel: ${esc(r.regel)}${erg}</div>`;
     return html;
   }
 
@@ -377,7 +390,7 @@ export function erzeugeOberflaeche() {
     }
   }
 
-  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei }) {
+  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei, sofortGrenze = 20 }) {
     el.endeTitel.textContent = text;
     el.endeTitel.style.color = sieg ? "#8fe08a" : ergebnis === "unentschieden" ? "#d8d0a0" : "#e07850";
     if (tdm && ergebnis) {
@@ -391,12 +404,13 @@ export function erzeugeOberflaeche() {
     } else if (ei && ergebnis) {
       // Alex 10.12.: beim Ei zählen nur die Eier
       el.endeText.textContent = `Gewonnene Runden: 💧 ${ei.rundenSiege.wasser} : ${ei.rundenSiege.feuer} 🔥 (Ziel ${ei.ziel}). ` +
-        (sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.");
+        (ergebnis === "unentschieden" ? "Unentschieden – keine Seite hat mehr Runden geholt."
+          : sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.");
     } else {
       const wer = ergebnis === "wasser" ? "Wasser" : "Feuer";
       // Regel: unter 20 % sofort Feuer, sonst am Ende ab 50 % Wasser (modus.js)
       const lage = ergebnis === "wasser" ? `${stadtProzent} % der Stadt stehen noch – mehr als die Hälfte.`
-        : stadtProzent < 20 ? `Nur noch ${stadtProzent} % der Stadt stehen.`
+        : stadtProzent < sofortGrenze ? `Nur noch ${stadtProzent} % der Stadt stehen – unter ${sofortGrenze} % ist sie sofort verloren.`
         : `Nur noch ${stadtProzent} % der Stadt stehen – weniger als die Hälfte.`;
       el.endeText.textContent = lage + " " + (sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.") +
         ` (${wer} ${ergebnis === "wasser" ? "verteidigte" : "eroberte"} die Stadt)`;
@@ -437,11 +451,14 @@ export function erzeugeOberflaeche() {
   function zeigeEi(d) {
     if (!el.eiStand) return;
     if (!d) { el.eiStand.hidden = true; if (el.eiPfeil) el.eiPfeil.hidden = true; return; }
-    const text = `Runde ${d.rundeNr} · 💧 ${d.siege.wasser} : ${d.siege.feuer} 🔥 · Ziel ${d.ziel}` +
-      `<small>${d.wo}</small>`;
+    const kopf = `Runde ${zahl(d.rundeNr)} · 💧 ${zahl(d.siege.wasser)} : ${zahl(d.siege.feuer)} 🔥 · Ziel ${zahl(d.ziel)}`;
+    const text = kopf + "|" + d.wo;
     if (text !== letzteEiText) {
       letzteEiText = text;
-      el.eiStand.innerHTML = text;
+      el.eiStand.textContent = kopf;
+      const klein = document.createElement("small");
+      klein.textContent = d.wo;
+      el.eiStand.appendChild(klein);
     }
     el.eiStand.hidden = false;
     // Pfeil am Bildschirmrand (Ei nicht im Blick)
@@ -577,7 +594,8 @@ export function erzeugeOberflaeche() {
       el.tankFill.style.width = Math.round(vorrat * 100) + "%";
     }
     if (zeigeFps && fps !== undefined) {
-      el.fps.textContent = `${Math.round(fps)} B/s · ${dt.toFixed(1)} ms`;
+      const neu = `${Math.round(fps)} B/s` + (fpsZusatz ? ` · ${fpsZusatz}` : "");
+      if (neu !== fpsText) { fpsText = neu; el.fps.textContent = neu; }
     }
   }
 
@@ -631,7 +649,7 @@ export function erzeugeOberflaeche() {
   }
 
   return {
-    zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis,
+    zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis, setzeFpsAnzeige, setzeFpsZusatz,
     zeigeSchalterFlugzeug, zeigeSchalterZielhilfe, zeigeArtModus,
     zeigeRundenZeit, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
     zeigeKatapult, zeigeKatapultZiel, zeigeKatapultPlatz, zeigeTornado, zeigeTdmStand,

@@ -11,6 +11,15 @@
 // nächste Strahl-Quelle in der Nähe des Hauses zum Ereigniszeitpunkt.
 
 const STUNKE_MINDEST_PROZENT = 20;   // darunter gewinnt Feuer sofort (nur Stadtmodus)
+// Claude 12.12. (Alex fragte nach der Balance je Rundenlänge): der Stadtzustand schwankt im Lauf einer Runde stark
+// (±17 Prozentpunkte). In langen Runden fällt er deshalb irgendwann fast sicher einmal unter 20 % – bei 30 Minuten
+// endete jede zweite Runde vorzeitig für Feuer (24 aufgezeichnete Runden: Wasser 38 % mit, 67 % ohne Sofort-Regel).
+// Darum sinkt die Sofort-Grenze ab 15 Minuten: 20 min → 18 %, 30 min → 14 % (gemessen 54 % Wasser).
+// Bis 15 Minuten bleibt es bei 20 % (dort ändert die Regel das Ergebnis nicht messbar: 50 / 62 / 42 %).
+export function sofortGrenze(dauerSek) {
+  return dauerSek <= 900 ? STUNKE_MINDEST_PROZENT
+    : Math.max(14, Math.round(STUNKE_MINDEST_PROZENT - (dauerSek - 900) / 150));
+}
 const SIEG_GRENZE_ENDE = 50;         // am Rundenende: ab hier Wasser, darunter Feuer
 const TDM_ZIEL_STANDARD = 20;        // Abschüsse fürs Team (Etappe 5e)
 const TDM_DAUER = 600;               // 10 min (eigene Auswahl nicht nötig)
@@ -21,6 +30,10 @@ const TDM_VERLAENGERUNG = 120;       // s: Verlängerung bei Gleichstand, der n�
 const EI_ZIEL_STANDARD = 3;          // gewonnene Runden (1–9 einstellbar)
 const EI_PUNKTE = 50;                // abgeliefertes Ei
 const EI_STADT_FAKTOR = 0.6;         // Stadt-Punkte: bis zu 60 (Prozent × 0,6)
+// Claude 12.12.: ein Ei-Match endete nie, wenn niemand ablieferte – jetzt höchstens 2 × Ziel + 1 Runden
+// (danach gewinnt, wer mehr Runden hat; Gleichstand = unentschieden) und höchstens 60 s Verlängerung je Runde
+const EI_VERLAENGERUNG = 60;         // s: so lange läuft die Runde weiter, wenn das Ei bei Zeitablauf getragen wird
+const eiMaxRunden = (ziel) => ziel * 2 + 1;
 
 export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
   let runde = null;    // {modus, art, schwierigkeit, dauer, ohneSpieler,
@@ -130,6 +143,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       modus: ei ? "ei" : tdm ? "tdm" : "stadt", art, schwierigkeit,
       dauer: dauer !== undefined ? dauer : (tdm ? TDM_DAUER : 300),
       ohneSpieler: !!ohneSpieler,
+      sofort: sofortGrenze(dauer !== undefined ? dauer : (tdm ? TDM_DAUER : 300)),   // Stadtmodus: darunter gewinnt Feuer sofort
       zeitRest: 0, ergebnis: null, laeuft: true,
       verlaengerung: null,   // null = keine; TDM: Restsekunden, Ei: 0 (läuft, solange das Ei getragen wird)
       tdm: tdm ? {
@@ -241,9 +255,11 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
     runde.laeuft = false;
     runde.ergebnis = ergebnis;
     runde.stadtProzentEnde = prozent;
-    const matchVorbei = e.rundenSiege.wasser >= e.ziel || e.rundenSiege.feuer >= e.ziel;
+    const letzteRunde = e.rundeNr >= eiMaxRunden(e.ziel);
+    const matchVorbei = e.rundenSiege.wasser >= e.ziel || e.rundenSiege.feuer >= e.ziel || letzteRunde;
     if (matchVorbei) {
-      beenden(e.rundenSiege.wasser >= e.ziel ? "wasser" : "feuer");
+      beenden(e.rundenSiege.wasser > e.rundenSiege.feuer ? "wasser"
+        : e.rundenSiege.feuer > e.rundenSiege.wasser ? "feuer" : "unentschieden");
     } else {
       // Kurzer Zwischenbildschirm mit Rundenstand
       callbacks.zeigeRundenende(details());
@@ -308,12 +324,15 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
         ...runde.ei.letzteRunde,
         punkte: { ...runde.ei.letzteRunde.punkte },
       } : null,
+      maxRunden: eiMaxRunden(runde.ei.ziel),
       matchVorbei: runde.ei.rundenSiege.wasser >= runde.ei.ziel ||
-        runde.ei.rundenSiege.feuer >= runde.ei.ziel,
+        runde.ei.rundenSiege.feuer >= runde.ei.ziel ||
+        (!runde.laeuft && runde.ei.rundeNr >= eiMaxRunden(runde.ei.ziel)),
     } : null;
+    // Claude 12.12.: der Satz hängt am Ergebnis, nicht am Team des Spielers (als Feuer stand bei einem
+    // Feuer-Sieg „Die Stadt ist gerettet!“ über dem Endbildschirm)
     let text = runde && runde.ergebnis
-      ? ((spielerTeamArt === "wasser") === (runde.ergebnis === "wasser")
-          ? "Die Stadt ist gerettet!" : "Die Stadt ist gefallen!")
+      ? (runde.ergebnis === "wasser" ? "Die Stadt ist gerettet!" : "Die Stadt ist gefallen!")
       : "";
     if (tdm && runde.ergebnis) {
       const stand = `${tdm.teamAbschuesse.wasser} : ${tdm.teamAbschuesse.feuer}`;
@@ -329,7 +348,8 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
         : "Niemand hat das Ei abgeliefert – unentschieden.";
       if (ei.matchVorbei) {
         text = `${ei.rundenSiege.wasser} : ${ei.rundenSiege.feuer} Runden (Ziel ${ei.ziel}) – ` +
-          `${runde.ergebnis === "wasser" ? "Wasser" : "Feuer"} gewinnt das Spiel!`;
+          (runde.ergebnis === "unentschieden" ? "unentschieden!"
+            : `${runde.ergebnis === "wasser" ? "Wasser" : "Feuer"} gewinnt das Spiel!`);
       } else {
         text = `${punkteText} · ${eiText} · Match: 💧 ${ei.rundenSiege.wasser} : ${ei.rundenSiege.feuer} 🔥 (Ziel ${ei.ziel})`;
       }
@@ -337,6 +357,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
     return {
       ergebnis: runde ? runde.ergebnis : null,
       stadtProzent: prozent,
+      sofortGrenze: runde ? runde.sofort : STUNKE_MINDEST_PROZENT,
       zeitRest: runde ? Math.max(0, Math.round(runde.zeitRest)) : 0,
       art: spielerTeamArt,
       sieg: !!(runde && !runde.laeuft && runde.ergebnis) && sieg,
@@ -383,13 +404,14 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
             runde.verlaengerung = 0;
             if (callbacks.hinweis) callbacks.hinweis("Verlängerung – das Ei ist unterwegs!");
           }
-          return;
+          runde.verlaengerung += dt;
+          if (runde.verlaengerung < EI_VERLAENGERUNG) return;   // danach endet die Runde unentschieden
         }
         beendeEiRunde(null);
       }
       return;
     }
-    if (prozent < STUNKE_MINDEST_PROZENT) { beenden("feuer"); return; }
+    if (prozent < runde.sofort) { beenden("feuer"); return; }
     if (runde.zeitRest <= 0) {
       runde.zeitRest = 0;
       beenden(prozent >= SIEG_GRENZE_ENDE ? "wasser" : "feuer");
@@ -445,16 +467,17 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
         stadtZaehlt: runde.tdm.stadtZaehlt, stadtBonus: { ...runde.tdm.stadtBonus },
       } : null,
       runde: {
+        modus: runde ? runde.modus : "stadt",
         laeuft: !!(runde && runde.laeuft),
         zeitRest: runde ? Math.max(0, Math.round(runde.zeitRest)) : 0,
         dauer: runde ? runde.dauer : 300,
         stadtProzent: stadt.zustandsUebersicht().zustandProzent,
         ergebnis: runde ? runde.ergebnis : null,
         regel: runde && runde.ei
-          ? `Goldenes Ei: wer das Ei im eigenen Nest abliefert, gewinnt die Runde; Runde ${runde.ei.rundeNr}, Ziel ${runde.ei.ziel}`
+          ? `Goldenes Ei: wer das Ei im eigenen Nest abliefert, gewinnt die Runde; Runde ${runde.ei.rundeNr} von höchstens ${eiMaxRunden(runde.ei.ziel)}, Ziel ${runde.ei.ziel}`
           : runde && runde.tdm
           ? `Team-Death-Match: ${runde.tdm.ziel} Abschüsse (oder nach 10 min mehr Abschüsse; bei Gleichstand Verlängerung)`
-          : "Unter 20 % sofort Feuer, sonst am Ende ab 50 % Wasser",
+          : `Unter ${runde ? runde.sofort : STUNKE_MINDEST_PROZENT} % sofort Feuer, sonst am Ende ab 50 % Wasser`,
       },
     };
   }

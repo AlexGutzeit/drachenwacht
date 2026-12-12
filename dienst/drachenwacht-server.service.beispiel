@@ -6,16 +6,46 @@ Wants=network-online.target
 [Service]
 # Ein Worker je Raum (~200–300 MB), höchstens DW_MAX_RAEUME Räume
 Environment=PORT=8790 HOST=127.0.0.1 NODE_ENV=production DW_MAX_RAEUME=2
+# Hinter dem eigenen Reverse-Proxy: echte Besucheradresse, nur die eigene Seite darf verbinden, Grenzen je Adresse
+Environment=DW_PROXY=1 DW_ORIGINS=https://spiele.example.org DW_VERSION_PFLICHT=1
+Environment=DW_MAX_VERBINDUNGEN=150 DW_MAX_PRO_ADRESSE=10 DW_RAEUME_PRO_ADRESSE=1
 WorkingDirectory=/opt/drachenwacht/server
 ExecStart=/usr/bin/node /opt/drachenwacht/server/spielserver.mjs
 DynamicUser=yes
 MemoryMax=700M
+CPUQuota=180%
+TasksMax=96
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+# Der Dienst braucht kein Netz außer dem Reverse-Proxy auf demselben Rechner
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# wichtig: verbotene Aufrufe liefern einen Fehler, statt Node zu beenden (Node probiert u. a. io_uring)
+SystemCallErrorNumber=EPERM
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

@@ -14,7 +14,7 @@ lässt herein. `beitreten{code}` entfällt.
 
 | t | Felder | Bedeutung |
 |---|---|---|
-| `erstelle` | `name` (1–16 Zeichen, ohne Steuerzeichen) | Raum eröffnen; Absender wird Raummaster |
+| `erstelle` | `name` (1–16 Zeichen, ohne Steuer-/unsichtbare Zeichen und ohne `< > & " '`; nicht „Raum“), optional `v` (Version aus `spiel/js/version.js`) | Raum eröffnen; Absender wird Raummaster |
 | `liste` | – | Raumliste anfordern (Client öffnet „Mit Freunden“) |
 | `anfragen` | `raum` (interne Id), `name` | Anfrage beim Raummaster stellen (nur aus dem Menü, nicht aus einem Raum; höchstens 10 offene Anfragen je Raum, ein Spieler höchstens eine) |
 | `anfrageZurueck` | – | eigene offene Anfrage zurücknehmen |
@@ -72,7 +72,7 @@ erfahren `anfrage{…, zustand:"aufgeloest"}`.
   Raum während der Runde leer → `DW_LEERZEIT_RUNDE` s (120) warten, dann zu.
 
 ### `zustand.daten` (kompakt, 20×/s; kurze Feldnamen sparen Daten)
-- `drachen`: je Drache `{i, a (0=wasser/1=feuer), t (Team), p:[x,y,z], y (yaw), pi (pitch), r (roll), te (Tempo), ph (Phase: n=fest/nest, f=flug, s=sturz, t=todt, w=wartet, p=geparkt), g (Gesundheit), sp (spuckt)}`
+- `drachen`: je Drache `{i, a (0=wasser/1=feuer), t (Team), p:[x,y,z], y (yaw), pi (pitch), r (roll), te (Tempo), ph (Phase: n=fest/nest, f=flug, s=sturz, t=todt, w=wartet, p=geparkt), g (Gesundheit), sp (spuckt), v ([Tank, Glut] 0..1 – nur bei Spielerdrachen; der Client übernimmt den eigenen Wert in seine Anzeige)}`
 - `haeuser`: nur **geänderte** Häuser (`{i, z (zustand), f (Feuer), g (Gesundheit), a (Aufbau)}`);
   `hv: 1` → Liste enthält ALLE Häuser (alle ~2 s)
 - `tornados`, `katapult` (`{b, l, s, x, y, z, f}`; `f` = fliegende Feuerbälle
@@ -106,3 +106,17 @@ Test-Rundenlängen `dauerMin` 0.25/0.5/1).
 Der Server schickt jeder Verbindung alle `DW_HERZSCHLAG_MS` (Standard 15 000) ein WebSocket-Ping; Browser antworten
 selbst. Bleiben zwei Antworten aus, trennt der Server die Verbindung (wie ein Verbindungsabbruch: im Raum → Platz frei,
 in der Runde → Heimflug + Bot; im wartenden Raum bleibt der Spieler 90 s als „weg“ (`z: "weg"`) und kann mit `zurueckInRaum` zurück). So belegen tote Verbindungen (Handy weg, Netzwechsel) keinen Platz.
+
+
+## Grenzen und Schutz (Claude 12.12.2026)
+
+- Namen (Spieler und Raum): ohne `< > & " ' \`` und Rückstrich, ohne Steuer- und unsichtbare Zeichen; Spielernamen
+  nicht „Raum“, „Server“, „System“, „Du“. Gleiche Namen im Raum bekommen eine Nummer („Alex 2“).
+- `erstelle`/`anfragen` dürfen `v` (Version) mitschicken; passt sie nicht, antwortet der Server mit
+  `fehler{text, neuladen:true}`. `raeume{…, v}` nennt die Version des Servers.
+- `entfernt{grund:"leerlauf"}`: der Raum wurde geschlossen, weil sich `DW_RAUM_LEERLAUF` s nichts getan hat.
+- Rundenende ohne verbundene Spieler schließt den Raum.
+- Weitere Umgebungsvariablen: `DW_MAX_VERBINDUNGEN` (300), `DW_MAX_PRO_ADRESSE` (40), `DW_RAEUME_PRO_ADRESSE`
+  (= `DW_MAX_RAEUME`), `DW_RAUM_LEERLAUF` (1800 s), `DW_PROXY=1` (Adresse aus `X-Forwarded-For`),
+  `DW_ORIGINS` (erlaubte Herkunft, kommagetrennt), `DW_VERSION_PFLICHT=1`.
+- `lage`: die Position wird zusätzlich auf den Boden angehoben (nie unter dem Gelände).

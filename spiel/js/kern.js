@@ -104,8 +104,9 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   tornadoSys.setzeLavaspalte(quellenSys.lavaspaltePos, quellenSys.feldAbstand);
   let tornadosKugeln = [];
   strahlen.setzeTornados(() => tornadosKugeln);
-  strahlen.setzeTornadoTrefferCb((art, menge, x, y, z) => {
-    tornadoSys.trefferAuf(art, menge, [x, y, z]);
+  strahlen.setzeTornadoTrefferCb((tornadoArt, strahlArt, menge, x, y, z) => {
+    // Netz-Client: nur der Server verändert Tornados
+    if (!netzModus) tornadoSys.trefferAuf(tornadoArt, strahlArt, menge, [x, y, z]);
   });
 
   // Etappe 5a: Katapult der Feuerseite
@@ -167,6 +168,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         const d = spieler;
         if (!d) continue;
         d.gesundheit = s.g;
+        // Tank/Glut: der Server rechnet (Dampf, Brunnen, Glut saugen) – die eigene Anzeige folgt ihm
+        if (Array.isArray(s.v)) strahlen.setzeVorrat(d.id, { tank: +s.v[0] || 0, glut: +s.v[1] || 0 });
         // Etappe 6c: nach dem Wiederverbinden den eigenen Drache einmal an
         // Ort und Stelle setzen (gleiche Welt durch den Seed, keine Sprünge)
         if (einmalNetzLage && (s.ph === "f" || s.ph === "s")) {
@@ -659,6 +662,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           phase: d.phase,
           gesundheit: Math.round(d.gesundheit),
           spuckt: !!(d.letzteEingabe && d.letzteEingabe.spucken),
+          // Claude 12.12.: Vorrat der Spielerdrachen mitschicken (Anzeige am Client = Stand am Server)
+          ...(d.steuerung === "fern" ? { vorrat: (() => { const v = strahlen.vorrat(d.id); return [+v.tank.toFixed(2), +v.glut.toFixed(2)]; })() } : {}),
         };
       }),
       haeuser: brennen.haeuserDaten().map(h => ({

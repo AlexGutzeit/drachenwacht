@@ -27,6 +27,7 @@ const FEUERBALL_DAUER = 3;        // s Flugzeit im hohen Bogen
 const FEUERBALL_HOEHE = 130;      // m Scheitel über der Start-Ziel-Linie
 // Etappe 5g: Feuerball abfangen – ein Wasserdrache, der den Ball berührt,
 // löscht ihn (große Dampfwolke, kein Einschlag) und stirbt selbst
+const ZIELMODUS_MAX = 25;          // s: so lange darf ein Spieler den Zielmodus besetzen (Claude 12.12.)
 const ABFANG_EXTRA = 2.0;         // m über der Drachen-Trefferkugel (Ball ~1,2 m)
 
 export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehlen, verwaltung }) {
@@ -77,6 +78,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   let schuesse = 0;
   let ziel = new THREE.Vector3(0, 0, 0);   // aktueller Zielpunkt
   let benutzer = null;              // Drache im Zielmodus (Spieler oder KI)
+  let zielSeit = 0;                 // s seit dem Öffnen des Zielmodus
   let abbrechenCb = null;           // (d) => void, wenn der Modus verlassen wird
   const fluege = [];                // fliegende Feuerbälle
   let armZeit = -1;                 // Arm-Animation (>= 0 = läuft)
@@ -259,6 +261,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   function oeffneZielmodus(d) {
     if (benutzer || !bereit) return false;
     benutzer = d;
+    zielSeit = 0;
     // Parken: Position fest, keine Physik (Phase "geparkt" in drachen.js)
     verwaltung.parkiere(d, pos);
     kreis.visible = true;
@@ -312,6 +315,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       benutzer = null;
       kreis.visible = false;
     }
+    zielmodusFrist(dt);
     // Nachladen
     if (!bereit) {
       ladung = Math.min(1, ladung + dt / ladezeit);
@@ -412,7 +416,19 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   }
 
   /** Netz-Client-Schritt: Bälle weiterlaufen lassen + Schweif zeichnen. */
+  /** Claude 12.12.: ein Spieler darf das geladene Katapult nicht beliebig lange besetzen (die anderen kamen
+   *  nicht mehr dran) – nach ZIELMODUS_MAX hebt er von selbst wieder ab. Läuft am Server und am Client. */
+  function zielmodusFrist(dt) {
+    if (!benutzer || benutzer.steuerung === "ki") return;
+    zielSeit += dt;
+    if (zielSeit < ZIELMODUS_MAX) return;
+    const d = benutzer;
+    verlasseZielmodus();
+    d.abhebenZeit = 0;                // drachen.js hebt ihn im nächsten Schritt vom Platz ab
+  }
+
   function aktualisiereNetz(dt) {
+    zielmodusFrist(dt);
     for (const e of netzBaelle.values()) {
       // t folgt dem Server, läuft aber lokal mit (gleichmäßig, keine Sprünge)
       if (e.zeitT > e.t) e.t = Math.min(e.zeitT, e.t + dt / FEUERBALL_DAUER);

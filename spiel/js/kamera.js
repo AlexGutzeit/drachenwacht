@@ -15,6 +15,7 @@ export function erzeugeKamera({ kamera, hohen }) {
   let init = false;
   let weich = true;          // Spielstart: von der Startansicht aus weich hinter den Drachen schwenken (kein Sprung)
   const basisFov = 60;
+  let spuckHub = 0;          // 0..1: beim Spucken steigt die Kamera etwas (Claude 12.12.)
 
   /**
    * @param {number} dt
@@ -35,7 +36,10 @@ export function erzeugeKamera({ kamera, hohen }) {
     // Im Looping etwas näher und weniger über dem Drachen, damit die Kamera
     // weich MIT dem Kreis swingschlägt statt weiter draußen zu hängen.
     kameraPos.copy(pos).addScaledVector(richtung, -27 + 7 * loop);
-    kameraPos.y += (7.5 + Math.max(0, zustand.pitch) * 3) * (1 - loop) + 2.5 * loop;
+    // Beim Spucken etwas höher: aus der Sicht genau von hinten lag der Strahl in Blickrichtung hinter Kopf und
+    // Flügeln und war kaum zu sehen – von weiter oben sieht man ihn in seiner Länge bis zum Auftreffen
+    spuckHub += ((zustand.spuckt ? 1 : 0) - spuckHub) * Math.min(1, dt * 3);
+    kameraPos.y += (7.5 + Math.max(0, zustand.pitch) * 3 + 4.5 * spuckHub) * (1 - loop) + 2.5 * loop;
     // Im Nest: hinter dem Drachen wäre Fels → von vorn-seitlich außerhalb der Höhle auf den Drachen schauen.
     // Beim Abheben gleitet die Kamera per lerp weich zurück hinter ihn.
     const imNest = zustand.nestYaw !== null && zustand.nestYaw !== undefined;

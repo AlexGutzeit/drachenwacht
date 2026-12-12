@@ -25,6 +25,9 @@ export function erzeugeNetz() {
     /** Verbindet auf; liefert die WS-Instanz (Promise). */
     verbinde(url) {
       return new Promise((resolve, reject) => {
+        // Claude 12.12.: eine alte Verbindung nicht offen liegen lassen (Wiederverbinden baute sonst jedes Mal
+        // eine weitere auf; ihre Ereignisse werden abgehängt, damit ihr „close“ nichts mehr auslöst)
+        if (ws) { const alt = ws; alt.onopen = alt.onerror = alt.onmessage = alt.onclose = null; try { alt.close(); } catch {} }
         try { ws = new WebSocket(url); } catch (e) { reject(e); return; }
         ws.onopen = () => resolve(ws);
         ws.onerror = () => reject(new Error("Verbindung fehlgeschlagen"));
@@ -45,10 +48,17 @@ export function erzeugeNetz() {
   };
 }
 
+/** Läuft die Seite auf dem eigenen Rechner (Entwicklung/Tests)? */
+export function istLokal() {
+  return ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
+}
+
 /** Standard-Server-Adresse aus der Seiten-URL (?server= überschreibt). */
 export function serverUrl() {
+  // Claude 12.12.: ?server= nur beim lokalen Testen – online ließ sich die Seite sonst per Link an einen
+  // fremden Spielserver hängen (der dann Namen/Wertung/Chat liefert)
   const param = new URLSearchParams(location.search).get("server");
-  if (param) return param;
+  if (param && istLokal()) return param;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const pfad = location.pathname.replace(/\/[^/]*$/, "/");   // Verzeichnis der Seite
   return `${proto}//${location.host}${pfad}ws`;

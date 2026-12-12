@@ -4,7 +4,8 @@
 // Gleicher Stil wie das Einstellungsmenü (Liste statt Raster), auf dem Handy
 // quer UND hoch bedienbar. Der Netzwerk-Teil liegt in netz.js; diese Datei ist
 // nur Oberfläche + Raum-Logik.
-import { serverUrl, vergissWieder } from "./netz.js";
+import { serverUrl, vergissWieder, istLokal } from "./netz.js";
+import { VERSION } from "./version.js";
 //
 // Rückwärts an main.js: beiLos(n), beiEreignis(e), beiZustand(daten),
 // beiVerbindungVerloren().
@@ -80,6 +81,16 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     elFehler.hidden = !text;
   }
 
+  /** Seite und Server haben verschiedene Stände: Hinweis + Knopf „Neu laden“ in der Fehlerzeile. */
+  function zeigeNeuladen() {
+    zeigeFehler("Es gibt eine neue Spielversion – bitte die Seite neu laden. ");
+    if (elFehler.querySelector("button")) return;
+    const b = document.createElement("button");
+    b.id = "ms-neuladen"; b.textContent = "Neu laden";
+    b.addEventListener("click", () => location.reload());
+    elFehler.appendChild(b);
+  }
+
   function zeige(welcher) {
     // Claude 10.12.: Raum/Raumliste schließen den Endbildschirm (er schien sonst dahinter durch, auch nach „Entfernen“)
     if (welcher === "mehrspieler" || welcher === "raum") {
@@ -146,7 +157,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   });
   document.getElementById("ms-erstellen").addEventListener("click", async () => {
     const n = name(); if (!n) return;
-    await verbindeUndSende({ t: "erstelle", name: n });
+    await verbindeUndSende({ t: "erstelle", name: n, v: VERSION });
   });
 
   /** Raumliste zeichnen: Name, Spielerzahl/12, Modus + „Anfragen". */
@@ -174,7 +185,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
       reihe.className = "ms-knopf-reihe";
       reihe.appendChild(knopf("Anfragen", false, async () => {
         const n = name(); if (!n) return;
-        await verbindeUndSende({ t: "anfragen", raum: r.id, name: n });
+        await verbindeUndSende({ t: "anfragen", raum: r.id, name: n, v: VERSION });
       }));
       zeile.appendChild(reihe);
       elRaeume.appendChild(zeile);
@@ -335,7 +346,14 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && rueckkehrTimer) { clearTimeout(rueckkehrTimer); rueckkehrTimer = setTimeout(versucheRueckkehr, 100); }
   });
-  elStart.addEventListener("click", () => netz.sende({ t: "start" }));
+  // Claude 12.12.: „Los!“ während die Verbindung gerade neu aufgebaut wird (App-Wechsel am Handy) ging lautlos
+  // verloren – der Wunsch wird gemerkt und gesendet, sobald der Raum wieder da ist
+  let startWunsch = 0;
+  elStart.addEventListener("click", () => {
+    if (netz.istVerbunden()) { netz.sende({ t: "start" }); return; }
+    startWunsch = Date.now();
+    rueckkehrHinweis("Verbindung unterbrochen – die Runde startet, sobald sie wieder steht …");
+  });
 
   /** Einstellungen-Zeile: Text links, Wahl-Knöpfe rechts (Raummaster klickt). */
   function einstellungsZeile(text, kleinText, wahl, aktivWert, werte) {
@@ -541,7 +559,13 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   // ------------------------------------------------------------ Nachrichten
   netz.beiNachricht((n) => {
     switch (n.t) {
-      case "raeume": raumListe = n.liste || []; if (!elRaum.hidden) return; zeigeRaeumeListe(); break;
+      case "raeume":
+        raumListe = n.liste || [];
+        // Claude 12.12.: der Server läuft schon mit einem neueren Stand (offener Tab von vor dem Update)
+        if (n.v && n.v !== VERSION) zeigeNeuladen();
+        if (!elRaum.hidden) return;
+        zeigeRaeumeListe();
+        break;
       case "anfrage":
         if (n.zustand === "abgelehnt") {
           zeigeWarte(null);
@@ -558,9 +582,15 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         // Raummaster hat uns entfernt
         zeige(null);
         zeige("mehrspieler");
-        zeigeFehler("Der Raummaster hat dich aus dem Raum entfernt.");
+        raumDaten = null; raumSchluessel = null; stoppeRueckkehr();
+        zeigeFehler(n.grund === "leerlauf" ? "Der Raum wurde geschlossen – es hat sich zu lange nichts getan."
+          : "Der Raummaster hat dich aus dem Raum entfernt.");
         break;
-      case "raum": stoppeRueckkehr(); zeigeRaum(n); break;
+      case "raum":
+        stoppeRueckkehr(); zeigeRaum(n);
+        if (startWunsch && Date.now() - startWunsch < 20000 && raummaster() && n.zustand === "wartet") netz.sende({ t: "start" });
+        startWunsch = 0;
+        break;
       case "raumSchluessel": raumSchluessel = n.schluessel; break;
       case "raumWeg":
         // Claude 11.12.: Rückkehr nicht mehr möglich (Raum zu, Frist vorbei, Runde läuft schon)
@@ -575,6 +605,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         break;
       case "fehler":
         if (/Schlüssel/.test(n.text || "")) vergissWieder();   // Etappe 6c: Schlüssel abgelaufen
+        if (n.neuladen) { zeigeNeuladen(); break; }
         zeigeFehler(n.text);
         break;
       case "los":
@@ -606,12 +637,12 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   });
 
   // ------------------------------------------------------------ Test-/Debug-Haken
-  window.__ms = {
+  const pruefHaken = {
     oeffne: () => zeige("mehrspieler"),
     name: (n) => { elName.value = n; localStorage.setItem("dwName", n); },
     erstelle: (n) => { elName.value = n; document.getElementById("ms-erstellen").click(); },
     // Etappe 6b4: Anfrage statt Code
-    frageAn: async (raumId, n) => { elName.value = n; await verbindeUndSende({ t: "anfragen", raum: raumId, name: n.trim().slice(0, 16) }); },
+    frageAn: async (raumId, n) => { elName.value = n; await verbindeUndSende({ t: "anfragen", raum: raumId, name: n.trim().slice(0, 16), v: VERSION }); },
     anfrageZurueck: () => netz.sende({ t: "anfrageZurueck" }),
     annehmen: (id) => netz.sende({ t: "annehmen", spieler: id }),
     ablehnen: (id) => netz.sende({ t: "ablehnen", spieler: id }),
@@ -633,5 +664,9 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     letzteWertungZeigen: () => elWertungKnopf.click(),
   };
 
-  return { zeige, hatRaum: () => !!raumDaten };
+  if (istLokal() || new URLSearchParams(location.search).has("debug")) window.__ms = pruefHaken;
+
+  // Claude 12.12.: zurueckInDenRaum gehört zur Schnittstelle – main.js ruft es beim Knopf „Zurück in den Raum“
+  // (vorher gab es die Funktion nur am Prüf-Haken window.__ms; der Knopf selbst lief ins Leere)
+  return { zeige, hatRaum: () => !!raumDaten, zurueckInDenRaum: pruefHaken.zurueckInDenRaum };
 }

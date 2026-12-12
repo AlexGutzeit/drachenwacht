@@ -452,11 +452,12 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   }
 
   function setzeQualitaet(stufe) {
-    // stufe 0 (niedrig) … 2 (hoch): Original-/LOD1-Bäume nur näher an der Kamera
-    const st = Math.max(0, Math.min(2, stufe));
-    if (!leicht) setzeBaumWeite([[90, 220], [120, 250], [150, 280]][st]);
+    // stufe 0 (niedrig) … 2 (hoch) … 3 (sehr hoch, Alex 12.12.: für starke Rechner): Original-/LOD1-Bäume nur
+    // näher an der Kamera bzw. bei 3 deutlich weiter hinaus
+    const st = Math.max(0, Math.min(3, stufe));
+    if (!leicht) setzeBaumWeite([[90, 220], [120, 250], [150, 280], [240, 430]][st]);
     // Bewuchs: Raster bleibt fest (sonst springen alle Büschel); niedrige Stufen dünnen nur aus
-    const df = [0.6, 0.8, 1][st];
+    const df = [0.6, 0.8, 1, 1][st];
     if (df !== dichteFaktor) { dichteFaktor = df; for (const r of RINGE) r.mitte = null; }
   }
 

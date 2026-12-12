@@ -52,7 +52,8 @@ const KRAFT_SINKEN_DANACH = 0.06;   // Kraft/s, nachdem er die Stadt wieder verl
 const STADT_RADIUS_TORNADO = 160;   // m um den Markt (Mauer 145 m + Rand)
 const SOG = 1.8;                    // × Radius: Häuser bis dahin werden (abnehmend) erfasst – sonst streift er auf der
                                     // Hauptgasse zum Markt kaum Häuser (Messung 10.12.: nur 5 im ganzen Weg)
-const KRAFT_PRO_MENGE = 0.35;      // Kraft je Wirkmengeneinheit Strahl (±)
+const KRAFT_PRO_MENGE = 0.08;      // Kraft je Wirkmengeneinheit Strahl (±). Claude 12.12.: 0,35 → 0,08 – seit die echte Wirkmenge
+                                   // zählt (voller Strahl ≈ 1/s), braucht EIN Gegner ~12 s Dauerstrahl für einen vollen Tornado
 const KRAFT_MAX = 1;
 const LEBEN_MIN = 15;              // s: bleibt auch bei Kraft 0 klein
 const LEBEN_MAX = 180;             // s: Zerfall danach immer
@@ -291,12 +292,13 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     return grund;
   }
 
-  /** Strahl-Treffer auf einen Tornado (strahlen.js: art, menge = Trefferdauer,
-   *  pos). Eigenes Element stärkt, gegnerisches schwächt + lenkt ab. */
-  function trefferAuf(art, menge, pos) {
-    const t = aktive.get(art);
+  /** Strahl-Treffer auf den Tornado der Art tornadoArt (strahlen.js: Art des Strahls, getroffene Wirkmenge, pos).
+   *  Eigenes Element stärkt, gegnerisches schwächt + lenkt ab. Claude 12.12.: bis dahin kannte die Funktion nur
+   *  EINE Art – der Schwäch-Zweig war nie erreichbar, gegnerische Strahlen stärkten den Tornado. */
+  function trefferAuf(tornadoArt, strahlArt, menge, pos) {
+    const t = aktive.get(tornadoArt);
     if (!t) return;
-    if (art === t.art) {
+    if (strahlArt === t.art) {
       t.kraft = Math.min(KRAFT_MAX, t.kraft + KRAFT_PRO_MENGE * (menge || 0));
     } else {
       t.kraft = Math.max(0, t.kraft - KRAFT_PRO_MENGE * (menge || 0));

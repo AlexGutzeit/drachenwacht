@@ -12,6 +12,7 @@ import { baueRuine } from "./ruine.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
 // Tor und Wachturm aus „KayKit Medieval Builder Pack“ (CC0, modelle/kaykit/LICENSE-kaykit.txt)
+import { baueStadtZierde } from "./stadt-zierde.js";
 const kaykitLader = new GLTFLoader();
 const [TOR_VORLAGE, TURM_VORLAGE] = await Promise.all(["wall_gate", "watchtower"].map(n =>
   kaykitLader.loadAsync(new URL(`../modelle/kaykit/${n}.gltf.glb`, import.meta.url).href)));
@@ -767,6 +768,9 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
       setzeHausBild(h);
     }
   }
+
+  // Claude 12.12.: Zierwerk (Marktstände, Gärten, Fässer, Karren) – nur Optik, eigener Zufall
+  baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRadius: MAUER_RADIUS });
 
   return { haeuser, gruppe, kollidiert, zustandsUebersicht, markt, brunnen,
     setzeHausBild, zuruecksetzen };

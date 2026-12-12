@@ -15,10 +15,11 @@ import { erzeugeLichterPool } from "./lichter.js";
 import { ladeEinstellungen, speichereEinstellungen } from "./einstellungen.js";
 import { installiereSpielTest } from "./test.js";
 import { erzeugeTon } from "./ton.js";   // Geräusche (Claude) – startet beim ersten Tipp
-import { erzeugeNetz, erzeugeInterpolation, serverUrl,
+import { erzeugeNetz, erzeugeInterpolation, serverUrl, istLokal,
   speichereWieder, laeseWieder, vergissWieder } from "./netz.js";              // Etappe 6b2 + 6c
 import { erzeugeMehrspielerMenue } from "./mehrspieler-menue.js";           // Etappe 6b2
 import { spur } from "./spur.js";      // Tornado-Spuren am Boden (Claude)
+import { installiereFehlerAnzeige, installiereVollbild, erzeugeWachhalter, erzeugeRadar } from "./komfort.js";
 import { setzeTornadoPartikel } from "./tornado-modell.js";
 if (new URLSearchParams(location.search).has("debug")) window.__spur = spur;
 
@@ -35,13 +36,21 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;   // dezenter Tonwert-Ausgleich
 renderer.toneMappingExposure = 1.06;
 spielfeld.appendChild(renderer.domElement);
+installiereFehlerAnzeige(renderer.domElement);   // Absturz/angehaltene Grafik melden statt stehen zu bleiben
 
 let basisPixelRatio = Math.min(window.devicePixelRatio, "ontouchstart" in window ? 1.5 : 2);
 let qualitätsStufe = 0; // 0 = voll, höher = runtergefahren
 
 function anwendenPixelRatio() {
   const stufen = [1, 0.8, 0.65, 0.5];
-  renderer.setPixelRatio(Math.max(0.75, basisPixelRatio * stufen[Math.min(qualitätsStufe, 3)]));
+  let pr = Math.max(0.75, basisPixelRatio * stufen[Math.max(0, Math.min(qualitätsStufe, 3))]);
+  if (qualitätsStufe < 0) {
+    // „Sehr hoch“ (Alex 12.12.): 1,5-fach feiner rechnen als der Bildschirm zeigt (glättet Kanten, Gras und ferne
+    // Bäume) – höchstens Faktor 3 und nie mehr als rund 8,3 Mio. Bildpunkte (4K), sonst kippt jede Grafikkarte
+    const deckel = Math.sqrt(8.3e6 / Math.max(1, window.innerWidth * window.innerHeight));
+    pr = Math.max(basisPixelRatio, Math.min(basisPixelRatio * 1.5, 3, deckel));
+  }
+  renderer.setPixelRatio(pr);
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
@@ -52,8 +61,7 @@ const kamera = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
 // Spielkern (Etappe 6a): alle Systeme, die die Welt verändern, und der
 // Simulationsschritt liegen in kern.js – diese Datei ist die
 // Darstellungs-/Bedienungs-Seite (Renderer, Kamera, Eingabe, HUD, Ton).
-const partikel0 = erzeugePartikelSystem({ szene });
-let partikel = partikel0;   // Etappe 6b2: wird beim Mehrspieler-Start neu erzeugt
+let partikel = erzeugePartikelSystem({ szene });   // Etappe 6b2: wird beim Mehrspieler-Start neu erzeugt
 setzeTornadoPartikel(partikel);
 
 let kern = erzeugeKern({ szene, partikel });    // Etappe 6b2: let – Mehrspieler baut einen NETZ-Kern
@@ -70,10 +78,8 @@ spur.setzeRauch((x, z, frische) => partikel.dampf.spawn({   // Rauch über der f
   r: 0.22, g: 0.21, b: 0.2, r1: 0.55, g1: 0.55, b1: 0.57, deckkraft: 0.3 * (0.4 + 0.6 * frische), fadeStart: 0.3, ohneKollision: true,
 }));
 
-const lichter0 = erzeugeLichterPool({ szene });
-let lichter = lichter0;
-const ton0 = erzeugeTon({ strahlen });
-let ton = ton0;
+let lichter = erzeugeLichterPool({ szene });
+const ton = erzeugeTon({ strahlen });   // EINE Instanz – neue Welten melden sich per ton.setzeStrahlen an
 // Etappe 5f: Goldenes Ei – Modell (Logik liegt im Kern)
 let eiModell = baueEi();
 szene.add(eiModell.gruppe);
@@ -98,9 +104,9 @@ const zielhilfe = erzeugeZielhilfe({
 
   const steuerung = erzeugeSteuerung({
     onPause: pausiereOderWeiter,
+    aufAbheben: () => katapultAbheben(),   // Gamepad-Knopf B
   });
-const kameraCtrl0 = erzeugeKamera({ kamera, hohen: welt.hohen });
-let kameraCtrl = kameraCtrl0;
+let kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen });
 const oberflaeche = erzeugeOberflaeche();
 
 // Einstellungen laden und an die Steuerung weitergeben
@@ -365,9 +371,30 @@ let netzSendeZaehler = 0;         // Testhilfe: gesendete "lage"-Nachrichten
 /** Beim „los“: alte Welt ausblenden, NETZ-Kern mit dem Seed des Servers.
  *  Der eigene Drache läuft lokal wie im Einzelspieler (gleiche Flugphysik,
  *  Steuerung, Kamera, HUD); alles andere übernimmt kern.uebernehme(). */
+/** Claude 12.12.: alte Welt wirklich freigeben (Grafikspeicher). Vorher blieb je Mehrspieler-Runde eine ganze
+ *  Welt liegen (~160 Geometrien, 14 Texturen, ~38 MB) – am Handy nach einigen Runden das Ende der Seite.
+ *  Geteilte Vorlagen (Modelle) lädt three.js bei der nächsten Benutzung von selbst wieder hoch. */
+function entsorgeWelt(wurzel) {
+  const erledigt = new Set();
+  const weg = (x) => { if (x && typeof x.dispose === "function" && !erledigt.has(x)) { erledigt.add(x); try { x.dispose(); } catch { /* egal */ } } };
+  wurzel.traverse((o) => {
+    weg(o.geometry);
+    for (const m of (Array.isArray(o.material) ? o.material : o.material ? [o.material] : [])) {
+      for (const k in m) { const v = m[k]; if (v && v.isTexture) weg(v); }
+      if (m.uniforms) for (const u of Object.values(m.uniforms)) { if (u && u.value && u.value.isTexture) weg(u.value); }
+      weg(m);
+    }
+    if (o.isSkinnedMesh && o.skeleton) weg(o.skeleton);
+    if (o.isLight && o.shadow && o.shadow.map) { weg(o.shadow.map); o.shadow.map = null; }
+    if (o.customDepthMaterial) weg(o.customDepthMaterial);
+  });
+}
+
 function starteNetzWelt(los) {
   stoppeWiederverbindung();
-  szene.clear();                       // Einzelspieler-Welt raus (bleibt im Speicher, wird nicht gezeichnet)
+  entsorgeWelt(szene);
+  szene.clear();                       // alte Welt raus
+  zielhilfe.haengeEin(szene);
   const gruppe = new THREE.Group();
   szene.add(gruppe);
   // Die Spielmodule fassen die Szene nur an, um Dinge hinzuzufügen/zu
@@ -387,7 +414,7 @@ function starteNetzWelt(los) {
   if (los.wieder) kern.setzeEinmalNetzLage(true);
   kern.beiEreignis(kernEreignisse);
   lichter = erzeugeLichterPool({ szene: szeneProxy });
-  ton = erzeugeTon({ strahlen });
+  ton.setzeStrahlen(strahlen);
   eiModell = baueEi();
   gruppe.add(eiModell.gruppe);
   eiSys.setzeModell(eiModell);
@@ -396,8 +423,8 @@ function starteNetzWelt(los) {
   if (window.__d) Object.assign(window.__d, { szene, welt, stadt, hoehlenSys, verwaltung,
     kampf, ki, partikel, strahlen, feuerSys, lichter, brennen, quellenSys, modus,
     tornadoSys, eiSys, katapultSys });
-  zielhilfe.verstecke();               // Zielhilfe bleibt im Netz-Modus aus
-  einstellungen.zielhilfe = false;     // (wird beim Neuladen wieder geladen)
+  zielhilfe.verstecke();               // (blendet sich im Flug nach der Einstellung wieder ein)
+  setzeStufe(qualitätsStufe);          // Claude 12.12.: die neue Welt bekommt die laufende Qualitätsstufe (kam sonst mit voller)
   netzLos = los;
   netzAktiv = true;
   modusGestartet = true;
@@ -895,7 +922,8 @@ function schleife(zeit) {
       const fz = imNest ? nestZustand : letzterFlugZustand;
       const fb = kampf.feedback();
       kameraCtrl.aktualisiere(Math.max(dtRahmen, 0.001),
-        { ...fz, erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5),
+        { ...fz, spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
+          erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
         spielerGruppe());
       // Etappe 5a: Katapult-Zielmodus – Kamera schräg von oben auf den Zielkreis
@@ -965,27 +993,69 @@ function schleife(zeit) {
 // ------------------------------------------------------------------
 // Automatische Qualitätsstufe: fällt die Bildrate 3 s unter 40,
 // erst Auflösung, dann Schattenqualität senken.
+// Claude 12.12.: (1) Handwahl in den Einstellungen (niedrig/mittel/hoch) schaltet die Automatik ab.
+// (2) Die Automatik prüft nach jedem Absenken, ob es überhaupt geholfen hat: bleibt die Bildrate gleich
+//     (Gerät deckelt z. B. im Stromsparmodus auf 30 Bilder/s), nimmt sie die Stufe zurück und hört auf –
+//     vorher rutschte so ein Gerät grundlos bis auf die niedrigste Stufe.
+// (3) Läuft es lange flüssig, versucht sie es eine Stufe höher – am Rechner bis „Sehr hoch“, am Handy bis „Hoch“.
+//     Fällt die Bildrate danach wieder unter 40, geht sie zurück und probiert es in dieser Sitzung nicht noch einmal.
 let fpsMessStart = performance.now();
-let unter40Seit = 0;
-function automatischeQualitaet(zeit, fps) {
-  if (fps < 40 && (zustand === "laeuft" || zustand === "netz")) {
-    unter40Seit += (zeit - fpsMessStart) / 1000;
-    fpsMessStart = zeit;
-    if (unter40Seit > 3) {
-      unter40Seit = 0;
-      if (qualitätsStufe < 3) {
-        qualitätsStufe++;
-        if (qualitätsStufe === 2) welt.setzeSchattenQualitaet(1024);
-        partikel.setzeQualitaet(qualitätsStufe);
-        welt.setzePflanzenQualitaet(2 - Math.min(2, qualitätsStufe));
-        anwendenPixelRatio();
-      }
-    }
-  } else {
-    unter40Seit = 0;
-    fpsMessStart = zeit;
-  }
+let unter40Seit = 0, ueber55Seit = 0;
+let autoAus = false;            // Automatik hat aufgegeben (Bildrate vom Gerät begrenzt)
+let autoPruefung = null;        // {bis, fpsVorher, stufeVorher} nach einem Absenken
+let autoObergrenze = -9;        // besser als diese Stufe wird es nicht mehr (zuletzt von hier abgesenkt)
+let startStufe = 0;
+let autoBeste = -1;             // beste Stufe, die die Automatik ausprobieren darf (Handy: 0)
+const STUFEN_NAME = { "-1": "Sehr hoch", 0: "Hoch", 1: "Mittel", 2: "Niedrig+", 3: "Niedrig" };
+function setzeStufe(n) {
+  qualitätsStufe = Math.max(-1, Math.min(3, n));
+  // Stufe −1 = „Sehr hoch“: Schatten 4096, Bäume/Büsche weiter hinaus im Detail, feinere Auflösung
+  welt.setzeSchattenQualitaet(qualitätsStufe >= 2 ? 1024 : qualitätsStufe < 0 ? 4096 : 2048);
+  partikel.setzeQualitaet(Math.max(0, qualitätsStufe));
+  welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
+  anwendenPixelRatio();
+  oberflaeche.setzeFpsZusatz(STUFEN_NAME[qualitätsStufe] + (einstellungen.qualitaet === "auto" ? " (auto)" : ""));
 }
+function automatischeQualitaet(zeit, fps) {
+  const dt = (zeit - fpsMessStart) / 1000;
+  fpsMessStart = zeit;
+  if (einstellungen.qualitaet !== "auto" || autoAus || !(zustand === "laeuft" || zustand === "netz") || eingefroren) {
+    unter40Seit = 0; ueber55Seit = 0; return;
+  }
+  if (autoPruefung && zeit > autoPruefung.bis) {
+    // hat das Absenken mindestens 12 % gebracht? sonst zurück und Ruhe geben
+    if (fps < autoPruefung.fpsVorher * 1.12) { setzeStufe(autoPruefung.stufeVorher); autoAus = true; }
+    autoPruefung = null; unter40Seit = 0; ueber55Seit = 0;
+    return;
+  }
+  if (autoPruefung) return;
+  if (fps > 0 && fps < 40) {
+    unter40Seit += dt; ueber55Seit = 0;
+    if (unter40Seit > 3 && qualitätsStufe < 3) {
+      unter40Seit = 0;
+      autoPruefung = { bis: zeit + 5000, fpsVorher: fps, stufeVorher: qualitätsStufe };
+      autoObergrenze = qualitätsStufe + 1;
+      setzeStufe(qualitätsStufe + 1);
+    }
+  } else if (fps > 55) {
+    ueber55Seit += dt; unter40Seit = 0;
+    if (ueber55Seit > 25 && qualitätsStufe > Math.max(autoBeste, autoObergrenze)) { ueber55Seit = 0; setzeStufe(qualitätsStufe - 1); }
+  } else { unter40Seit = 0; ueber55Seit = 0; }
+}
+/** Einstellung „Grafik“ anwenden (auto = Startstufe + Automatik). */
+function setzeQualitaetsWahl(wahl) {
+  einstellungen.qualitaet = ["auto", "niedrig", "mittel", "hoch", "ultra"].includes(wahl) ? wahl : "auto";
+  speichereEinstellungen(einstellungen);
+  autoAus = false; autoPruefung = null; autoObergrenze = -9; unter40Seit = 0; ueber55Seit = 0;
+  setzeStufe(einstellungen.qualitaet === "ultra" ? -1 : einstellungen.qualitaet === "hoch" ? 0 : einstellungen.qualitaet === "mittel" ? 1
+    : einstellungen.qualitaet === "niedrig" ? 3 : startStufe);
+  const k = document.getElementById("schalter-qualitaet");
+  if (k) k.textContent = { auto: "Automatisch", niedrig: "Niedrig", mittel: "Mittel", hoch: "Hoch", ultra: "Sehr hoch" }[einstellungen.qualitaet];
+}
+document.getElementById("schalter-qualitaet")?.addEventListener("click", () => {
+  const reihe = ["auto", "niedrig", "mittel", "hoch", "ultra"];
+  setzeQualitaetsWahl(reihe[(reihe.indexOf(einstellungen.qualitaet) + 1) % reihe.length]);
+});
 
 // ------------------------------------------------------------------
 function pruefeGroesse() {
@@ -1013,12 +1083,65 @@ kern.positioniereSpielerAmStart();
 }
 oberflaeche.zeigeBildschirm("start");
 // Handy/Tablet: eine Stufe niedriger starten (weniger Detailbäume, Partikel, Pixel)
-if (matchMedia("(pointer: coarse)").matches) {
-  qualitätsStufe = 1;
-  partikel.setzeQualitaet(1);
-  welt.setzePflanzenQualitaet(1);
-  anwendenPixelRatio();
+if (matchMedia("(pointer: coarse)").matches) { startStufe = 1; autoBeste = 0; }
+setzeQualitaetsWahl(einstellungen.qualitaet);
+// Bildraten-Anzeige (Alex 12.12.)
+const schalterFps = document.getElementById("schalter-fps");
+function setzeFps(an) {
+  einstellungen.fps = !!an;
+  speichereEinstellungen(einstellungen);
+  oberflaeche.setzeFpsAnzeige(einstellungen.fps || new URLSearchParams(location.search).get("fps") === "1");
+  if (schalterFps) { schalterFps.setAttribute("aria-checked", String(!!an)); schalterFps.textContent = an ? "An" : "Aus"; }
 }
+setzeFps(einstellungen.fps);
+schalterFps?.addEventListener("click", () => setzeFps(!einstellungen.fps));
+
+// ------------------------------------------------------------------
+// Claude 12.12.: Vollbild, Bildschirm wach halten, Radar
+installiereVollbild([document.getElementById("schalter-vollbild"), document.getElementById("pause-vollbild")]);
+const wachhalter = erzeugeWachhalter();
+const radar = erzeugeRadar(document.getElementById("radar"));
+const schalterRadar = document.getElementById("schalter-radar");
+function setzeRadar(an) {
+  einstellungen.radar = !!an;
+  speichereEinstellungen(einstellungen);
+  if (schalterRadar) { schalterRadar.setAttribute("aria-checked", String(!!an)); schalterRadar.textContent = an ? "An" : "Aus"; }
+}
+setzeRadar(einstellungen.radar);
+schalterRadar?.addEventListener("click", () => setzeRadar(!einstellungen.radar));
+/** Alle ~100 ms: wach halten, solange gespielt oder im Raum gewartet wird; Radar zeichnen. */
+const _radarPunkte = [];
+setInterval(() => {
+  const imSpiel = zustand === "laeuft" || zustand === "netz";
+  wachhalter.setze(imSpiel || mehrspielerMenue.hatRaum());
+  const zeigen = imSpiel && einstellungen.radar && !!spieler && !document.body.classList.contains("ms-menue") && !netzMenueOffen;
+  radar.zeige(zeigen);
+  if (!zeigen) return;
+  const p = spieler.gruppe.position, fz = spieler.letztesErgebnis;
+  const yaw = spieler.phase === "nest" || spieler.phase === "geparkt" ? spieler.nestYaw : (fz ? fz.yaw : spieler.gruppe.rotation.y);
+  const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde();
+  _radarPunkte.length = 0;
+  _radarPunkte.push({ art: "stadt", x: stadt.markt.x, z: stadt.markt.z });
+  const hohl = hoehlenSys.hoehlen[spielerArt];
+  if (hohl) _radarPunkte.push({ art: "nest", team: spielerArt, x: hohl.ausgang.x, z: hohl.ausgang.z });
+  const q = spielerArt === "wasser" ? welt.hohen.see : quellenSys.lavaspaltePos;
+  if (q) _radarPunkte.push({ art: "quelle", team: spielerArt, x: q.x, z: q.z });
+  const kz = katapultSys.info();
+  if (spielerArt === "feuer" && r.modus !== "ei") {
+    const bereit = kern.istNetz() ? !!(kern.holeKatapultNetz() || {}).b : kz.bereit;
+    _radarPunkte.push({ art: "katapult", x: kz.x, z: kz.z, bereit });
+  }
+  for (const f of (kern.istNetz() ? ((kern.holeKatapultNetz() || {}).f || []) : (kz.fb || []))) {
+    if (f && f.n) _radarPunkte.push({ art: "einschlag", x: f.n[0], z: f.n[2] });
+  }
+  if (r.modus === "ei" && r.laeuft) { const e = eiSys.info(); _radarPunkte.push({ art: "ei", x: e.pos[0], z: e.pos[2] }); }
+  for (const t of tornadoSys.tornados()) _radarPunkte.push({ art: "tornado", team: t.art, x: t.x, z: t.z });
+  for (const d of verwaltung.drachen) {
+    if (d === spieler || !d.lebt || !d.gruppe.visible || d.team !== spieler.team) continue;
+    _radarPunkte.push({ art: "freund", team: d.team, x: d.gruppe.position.x, z: d.gruppe.position.z });
+  }
+  radar.zeichne({ pos: p, yaw, punkte: _radarPunkte, zeit: performance.now() / 1000 });
+}, 100);
 requestAnimationFrame(schleife);
 // Ladebildschirm erst ausblenden, wenn Shader übersetzt und Texturen hochgeladen sind (kein Nachladen im Flug)
 beendeLaden({ renderer, szene, kamera });
@@ -1032,7 +1155,9 @@ if (new URLSearchParams(location.search).has("debug")) {
 
 // Prüfhaken für die Mehrspieler-Tests (pi-tests/51): aktueller Zustand der
 // NETZ-Welt (verwaltung/stadt/brennen zeigen nach "los" auf den Netz-Kern).
-window.__msTest = {
+// Claude 12.12.: Prüf-Schnittstellen nur beim lokalen Testen oder mit ?debug=1 (online waren sie für jeden offen)
+const TEST_ZUGANG = istLokal() || new URLSearchParams(location.search).has("debug");
+const msTest = {
   istAktiv: () => netzAktiv,
   zustand: () => zustand,
   letzteDaten: () => letzteDaten,
@@ -1062,6 +1187,7 @@ window.__msTest = {
   netzKatapult: () => (letzteDaten && letzteDaten.katapult) || null,
   sendeTest: (o) => netz.sende(o),
 };
+if (TEST_ZUGANG) window.__msTest = msTest;
 
 // ------------------------------------------------------------------
 // Prüfschnittstelle

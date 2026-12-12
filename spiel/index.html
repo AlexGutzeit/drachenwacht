@@ -103,8 +103,8 @@
   #tank-balken > div { background: linear-gradient(90deg, #2f8fd8, #6fd0e8); }
   #hud.feuer-modus #tank-balken > div { background: linear-gradient(90deg, #e05a20, #ffb040); }
   .balken-text { font-size: 12px; color: #dfe9f2; text-shadow: 0 1px 2px #000; margin-bottom: 2px; }
-  #fps-anzeige { position: fixed; top: 8px; right: 10px; font: 12px monospace; color: #9fe08f;
-    z-index: 30; text-shadow: 0 1px 2px #000; }
+  /* Bildrate: klein unter den Balken oben links (Einstellung „Bildrate anzeigen“) */
+  #fps-anzeige { margin-top: 6px; font: 12px monospace; color: #9fe08f; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 
   /* Kampfsystem (Etappe 3a) */
   #treffer-blende { position: fixed; inset: 0; pointer-events: none; z-index: 12; opacity: 0;
@@ -113,7 +113,7 @@
   #treffer-zeichen { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%);
     z-index: 12; pointer-events: none; font-size: 30px; color: #ffd24a;
     text-shadow: 0 0 8px rgba(255,180,60,.9); opacity: 0; transition: opacity .1s linear; }
-  #abschuss-meldungen { position: fixed; top: 34px; right: 10px; z-index: 14; pointer-events: none;
+  #abschuss-meldungen { position: fixed; top: 122px; right: 10px; z-index: 14; pointer-events: none;
     display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
   .abschuss-meldung { background: rgba(8,16,28,.72); border: 1px solid rgba(255,255,255,.22);
     border-radius: 8px; padding: 5px 12px; font-size: 13px; color: #eef3f8;
@@ -199,7 +199,17 @@
   body.schubhebel #knopf-looping { right: 139px; }
   body.schubhebel #knopf-spucken { right: 100px; bottom: 14px; width: 110px; }
   #knopf-pause  { right: 10px;  top: 10px;    width: 44px; height: 44px; font-size: 14px; letter-spacing: -2px; }
-  body.touch #abschuss-meldungen { right: 64px; }
+  body.touch #abschuss-meldungen { right: 10px; top: 98px; }
+  /* Claude 12.12.: Radar (Stadt, Nest, Quelle, Gefährten) oben rechts; am Handy links neben dem Pause-Knopf */
+  #radar { position: fixed; right: 10px; top: 10px; width: 104px; height: 104px; z-index: 14; pointer-events: none; }
+  body.touch #radar { right: 62px; top: 8px; width: 84px; height: 84px; }
+  /* Fehleranzeige (komfort.js) */
+  #fehler-kasten { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 60; display: flex; flex-wrap: wrap;
+    gap: 8px 12px; align-items: center; justify-content: center; max-width: min(92vw, 640px); padding: 10px 14px; border-radius: 10px;
+    background: rgba(60,16,12,.94); border: 1px solid #e07850; color: #ffe9df; font-size: 15px; text-align: center; }
+  #fehler-kasten b { flex-basis: 100%; }
+  #fehler-kasten button { font-size: 15px; padding: 6px 16px; }
+  #fehler-kasten button.leise { background: none; border-color: rgba(255,255,255,.35); box-shadow: none; }
 
   /* Etappe 5a: Katapult-HUD (Feuerteam) + Abbrechen-Knopf im Zielmodus */
   #katapult-anzeige { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 25;
@@ -231,7 +241,8 @@
     #leben-balken { width: 150px; }
     #boost-balken, #tank-balken { width: 120px; }
     #runden-zeit { left: auto; right: 10px; top: 62px; transform: none; font-size: 20px; padding: 2px 10px; }
-    #abschuss-meldungen, body.touch #abschuss-meldungen { top: 100px; right: 10px; max-width: 62vw; }
+    #abschuss-meldungen, body.touch #abschuss-meldungen { top: 100px; right: 102px; max-width: 58vw; }
+    #radar, body.touch #radar { right: 10px; top: 100px; width: 84px; height: 84px; }
     #tdm-stand, #ei-stand { top: 186px; margin-top: 0; font-size: 16px; }
     #katapult-anzeige { top: 186px; }   /* mit TDM-/Ei-Stand rückt sie per JS darunter */
     #tornado-anzeige { top: 290px; }
@@ -282,6 +293,9 @@
     .wertung-rollo { margin: 4px auto; }
     .wertung-stand { font-size: 12px; margin-top: 4px; }
     #pause-bildschirm button { padding: 8px 22px; font-size: 16px; }
+    /* Claude 12.12.: am flachen Handy die Knöpfe VOR die Wertung – sie lagen sonst unter dem Bildschirmrand */
+    #pause-bildschirm h1 { order: -2; }
+    #pause-bildschirm .knopf-reihe { order: -1; margin: 2px 0 8px; gap: 8px; }
   }
   .wertung-tabelle { border-collapse: collapse; margin: 0 auto; font-size: 14px; color: #dce8f2; }
   .wertung-tabelle th, .wertung-tabelle td { padding: 4px 10px; text-align: center; white-space: nowrap;
@@ -425,8 +439,11 @@
       <div class="balken" id="boost-balken"><div id="boost-balken-fill"></div><div class="balken-marke"></div></div>
       <div class="balken-text" id="tank-text">Wasser</div>
       <div class="balken" id="tank-balken"><div id="tank-balken-fill"></div></div>
+      <div id="fps-anzeige" hidden></div>
     </div>
   </div>
+
+  <canvas id="radar" hidden aria-hidden="true"></canvas>
 
   <!-- Kampfsystem-Rückmeldung (Etappe 3a) -->
   <div id="treffer-blende"></div>
@@ -441,7 +458,6 @@
   <div id="einstieg-anzeige" hidden></div>
   <div id="hinweis-anzeige" hidden></div>
 
-  <div id="fps-anzeige" hidden></div>
 
   <div id="touch-ui">
     <div id="knueppel-basis"><div id="knueppel-griff"></div></div>
@@ -560,6 +576,22 @@
       <input id="ton-lautstaerke" type="range" min="0" max="100" value="90" aria-label="Lautstärke">
       <button id="schalter-ton" class="schalter" role="switch" aria-checked="true">An</button>
     </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Grafik<small>Automatisch richtet sich nach der Bildrate (bis „Sehr hoch“) · Sehr hoch: feinere Auflösung, schärfere Schatten, mehr Bäume im Detail – für starke Rechner</small></span>
+      <button id="schalter-qualitaet" class="schalter">Automatisch</button>
+    </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Bildrate anzeigen<small>Bilder je Sekunde und laufende Grafikstufe, klein oben links</small></span>
+      <button id="schalter-fps" class="schalter" role="switch" aria-checked="false">Aus</button>
+    </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Radar<small>Rundbild oben rechts: Stadt, Nest, Quelle, Gefährten</small></span>
+      <button id="schalter-radar" class="schalter" role="switch" aria-checked="true">An</button>
+    </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Vollbild<small>Ganzer Bildschirm, am Handy im Querformat</small></span>
+      <button id="schalter-vollbild" class="schalter" role="switch" aria-checked="false" data-kurz="1">Aus</button>
+    </div>
     </div>
     <button id="einstellungen-zurueck">Zurück</button>
   </div>
@@ -583,6 +615,31 @@
           <tr><td>Mausklick ins Bild</td><td>Maussteuerung: die Maus lenkt, linke Taste spuckt, rechte Taste = Looping. <kbd>Esc</kbd> gibt die Maus wieder frei.</td></tr>
         </table>
         <p>Aus dem Nest startest du mit einem Tastendruck oder Klick.</p>
+      </details>
+
+      <details>
+        <summary>Steuerung mit Gamepad</summary>
+        <table>
+          <tr><td>Linker Stick</td><td>Nase hoch/runter und Kurve</td></tr>
+          <tr><td>A</td><td>Spucken (halten)</td></tr>
+          <tr><td>RT / LT</td><td>Schubhebel vor / zurück (ohne Schubhebel-Steuerung: RT = Boost)</td></tr>
+          <tr><td>LB / RB</td><td>Fassrolle links / rechts</td></tr>
+          <tr><td>Y</td><td>Looping</td></tr>
+          <tr><td>B</td><td>Abheben vom Katapult</td></tr>
+          <tr><td>Start</td><td>Pause</td></tr>
+        </table>
+        <p>Einfach anschließen und einen Knopf drücken – Tastatur, Maus und Gamepad gehen gleichzeitig.</p>
+      </details>
+
+      <details>
+        <summary>Radar und Anzeigen</summary>
+        <ul>
+          <li>Oben rechts zeigt ein kleines Rundbild, wo was liegt. Deine Blickrichtung ist immer oben, das „N“ am Rand zeigt nach Norden.</li>
+          <li><b>Häuschen</b> = Stadt mit Marktplatz · <b>Dreieck</b> = dein Nest · <b>Punkt mit Glanz</b> = deine große Quelle (See bzw. Lavaspalte) · <b>kleine Punkte</b> = deine Gefährten.</li>
+          <li><b>Kästchen</b> = Katapult (nur Feuer; hell = geladen) · <b>goldenes Oval</b> = das Ei · <b>Wirbel</b> = Tornado · <b>blinkendes Kreuz</b> = dort schlägt gleich ein Feuerball ein.</li>
+          <li>Was weiter als gut 450 m entfernt ist, klebt blass am Rand – die Richtung stimmt trotzdem. Gegner zeigt das Radar nicht.</li>
+          <li>In den Einstellungen lässt es sich abschalten; dort gibt es auch die Grafikstufe (bei Ruckeln „Niedrig“, auf starken Rechnern „Sehr hoch“), die Bildraten-Anzeige und das Vollbild.</li>
+        </ul>
       </details>
 
       <details>
@@ -655,7 +712,7 @@
         <p>Neben der Feuerhöhle steht ein Katapult. Es ist zu Rundenbeginn geladen und lädt nach jedem Schuss eine Minute nach. Oben im Bild steht „Katapult bereit“ bzw. die Ladezeit.</p>
         <h3>So geht's</h3>
         <ul>
-          <li><b>Hinsetzen:</b> Langsam und tief (unter ~30 m) dicht ans geladene Katapult fliegen – der Drache setzt sich automatisch, die Kamera schaut von oben auf einen Zielkreis.</li>
+          <li><b>Hinsetzen:</b> Langsam und tief (unter ~30 m) dicht ans geladene Katapult fliegen – der Drache setzt sich automatisch, die Kamera schaut von oben auf einen Zielkreis. Wer länger als 25 Sekunden zielt, hebt von selbst wieder ab – dann sind die anderen dran.</li>
           <li><b>Zielen:</b> Den Kreis mit dem Knüppel bzw. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> verschieben (bis ~550 m weit).</li>
           <li><b>Feuer!:</b> Der Spucken-Knopf heißt jetzt „Feuer!“ (am PC <kbd>Leertaste</kbd>). Der Feuerball fliegt ~3 s im hohen Bogen und setzt beim Einschlag alle Häuser im Umkreis von ~55 m in Brand – nasse Häuser nur schwach.</li>
           <li><b>Abheben:</b> Knopf „Abheben ↑“ (am PC <kbd>Umschalt</kbd>) – mit oder ohne Schuss. Nach einem Schuss reicht auch ein Tipp/Tastendruck.</li>
@@ -686,7 +743,7 @@
         <summary>Spielmodi</summary>
         <p>Allein: <b>Hauptmenü → Einzelspieler</b>, dort Modus, Team, Schwierigkeit und Rundenlänge wählen. Im Mehrspieler stellt das der Raummaster ein.</p>
         <h3>Kampf um die Stadt</h3>
-        <p>Es zählt nur die Stadt. Sinkt sie unter <b>20 %</b>, gewinnt Feuer sofort. Sonst entscheidet das Rundenende: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Rundenlänge 5–30 Minuten.</p>
+        <p>Es zählt nur die Stadt. Sinkt sie unter <b>20 %</b>, gewinnt Feuer sofort (in langen Runden liegt die Grenze tiefer: bei 20 Minuten 18 %, bei 30 Minuten 14 % – die Wertung im Pausenmenü nennt sie). Sonst entscheidet das Rundenende: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Rundenlänge 5–30 Minuten.</p>
         <h3>Team-Death-Match</h3>
         <p>Es zählen nur Abschüsse. Wer zuerst das Ziel erreicht (10, 20 oder 30), gewinnt sofort; sonst nach 10 Minuten das Team mit mehr Abschüssen. Bei Gleichstand gibt es bis zu 2 Minuten Verlängerung – der nächste Abschuss gewinnt.</p>
         <h3>Goldenes Ei</h3>
@@ -695,7 +752,7 @@
           <li>Der Träger leuchtet, fliegt etwas langsamer und kann nicht boosten.</li>
           <li>Bring es ins <b>eigene Nest</b> – dann gewinnt dein Team die Runde.</li>
           <li>Wird der Träger abgeschossen, fällt das Ei herunter und jeder kann es aufnehmen. Liegt es 20 Sekunden unberührt am Boden, kehrt es auf den Marktplatz zurück.</li>
-          <li>Läuft die Zeit ab, während jemand das Ei trägt, geht die Runde weiter, bis es abgeliefert wird oder fällt. Sonst ist die Runde unentschieden.</li>
+          <li>Läuft die Zeit ab, während jemand das Ei trägt, geht die Runde noch bis zu 60 Sekunden weiter, bis es abgeliefert wird oder fällt. Sonst ist die Runde unentschieden. Gespielt werden höchstens doppelt so viele Runden wie das Ziel plus eine – danach gewinnt, wer mehr Runden geholt hat.</li>
           <li>Gespielt wird über mehrere Runden, bis ein Team die eingestellte Zahl an Rundensiegen hat (1–9).</li>
         </ul>
       </details>
@@ -743,6 +800,7 @@
       <button id="einstellungen-pause">Einstellungen</button>
       <button id="anleitung-pause">Anleitung</button>
       <button id="pause-ton" class="schalter" aria-checked="true">Ton: an</button>
+      <button id="pause-vollbild" class="schalter" aria-checked="false">Vollbild</button>
       <button id="pause-hauptmenue">Hauptmenü</button>
     </div>
   </div>

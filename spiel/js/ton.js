@@ -6,7 +6,8 @@
 
 const SPEICHER = "drachenwacht-ton", SPEICHER_LAUT = "drachenwacht-lautstaerke";
 
-export function erzeugeTon({ strahlen }) {
+export function erzeugeTon({ strahlen: strahlenStart }) {
+  let strahlen = strahlenStart;
   let ctx = null, master = null, bereit = false;
   let stummAn = false;
   let lautstaerke = 0.9;
@@ -107,9 +108,13 @@ export function erzeugeTon({ strahlen }) {
   }
 
   // Treffer aus den Strahlen: Wasser auf Feuer/brennendes Haus → Zischen (gesammelt, je Bild begrenzt)
-  strahlen.beiTreffer((e) => {
+  const beiTreffer = (e) => {
     if (e.art === "wasser" && (e.ziel.typ === "feuer" || e.ziel.typ === "haus") && hissWarte.length < 12) hissWarte.push(e.pos);
-  });
+  };
+  strahlen.beiTreffer(beiTreffer);
+  /** Claude 12.12.: neue Welt (Mehrspieler-Runde) – dieselbe Ton-Instanz hört auf die neuen Strahlen. Vorher wurde je
+   *  Runde ein weiterer Ton samt AudioContext und Tasten-Abos angelegt, der die alte Welt im Speicher hielt. */
+  function setzeStrahlen(s) { if (s && s !== strahlen) { strahlen = s; strahlen.beiTreffer(beiTreffer); hissWarte.length = 0; } }
 
   // ---------------------------------------------------------------- pro Bild
   let fluegelVor = 0, fluegelRichtung = 0, erschVor = 0, hissZeit = 0;
@@ -199,5 +204,5 @@ export function erzeugeTon({ strahlen }) {
     erschVor = erschuetterung;
   }
 
-  return { aktualisiere, stumm, setzeLautstaerke, istStumm: () => stummAn };
+  return { aktualisiere, stumm, setzeLautstaerke, setzeStrahlen, istStumm: () => stummAn };
 }

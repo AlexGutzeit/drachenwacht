@@ -172,6 +172,8 @@ export function erzeugeWelt({ szene, seed }) {
       uniforms: {
         uZennit: { value: HIMMEL_ZENNIT.clone().convertSRGBToLinear() },
         uHorizont: { value: HIMMEL_HORIZONT.clone().convertSRGBToLinear() },
+        uZeit: { value: 0 },
+        uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() },
       },
       vertexShader: `
         varying vec3 vRichtung;
@@ -182,15 +184,36 @@ export function erzeugeWelt({ szene, seed }) {
       fragmentShader: `
         uniform vec3 uZennit;
         uniform vec3 uHorizont;
+        uniform float uZeit;
+        uniform vec3 uSonne;
         varying vec3 vRichtung;
         // ACES-Filmic (Näherung), passend zum Tonemapping der Szenenmaterialien
         vec3 aces(vec3 x) {
           return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
         }
+        // Claude 12.12.: Wolken (ziehende Schönwetterwolken aus vier Lagen Rauschen) und Sonnenscheibe –
+        // der Himmel war ein leerer Verlauf
+        float hHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float hRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hHash(i), hHash(i + vec2(1, 0)), f.x), mix(hHash(i + vec2(0, 1)), hHash(i + vec2(1, 1)), f.x), f.y); }
+        float hFbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * hRausch(p); p = p * 2.03 + 17.0; a *= 0.5; } return s / 0.875; }
         void main() {
-          float h = clamp(vRichtung.y, -0.1, 1.0);
+          vec3 dir = normalize(vRichtung);
+          float h = clamp(dir.y, -0.1, 1.0);
           vec3 unten = uHorizont * 0.72;
           vec3 c = mix(uHorizont, uZennit, pow(max(h, 0.0), 0.6));
+          // Sonne: Scheibe + weiter Schein
+          float sd = max(dot(dir, uSonne), 0.0);
+          c += vec3(1.0, 0.86, 0.6) * (pow(sd, 900.0) * 6.0 + pow(sd, 40.0) * 0.35 + pow(sd, 6.0) * 0.10);
+          // Wolken auf einer gedachten Ebene über der Welt; zum Horizont hin lösen sie sich im Dunst auf
+          if (h > 0.03) {
+            vec2 w = dir.xz / (dir.y + 0.18) * 1.5 + vec2(uZeit * 0.006, uZeit * 0.0025);
+            float dichte = hFbm(w) * 0.78 + hRausch(w * 5.3 + 4.0) * 0.22;
+            float wolke = smoothstep(0.50, 0.74, dichte) * smoothstep(0.03, 0.22, h);
+            float licht = 0.72 + 0.28 * smoothstep(0.4, 0.8, hRausch(w * 1.3 + uSonne.xz * 0.3));   // sonnenzugewandte Seite heller
+            vec3 wolkenFarbe = mix(vec3(0.62, 0.68, 0.78), vec3(1.0, 0.99, 0.96), licht) * (0.95 + 0.5 * pow(sd, 8.0));
+            c = mix(c, wolkenFarbe, wolke * 0.85);
+          }
           c = mix(unten, c, smoothstep(-0.1, 0.02, h));
           c = pow(aces(c), vec3(0.4545));
           gl_FragColor = vec4(c, 1.0);
@@ -287,15 +310,17 @@ export function erzeugeWelt({ szene, seed }) {
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;")
-      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWeltNormalY = normalize(mat3(modelMatrix) * objectNormal).y;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec3 vWeltPos;${SPUR_GLSL}
+        varying vec3 vWeltPos;
+        varying float vWeltNormalY;${SPUR_GLSL}
         float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+        float bergFuell = 0.0;
         {
           vec2 q = vWeltPos.xz;
           float gross = gRausch(q / 60.0) * 0.6 + gRausch(q / 27.0) * 0.4;
@@ -308,6 +333,28 @@ export function erzeugeWelt({ szene, seed }) {
           farbe *= 0.93 + 0.14 * mittel;
           farbe *= 0.94 + 0.12 * fein;                                         // Körnung (Gras, Geröll)
           diffuseColor.rgb = farbe;
+          // Claude 12.12.: Berge – statt einer einheitlich braunen Fläche Felsbänder (Schichtung entlang der Höhe),
+          // Grasflecken auf flachen Stellen im unteren Teil (bricht die Farbkante zur Wiese auf) und Schnee auf
+          // flachen Stellen ganz oben
+          float hoehe = vWeltPos.y;
+          if (hoehe > 28.0) {                                   // im Tal entfällt die ganze Rechnung
+          float berg = smoothstep(34.0, 62.0, hoehe) * (1.0 - gruen);
+          float n1 = gross, n2 = mittel;                        // vorhandenes Rauschen wiederverwenden
+          // unregelmäßige Schichtung: breite, verbogene Bänder + feine Lagen, nur dezent (sonst wirkt es wie Höhenlinien)
+          float n0 = gRausch(q / 90.0 + 5.0);
+          float band = 0.5 + 0.5 * sin(hoehe * (0.16 + 0.10 * n0) + n1 * 7.0 + n2 * 3.0 + n0 * 11.0);
+          band = mix(band, fein, 0.35);
+          vec3 fels = farbe * (0.90 + 0.20 * band) * mix(vec3(1.10, 0.99, 0.86), vec3(0.86, 0.94, 1.08), n1);
+          fels *= 0.93 + 0.14 * mittel;
+          fels *= 0.90 + 0.14 * smoothstep(0.55, 0.95, vWeltNormalY);                    // steile Wände etwas dunkler
+          diffuseColor.rgb = mix(diffuseColor.rgb, fels, berg);
+          bergFuell = berg;
+          float flachStelle = smoothstep(0.86, 0.975, vWeltNormalY + (n2 - 0.5) * 0.06);
+          float grasfleck = flachStelle * smoothstep(0.42, 0.66, n2 * 0.55 + n1 * 0.45) * smoothstep(30.0, 46.0, hoehe) * (1.0 - smoothstep(62.0, 98.0, hoehe));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.215, 0.062) * (0.8 + 0.5 * fein), grasfleck * 0.8);
+          float schnee = smoothstep(88.0, 112.0, hoehe + (n1 - 0.5) * 22.0) * smoothstep(0.60, 0.84, vWeltNormalY + (n2 - 0.5) * 0.12);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90) * (0.92 + 0.12 * fein), schnee * 0.92);
+          }
         }
         // Tornado-Spuren (spur.js): verkohlt mit Glutnestern bzw. nass mit Pfützen; ausgefranster Rand
         float spurGlut = 0.0, spurNass = 0.0, spurPfuetze = 0.0;
@@ -334,6 +381,8 @@ export function erzeugeWelt({ szene, seed }) {
         roughnessFactor = mix(roughnessFactor, 0.06, spurPfuetze);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(1.0, 0.3, 0.04) * spurGlut * 1.3;
+        // Berghänge im eigenen Schatten waren fast schwarz: etwas Streulicht vom Himmel dazu
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.92, 0.98, 1.1) * bergFuell * 0.22;
         if (spurPfuetze > 0.0) {   // Pfützen spiegeln den Himmel, flach gesehen stärker
           float fres = 0.2 + 0.8 * pow(1.0 - abs(normalize(cameraPosition - vWeltPos).y), 3.0);
           totalEmissiveRadiance += vec3(0.42, 0.55, 0.7) * fres * spurPfuetze * 0.55;
@@ -349,7 +398,21 @@ export function erzeugeWelt({ szene, seed }) {
   hohen.sperrePflanzen = pflanzen.sperre;  // Flächen ohne Pflanzen (z. B. Lavafeld, quellen.js)
 
   // ---- Wasserfläche mit Wellen-/Glanz-Shader
-  const wasserUniforms = { uZeit: { value: 0 }, uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() } };
+  // mittlere Mulden-Tiefe an der Uferlinie (dort ist das Gelände 0 m hoch) – daraus die echte Wassertiefe im Shader
+  const uferBasis = (() => {
+    const s = hohen.see, w = s.tiefe + 3.5;
+    let summe = 0, n = 0;
+    for (let k = 0; k < 32; k++) {
+      const a = (k / 32) * Math.PI * 2;
+      for (let d = 30; d < s.radius * 1.2; d += 2) {
+        if (hohen.hill(s.x + Math.cos(a) * d, s.z + Math.sin(a) * d) >= 0) { const f = Math.max(0, 1 - d / s.radius); summe += f * f * w; n++; break; }
+      }
+    }
+    return n ? summe / n : 0;
+  })();
+  const wasserUniforms = { uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() },
+    // Claude 12.12.: See-Mitte/-Radius/-Tiefe für Tiefenfarbe und Uferschaum
+    uSee: { value: new THREE.Vector4(hohen.see.x, hohen.see.z, hohen.see.radius, hohen.see.tiefe + 3.5) } };
   const wasser = new THREE.Mesh(
     new THREE.PlaneGeometry(1500, 1500, 1, 1),
     new THREE.ShaderMaterial({
@@ -374,27 +437,61 @@ export function erzeugeWelt({ szene, seed }) {
         }`,
       fragmentShader: `
         uniform vec3 uSonne;
+        uniform float uZeit;
+        uniform vec4 uSee;
+        uniform float uUfer;
         varying vec3 vWelt;
         varying vec3 vNormal;
         vec3 aces(vec3 x) {
           return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
         }
+        float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float wRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y); }
+        // Wellenhöhe aus wandernden Rausch-Lagen (zwei Richtungen) – daraus die Neigung je Bildpunkt
+        float wellen(vec2 p) {
+          return wRausch(p * 0.22 + vec2(uZeit * 0.35, uZeit * 0.12)) * 0.55
+               + wRausch(p * 0.55 + vec2(-uZeit * 0.5, uZeit * 0.31)) * 0.30
+               + wRausch(p * 1.7 + vec2(uZeit * 0.9, -uZeit * 0.7)) * 0.15;
+        }
         void main() {
-          vec3 beobachter = cameraPosition;
-          vec3 viewDir = normalize(beobachter - vWelt);
-          vec3 normal = vNormal;
-          float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
-          vec3 tief  = vec3(0.05, 0.20, 0.32);
-          vec3 flach = vec3(0.11, 0.36, 0.48);
-          vec3 c = mix(tief, flach, fresnel * 0.8 + 0.15);
-          // Glanzpunkt der Sonne
+          // Claude 12.12.: der See war von oben eine einfarbige blaue Scheibe. Jetzt: Wellen je Bildpunkt,
+          // Tiefenfarbe (Ufer türkis und durchscheinend, Mitte dunkel), Himmelsspiegelung, Glitzern, Uferschaum.
+          vec3 viewDir = normalize(cameraPosition - vWelt);
+          float fern = clamp(distance(cameraPosition, vWelt) / 500.0, 0.0, 1.0);
+          vec2 p = vWelt.xz;
+          float e = 0.6;
+          float h0 = wellen(p);
+          // Neigung nur aus den beiden groben Lagen (die feine dritte Lage flimmert ohnehin nur)
+          vec2 pa = p * 0.22 + vec2(uZeit * 0.35, uZeit * 0.12), pb = p * 0.55 + vec2(-uZeit * 0.5, uZeit * 0.31);
+          float g0 = wRausch(pa) * 0.55 + wRausch(pb) * 0.30;
+          float hx = wRausch(pa + vec2(e * 0.22, 0.0)) * 0.55 + wRausch(pb + vec2(e * 0.55, 0.0)) * 0.30 + (h0 - g0);
+          float hz = wRausch(pa + vec2(0.0, e * 0.22)) * 0.55 + wRausch(pb + vec2(0.0, e * 0.55)) * 0.30 + (h0 - g0);
+          float staerke = mix(0.9, 0.3, fern);                       // fern ruhiger (flimmert sonst)
+          vec3 normal = normalize(vec3((h0 - hx) * staerke, 1.0, (h0 - hz) * staerke) + (vNormal - vec3(0.0, 1.0, 0.0)) * 0.4);
+          // Tiefe aus der Seeform (wie welt.js hill): am Ufer 0, in der Mitte uSee.w
+          float d = distance(p, uSee.xy) / uSee.z;
+          float f = max(0.0, 1.0 - d);
+          float tiefe = max(0.0, f * f * uSee.w - uUfer);
+          float t = 1.0 - exp(-tiefe * 0.38);
+          vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.008, 0.07, 0.16), t);
+          // Himmel spiegelt sich: flach gesehen stark, von oben kaum
+          float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(viewDir, normal), 0.0), 4.0);
+          vec3 r = reflect(-viewDir, normal);
+          vec3 himmel = mix(vec3(0.75, 0.80, 0.86), vec3(0.19, 0.38, 0.70), pow(clamp(r.y, 0.0, 1.0), 0.6));
+          vec3 c = mix(wasser, himmel, fresnel * 0.7);
+          c *= 0.9 + 0.2 * h0;                                       // Wellenberge etwas heller
+          // Sonne: scharfer Glanz + breites Glitzern auf den Wellenkämmen
           vec3 halbe = normalize(uSonne + viewDir);
-          float glanz = pow(max(dot(normal, halbe), 0.0), 220.0);
-          c += vec3(1.0, 0.9, 0.72) * glanz * 1.4;
-          float funk = pow(max(dot(normal, halbe), 0.0), 40.0) * 0.18;
-          c += vec3(funk);
+          float nh = max(dot(normal, halbe), 0.0);
+          c += vec3(1.0, 0.92, 0.75) * (pow(nh, 260.0) * 2.2 + pow(nh, 36.0) * 0.16);
+          // Uferschaum: schmaler, atmender Saum
+          float saum = 1.0 - smoothstep(0.0, 0.9, tiefe);
+          float schaum = saum * smoothstep(0.35, 0.7, wRausch(p * 0.9 + vec2(uZeit * 0.25, 0.0)) * 0.55 + 0.25 * sin(uZeit * 1.3 + tiefe * 9.0) + 0.3);
+          c = mix(c, vec3(0.92, 0.96, 0.98), clamp(schaum, 0.0, 1.0) * 0.75);
           c = pow(aces(c), vec3(0.4545));
-          gl_FragColor = vec4(c, 0.92);
+          // am Ufer durchscheinend (Sandgrund), in der Mitte deckend
+          gl_FragColor = vec4(c, mix(0.55, 0.97, smoothstep(0.0, 1.6, tiefe)) );
         }`,
     })
   );
@@ -406,6 +503,7 @@ export function erzeugeWelt({ szene, seed }) {
   // Schattenkamera an den Spieler koppeln
   function aktualisiere(dt, zielPos) {
     wasserUniforms.uZeit.value += dt;
+    himmel.material.uniforms.uZeit.value += dt;
     pflanzen.aktualisiere(dt, zielPos);
     const sx = Math.round(zielPos.x / 4) * 4;
     const sz = Math.round(zielPos.z / 4) * 4;
@@ -423,7 +521,7 @@ export function erzeugeWelt({ szene, seed }) {
     hohen,        // {hill, grund, see, wald}
     aktualisiere,
     setzeSchattenQualitaet,
-    setzePflanzenQualitaet: (stufe) => pflanzen.setzeQualitaet(stufe),   // 0 niedrig … 2 hoch
+    setzePflanzenQualitaet: (stufe) => pflanzen.setzeQualitaet(stufe),   // 0 niedrig … 2 hoch, 3 sehr hoch
     pflanzen,     // für Tests (erzwingeStufe, info)
     wasserHoehe: WASSER_HOEHE,
   };

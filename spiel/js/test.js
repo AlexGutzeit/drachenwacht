@@ -104,6 +104,7 @@ export function installiereSpielTest(spiel) {
     wertung: () => spiel.wertung(),
     pauseUmschalten: () => spiel.pauseUmschalten(),
   };
-  window.spielTest = api;
+  // Claude 12.12.: nur beim lokalen Testen oder mit ?debug=1 nach außen geben
+  if (["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname) || new URLSearchParams(location.search).has("debug")) window.spielTest = api;
   return api;
 }

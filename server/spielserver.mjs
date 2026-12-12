@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { WebSocketServer } from "ws";
 import { fileURLToPath } from "node:url";
+import { VERSION } from "../spiel/js/version.js";   // Claude 12.12.: Seite und Server müssen denselben Stand haben
 
 const PORT = Number(process.env.PORT || 8790);
 const HOST = process.env.HOST || "127.0.0.1";   // Mini-PC: Hausnetz-Adresse, damit der Caddy-Container herankommt (wie hammer)
@@ -36,13 +37,28 @@ const MAX_PRO_TEAM = 6;
 const MAX_ANFRAGEN = 10;                             // offene Anfragen je Raum
 const NACHR_MAX_PRO_SEK = 40;                       // Rate-Limit je Client
 const WELT_GRENZE = 800;                            // |x|,|z| (Welt hat R 650, Puffer)
+// Claude 12.12. (Sicherheitsprüfung): Grenzen je Besucher. Vorher belegten zwei Verbindungen alle Räume,
+// wartende Räume liefen nie ab und beliebig viele Verbindungen von einer Adresse wurden angenommen.
+const MAX_VERBINDUNGEN = Number(process.env.DW_MAX_VERBINDUNGEN || 300);       // insgesamt
+const MAX_PRO_ADRESSE = Number(process.env.DW_MAX_PRO_ADRESSE || 40);          // je Adresse (Dienst: 10)
+const RAEUME_PRO_ADRESSE = Number(process.env.DW_RAEUME_PRO_ADRESSE || MAX_RAEUME);   // eröffnete Räume je Adresse (Dienst: 1)
+const RAUM_LEERLAUF_S = Number(process.env.DW_RAUM_LEERLAUF || 1800);          // s: wartender Raum ohne jede Regung schließt
+// Hinter Caddy: echte Adresse aus X-Forwarded-For (nur mit DW_PROXY=1 – sonst könnte sie jeder fälschen)
+const HINTER_PROXY = process.env.DW_PROXY === "1";
+// Erlaubte Herkunft der Seite (kommagetrennt, z. B. https://spiel.example); leer = nicht prüfen (Entwicklung/Tests)
+// Mit DW_VERSION_PFLICHT=1 (Dienst) muss jede Seite ihre Version nennen; sonst wird nur eine FALSCHE abgelehnt
+// (Test-Clients ohne Angabe bleiben möglich).
+const VERSION_PFLICHT = process.env.DW_VERSION_PFLICHT === "1";
+const versionFalsch = (n) => (VERSION_PFLICHT ? n.v !== VERSION : (n.v !== undefined && n.v !== VERSION));
+const VERSION_TEXT = "Es gibt eine neue Spielversion – bitte die Seite neu laden.";
+const ERLAUBTE_HERKUNFT = (process.env.DW_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
 
 // ---------------------------------------------------------------- Räume
 const raeume = new Map();       // id -> Raum (interne Id, kein Code für Menschen)
 const connectionen = new Map(); // ws -> {spielerId, raumId, anfrageId, zeitfenster, anzahl}
 const raumStatistik = new Map(); // id -> letzte Worker-Statistik
 
-function neuerRaum(masterName) {
+function neuerRaum(masterName, adresse = "") {
   let id = null;
   for (let versuch = 0; versuch < 100 && !id; versuch++) {
     const k = randomBytes(4).toString("hex");
@@ -63,6 +79,8 @@ function neuerRaum(masterName) {
     chat: [],             // letzte 50 Nachrichten (nur im Speicher)
     letzteWertung: null,  // Ende-Details der letzten Runde ("Letzte Wertung")
     leerTimerRunde: null, // leerer Raum während einer laufenden Runde
+    adresse,              // wer ihn eröffnet hat (Grenze „Räume je Adresse“)
+    regung: Date.now(),   // letzte Regung (Leerlauf-Grenze wartender Räume)
   };
   raeume.set(id, raum);
   return raum;
@@ -111,7 +129,7 @@ function raeumeBild() {
     liste.push({ id: r.id, name: r.name, master: masterName(r),
       spieler: r.spieler.size, modus: r.einstellungen.modus, max: MAX_SPIELER });
   }
-  return { t: "raeume", liste };
+  return { t: "raeume", liste, v: VERSION };
 }
 
 function pusheRaeume() {
@@ -239,6 +257,8 @@ function beendeRunde(raum, wertung) {
     if (s.botTimer) { clearTimeout(s.botTimer); s.botTimer = null; }
     if (s.schluessel) { schlüsselMap.delete(s.schluessel); s.schluessel = null; }
     if (!s.ws) {
+      if (s.trennTimer) { clearTimeout(s.trennTimer); s.trennTimer = null; }
+      if (s.raumSchluessel) { raumSchluesselMap.delete(s.raumSchluessel); s.raumSchluessel = null; }
       raum.spieler.delete(id);
       continue;
     }
@@ -247,6 +267,10 @@ function beendeRunde(raum, wertung) {
     s.losDaten = null;
     gibRaumSchluessel(raum, s);
   }
+  // Claude 12.12.: niemand mehr da (alle sind vor dem Rundenende gegangen) → Raum schließen. Vorher blieb er
+  // als unsichtbarer Geisterraum für immer stehen; nach zweien hieß es „Alle 2 Räume sind belegt“.
+  if (raum.spieler.size === 0) { closeRaum(raum); return; }
+  raum.regung = Date.now();
   waehleNeuenLeiter(raum);
   raumAnClients(raum);
   pusheRaeume();
@@ -260,7 +284,8 @@ function starteWorker(raum) {
   raum.worker = new Worker(new URL("./raum-worker.mjs", import.meta.url));
   raum.worker.on("message", (n) => verarbeiteWorkerNachricht(raum, n));
   raum.worker.on("error", (err) => {
-    for (const s of raum.spieler.values()) fehler(s.ws, "Serverfehler im Raum-Worker: " + (err.message || err));
+    console.error("Raum-Worker:", err && err.stack || err);
+    for (const s of raum.spieler.values()) fehler(s.ws, "Serverfehler – der Raum wurde beendet.");
     closeRaum(raum);
   });
   raum.worker.on("exit", () => {
@@ -306,26 +331,42 @@ function verarbeiteWorkerNachricht(raum, n) {
   } else if (n.t === "statistik") {
     raumStatistik.set(raum.id, n);
   } else if (n.t === "fehler") {
-    for (const s of raum.spieler.values()) fehler(s.ws, n.text);
+    // nur ins Protokoll (höchstens alle 10 s je Raum) – Einzelheiten gehen die Clients nichts an
+    const jetzt = Date.now();
+    if (jetzt - (raum.fehlerZeit || 0) > 10000) { raum.fehlerZeit = jetzt; console.error(`Raum ${raum.id}:`, n.text); }
   }
 }
 
 // ---------------------------------------------------------------- Eingaben prüfen (nicht vertrauenswürdig!)
+// Claude 12.12.: Steuerzeichen, unsichtbare/richtungswechselnde Zeichen und HTML-Zeichen sind in Namen tabu
+// (die Seite setzt Namen zwar nur noch als Text ein – doppelt hält besser)
+// eslint-disable-next-line no-control-regex, no-misleading-character-class
+const NAME_VERBOTEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb<>&"'`\\]/;
+const NAME_RESERVIERT = ["raum", "server", "system", "du"];
 function pruefeName(name) {
   if (typeof name !== "string") return null;
-  const n = name.trim();
-  if (!n || n.length > 16) return null;
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(n)) return null;
-  return n.slice(0, 16);
+  const n = name.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (!n || [...n].length > 16 || n.length > 32) return null;
+  if (NAME_VERBOTEN.test(n)) return null;
+  if (NAME_RESERVIERT.includes(n.toLowerCase())) return null;
+  return n;
+}
+/** Name im Raum eindeutig machen: „Alex“, „Alex 2“ … (gleiche Namen waren nicht zu unterscheiden) */
+function eindeutigerName(raum, name) {
+  const belegt = new Set([...raum.spieler.values()].map(s => s.name.toLowerCase()));
+  if (!belegt.has(name.toLowerCase())) return name;
+  for (let i = 2; i < 99; i++) {
+    const k = `${[...name].slice(0, 13).join("")} ${i}`;
+    if (!belegt.has(k.toLowerCase())) return k;
+  }
+  return name;
 }
 /** Raumname (Alex 11.12.: der Raummaster darf den Raum benennen): 1–24 Zeichen, ohne Steuerzeichen. */
 function pruefeRaumname(name) {
   if (typeof name !== "string") return null;
-  const n = name.trim().replace(/\s+/g, " ");
-  if (!n || n.length > 24) return null;
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(n)) return null;
+  const n = name.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (!n || [...n].length > 24 || n.length > 48) return null;
+  if (NAME_VERBOTEN.test(n)) return null;
   return n;
 }
 function zahl(wert, min, max) {
@@ -367,15 +408,40 @@ const httpServer = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer, path: WS_PFAD, maxPayload: MAX_NACHRICHTEN });
 
-wss.on("connection", (ws) => {
+/** Adresse des Besuchers: hinter Caddy der letzte Eintrag aus X-Forwarded-For (den hängt Caddy selbst an). */
+function adresseVon(req) {
+  if (HINTER_PROXY) {
+    const xff = String(req.headers["x-forwarded-for"] || "").split(",").map(s => s.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1].slice(0, 64);
+  }
+  return (req.socket && req.socket.remoteAddress) || "?";
+}
+const proAdresse = new Map();   // Adresse -> offene Verbindungen
+
+wss.on("connection", (ws, req) => {
+  const adresse = adresseVon(req);
+  // Herkunft der Seite prüfen (nur wenn DW_ORIGINS gesetzt ist): fremde Seiten sollen den Server nicht fernsteuern
+  if (ERLAUBTE_HERKUNFT.length && !ERLAUBTE_HERKUNFT.includes(String(req.headers.origin || ""))) {
+    try { ws.close(1008, "Herkunft nicht erlaubt"); } catch {}
+    return;
+  }
+  const offen = proAdresse.get(adresse) || 0;
+  if (connectionen.size >= MAX_VERBINDUNGEN || offen >= MAX_PRO_ADRESSE) {
+    try { ws.send(JSON.stringify({ t: "fehler", text: "Der Spielserver ist gerade voll – später wieder versuchen." })); } catch {}
+    try { ws.close(1013, "voll"); } catch {}
+    return;
+  }
+  proAdresse.set(adresse, offen + 1);
+  ws.once("close", () => { const n = (proAdresse.get(adresse) || 1) - 1; if (n > 0) proAdresse.set(adresse, n); else proAdresse.delete(adresse); });
   const verbund = { spielerId: null, raumId: null, anfrageId: null, anfrageRaum: null,
-    zeitfenster: Date.now(), anzahl: 0, verpasst: 0 };
+    zeitfenster: Date.now(), anzahl: 0, verpasst: 0, adresse };
   connectionen.set(ws, verbund);
   ws.on("pong", () => { verbund.verpasst = 0; });
 
   ws.on("message", (daten, isBinary) => {
     try { verarbeiteClientNachricht(ws, daten, isBinary); } catch (err) {
-      fehler(ws, "Serverfehler verarbeitet: " + (err.message || err));
+      console.error("Nachricht:", err && err.stack || err);
+      fehler(ws, "Serverfehler – bitte noch einmal versuchen.");
     }
   });
 
@@ -427,6 +493,23 @@ const herzschlag = setInterval(() => {
   }
 }, HERZSCHLAG_MS);
 herzschlag.unref?.();
+
+// Claude 12.12.: wartende Räume ohne jede Regung (Beitritt, Einstellung, Chat, Start …) schließen nach
+// RAUM_LEERLAUF_S – sonst hält ein vergessener Tab einen der wenigen Räume beliebig lange besetzt.
+const leerlauf = setInterval(() => {
+  const jetzt = Date.now();
+  for (const raum of [...raeume.values()]) {
+    if (raum.zustand !== "wartet" || jetzt - raum.regung < RAUM_LEERLAUF_S * 1000) continue;
+    for (const s of raum.spieler.values()) {
+      if (!s.ws) continue;
+      sende(s.ws, { t: "entfernt", grund: "leerlauf" });
+      const vc = connectionen.get(s.ws);
+      if (vc) { vc.raumId = null; vc.spielerId = null; }
+    }
+    closeRaum(raum);
+  }
+}, 20000);
+leerlauf.unref?.();
 
 function rateLimitet(ws) {
   const v = connectionen.get(ws);
@@ -480,6 +563,8 @@ function verlasseRaum(ws) {
     waehleNeuenLeiter(raum);
     raumAnClients(raum);
     pusheRaeume();
+    // Claude 12.12.: sind nur noch Spieler ohne Verbindung übrig, läuft dieselbe Frist wie beim leeren Raum
+    if (raum.zustand === "laeuft" && [...raum.spieler.values()].every(x => x.getrennt)) planeLeerraumRunde(raum);
   } else if (raum.zustand === "laeuft") {
     // Etappe 6c: laufende Runde ohne jeden Spieler – 2 min warten
     // (Wiederverbinden möglich), dann schließen.
@@ -502,11 +587,15 @@ function verarbeiteClientNachricht(ws, daten, binary) {
   if (n.t === "testTrennen" && process.env.DW_TEST === "1") { ws.terminate(); return; }
   switch (n.t) {
     case "erstelle": {
+      if (versionFalsch(n)) return sende(ws, { t: "fehler", text: VERSION_TEXT, neuladen: true });
       if (v.raumId) return fehler(ws, "Du bist schon in einem Raum.");
       if (raeume.size >= MAX_RAEUME) return fehler(ws, `Alle ${MAX_RAEUME} Räume sind belegt – später wieder versuchen.`);
       const name = pruefeName(n.name);
-      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen).");
-      const raum = neuerRaum(name);
+      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen, ohne < > & \" ' und nicht „Raum“).");
+      if ([...raeume.values()].filter(r => r.adresse === v.adresse).length >= RAEUME_PRO_ADRESSE) {
+        return fehler(ws, "Du hast schon einen Raum eröffnet – erst diesen schließen.");
+      }
+      const raum = neuerRaum(name, v.adresse);
       if (!raum) return fehler(ws, "Räume fehlen.");
       // Claude 11.12.: offene Anfrage woanders zurücknehmen – sonst konnte deren Raummaster annehmen und man
       // stand in zwei Räumen
@@ -521,12 +610,13 @@ function verarbeiteClientNachricht(ws, daten, binary) {
     }
     case "anfragen": {
       // Anfrage beim Raummaster stellen (Client steht in keinem Raum)
+      if (versionFalsch(n)) return sende(ws, { t: "fehler", text: VERSION_TEXT, neuladen: true });
       if (v.raumId) return fehler(ws, "Du bist schon in einem Raum.");
       const raum = raeume.get(typeof n.raum === "string" ? n.raum : "");
       if (!raum || raum.zustand !== "wartet") return fehler(ws, "Raum nicht gefunden.");
       if (raum.spieler.size >= MAX_SPIELER) return fehler(ws, "Der Raum ist voll (12 Spieler).");
       const name = pruefeName(n.name);
-      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen).");
+      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen, ohne < > & \" ' und nicht „Raum“).");
       if (v.anfrageId) return fehler(ws, "Du hast schon eine offene Anfrage – erst zurücknehmen.");
       if (raum.anfragen.size >= MAX_ANFRAGEN) return fehler(ws, "Der Raum nimmt gerade keine weiteren Anfragen an.");
       anfrageStellen(ws, v, raum, name);
@@ -596,6 +686,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       if (!raum) return fehler(ws, "Du bist in keinem Raum.");
       const du = raum.spieler.get(v.spielerId);
       if (!du) return;
+      if (n.t !== "lage") raum.regung = Date.now();
       const master = du.leiter;
       switch (n.t) {
         case "annehmen": {
@@ -772,6 +863,8 @@ function verarbeiteClientNachricht(ws, daten, binary) {
 }
 
 function joine(ws, v, raum, name) {
+  name = eindeutigerName(raum, name);
+  raum.regung = Date.now();
   const id = randomBytes(4).toString("hex");
   const team = kleineresTeam(raum);
   // Etappe 6c: Status je Spieler ("raum" / "wertung")
@@ -788,5 +881,5 @@ function joine(ws, v, raum, name) {
 }
 
 httpServer.listen(PORT, HOST, () => {
-  console.log(`Drachenwacht-Server auf http://${HOST}:${PORT} (WS ${WS_PFAD}, max. ${MAX_RAEUME} Räume)`);
+  console.log(`Drachenwacht-Server auf http://${HOST}:${PORT} (WS ${WS_PFAD}, max. ${MAX_RAEUME} Räume, Version ${VERSION})`);
 });
