@@ -153,6 +153,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   const ferneDrachen = new Map();        // Server-Drache-Id -> {d, zustand}
   let rundeDaten = { modus: "stadt", laeuft: false, zeitRest: 0, rundeNr: 1, rundenSiege: {} };
   let katapultDaten = null;
+  let tornadoLadungNetz = null;   // Claude 12.12.: {w, f, aw, af} Ladung + Abklingzeit vom Server (HUD im Mehrspieler)
 
   /** Server-Zustand (zustand.daten, 20×/s) übernehmen: fremde Drachen
    *  (Lage wird separat interpoliert und pro Bild gesetzt), eigene
@@ -214,6 +215,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     // ---- Katapult (Etappe 6b3: incl. fliegender Feuerbälle – der Client
     // zeichnet sie mit der vorhandenen Optik, der Einschlag kommt als Ereignis)
     katapultDaten = daten.katapult || null;
+    tornadoLadungNetz = daten.tl || null;
     if (netzModus) katapultSys.uebernehmeNetz(katapultDaten ? katapultDaten.f : []);
     // ---- Ei (nur Anzeige; die Regeln rechnet der Server)
     if (daten.ei && daten.ei.z) {
@@ -665,6 +667,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       })),
       tornados: tornadoSys.tornados(),
       katapult: katapultSys.info(),
+      tornadoLadung: { l: tornadoSys.ladung(), a: tornadoSys.abklingen() },
       ei: eiSys.info(),
       runde: { modus: r.modus, laeuft: r.laeuft, zeitRest: r.zeitRest,
                rundeNr: r.rundeNr, rundenSiege: r.rundenSiege,
@@ -698,5 +701,6 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     fernEintraege: () => ferneDrachen,
     holeRundeNetz: () => rundeDaten,
     holeKatapultNetz: () => katapultDaten,
+    holeTornadoLadungNetz: () => tornadoLadungNetz,
   };
 }

@@ -27,7 +27,10 @@ import * as THREE from "three";
 import { baueTornado } from "./tornado-modell.js";
 
 // ---- Konstanten (Regeln von Alex, bestätigt; Tabelle in NOTIZEN.md)
-const LADE_DAUER = 10;             // s von 0 auf 100 %
+const LADE_DAUER = 10;             // s von 0 auf 100 % (mit der Mindestzahl Kreisender)
+const LADE_BONUS_JE = 2;           // s schneller je zusätzlichem Kreisenden (Alex 12.12.: Teamspiel lohnt sich)
+const LADE_DAUER_MIN = 6;          // s: schneller geht es nicht
+const ABKLINGZEIT = 30;            // s nach dem Zerfall ohne Laden (Alex 12.12.: sonst kreisen alle nur noch am See)
 const LADE_SINKEN = 0.05;          // Ladung/s ohne gültige Bedingung
 const STOER_VERLUST = 0.15;        // Ladung bei Störung
 const STOER_STOCKUNG = 1;          // s Stockung danach
@@ -84,8 +87,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   // ---- Zustand
   const team = {   // je Team: {ladung, stockungBis, storer, letzteLadung}
     // auflader: wer beim Aufladen mitgekreist ist (Claude 11.12., Alex: „sollen extra belohnt werden“)
-    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set() },
-    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set() },
+    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0 },
+    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0 },
   };
   const aktive = new Map();   // art -> Tornado (je Team höchstens einer)
   let zeit = 0;
@@ -153,6 +156,12 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   // ---- Ladung: je Team prüfen
   function aktualisiereLadung(art, dt) {
     const t = team[art];
+    // Claude 12.12. (Alex): solange der eigene Tornado lebt und 30 s nach seinem Zerfall lädt nichts
+    // (vorher lud es weiter und eine volle Ladung verpuffte – oder man lud knapp unter 100 % vor)
+    if (aktive.has(art) || zeit < t.bereitAb) {
+      t.ladung = 0; t.auflader.clear(); t.storer = null; t.gesehen.clear(); t.stockungBis = -1;
+      return;
+    }
     const lebend = verwaltung.drachen.filter(d => d.lebt && d.team === art);
     const noetig = Math.ceil(lebend.length / 2);
     const kreisend = [];
@@ -182,17 +191,21 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     for (const dd of kreisend) t.gesehen.set(dd.id, zeit);
     let gestört = false;
     let trafWer = false;
+    // Alex 12.12.: Wer den Kreis verlässt, stört nur, wenn danach die Mindestzahl fehlt –
+    // ein Getroffener stört immer (vorher störte jeder Abgang, auch ein überzähliger)
+    let verliess = false;
     for (const id of vorher) {
       if (jetzt.has(id)) continue;
       if (imBereich.has(id)) {
         const zuletzt = t.gesehen.get(id);
         if (zuletzt !== undefined && zeit - zuletzt < STOER_GNADZEIT) continue;
       }
-      gestört = true;
+      verliess = true;
       const vv = verwaltung.finde(id);
       if (vv && vv.letzterTrefferZeit !== undefined &&
           zeit - vv.letzterTrefferZeit < 2) trafWer = true;
     }
+    if (trafWer || (verliess && kreisend.length < noetig)) gestört = true;
     t.storer = kreisend;
     if (zeit < t.stockungBis) return;   // stockt nach Störung
     if (gestört) {
@@ -203,7 +216,11 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       return;
     }
     if (kreisend.length >= noetig && noetig > 0) {
-      t.ladung = Math.min(1, t.ladung + dt / LADE_DAUER);
+      // Bonus nur für ABSICHTLICH Kreisende – wer nur zum Tanken/Heilen über der Quelle kreist, zählt zwar zur
+      // Mindestzahl, beschleunigt aber nicht (Messung 12.12.: sonst 57 % statt ~50 % Wassersiege)
+      const absichtlich = kreisend.filter(d => !d.kreistNurZumHeilen).length;
+      const dauer = Math.max(LADE_DAUER_MIN, LADE_DAUER - LADE_BONUS_JE * Math.max(0, absichtlich - noetig));
+      t.ladung = Math.min(1, t.ladung + dt / dauer);
       for (const dd of kreisend) t.auflader.add(dd.id);
       statistik.ladungMax[art] = Math.max(statistik.ladungMax[art], t.ladung);
       if (t.ladung >= 1) {
@@ -269,7 +286,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     }
     szene.remove(t.modell.gruppe);
     if (aktive.get(t.art) === t) aktive.delete(t.art);
-    // Nach dem Zerfall: kurz keine sofortige Wiederaufladung (Ladung startet bei 0)
+    // Nach dem Zerfall: Abklingzeit, erst dann lädt das Team wieder (Claude 12.12.)
+    if (grund !== "reset") team[t.art].bereitAb = zeit + ABKLINGZEIT;
     return grund;
   }
 
@@ -493,10 +511,18 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   function ladung() {
     return { wasser: +team.wasser.ladung.toFixed(3), feuer: +team.feuer.ladung.toFixed(3) };
   }
+  /** Claude 12.12.: kann das Team gerade laden? (kein eigener Tornado, Abklingzeit vorbei) */
+  function bereit(art) { return !aktive.has(art) && zeit >= team[art].bereitAb; }
+  /** Sekunden bis wieder geladen werden kann (0 = jetzt; solange der Tornado lebt: ABKLINGZEIT erst danach). */
+  function abklingen() {
+    const r = {};
+    for (const a of ["wasser", "feuer"]) r[a] = aktive.has(a) ? null : Math.max(0, +(team[a].bereitAb - zeit).toFixed(1));
+    return r;
+  }
   function reset() {
     for (const t of [...aktive.values()]) entfern(t, "reset");
     for (const a of ["wasser", "feuer"]) {
-      team[a].ladung = 0; team[a].stockungBis = -1; team[a].storer = null;
+      team[a].ladung = 0; team[a].stockungBis = -1; team[a].storer = null; team[a].bereitAb = 0;
       team[a].gesehen.clear();
       team[a].auflader.clear();
       statistik.entstanden[a] = 0; statistik.ladungMax[a] = 0;
@@ -554,7 +580,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   }
 
   return {
-    aktualisiere, reset, tornados, ladung, erzeuge, kreist,
+    aktualisiere, reset, tornados, ladung, bereit, abklingen, erzeuge, kreist,
     uebernehme, aktualisiereNetz, wirkeBewegungNetz,
     statistik: () => JSON.parse(JSON.stringify(statistik)),
     // Rohzugriff (main.js: Kollisionskugeln für strahlen.js)
@@ -581,7 +607,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     },
     konstanten: { LADE_DAUER, LADE_SINKEN, STOER_VERLUST, STOER_STOCKUNG,
       KREIS_MIN_GRAD, KREIS_HOEHE_MAX, QUELLE_MARKT_ZEIT, KRAFT_SINKEN,
-      KRAFT_PRO_MENGE, LEBEN_MIN, LEBEN_MAX, LENKUNG_MAX,
+      KRAFT_PRO_MENGE, LEBEN_MIN, LEBEN_MAX, LENKUNG_MAX, ABKLINGZEIT,
       WASSER_LOESCH_RATE, FEUER_ZUEND_RATE, DRACHE_SCHADEN_RATE,
       // Etappe 5g
       AUFZUG_MAX, WIRBEL_ZIEHUNG, WIRBEL_UMLAUF, WIRBEL_SCHLEUDERN },

@@ -198,6 +198,7 @@ function kernEreignisse(e) {
       setzeZustand("zwischen");
       break;
     case "hauptmenue":
+      oberflaeche.zeigeStartSeite("menue");   // Claude 12.12.: „Hauptmenü“ = erste Seite
       setzeZustand("start");
       break;
     case "katapultZiel":
@@ -532,13 +533,25 @@ function netzHud(dtRahmen, fps) {
   // Claude 10.12.: TDM-Stand und Ei-Anzeige (Ort + Randpfeil) auch im Mehrspieler
   oberflaeche.zeigeTdmStand(r.laeuft && r.teamAbschuesse ? r : null);
   aktualisiereEiHud();
+  // Claude 12.12.: Tornado-Ladung/Abklingzeit auch im Mehrspieler (vorher gar keine Anzeige)
+  {
+    const tl = kern.holeTornadoLadungNetz();
+    const aktiv = {};
+    for (const tr of tornadoSys.tornados()) aktiv[tr.art] = tr.kraft;
+    const daten = tl ? {
+      wasser: { ladung: tl.w || 0, kraft: aktiv.wasser !== undefined ? aktiv.wasser : null, abklingen: aktiv.wasser !== undefined ? null : (tl.aw || 0) },
+      feuer: { ladung: tl.f || 0, kraft: aktiv.feuer !== undefined ? aktiv.feuer : null, abklingen: aktiv.feuer !== undefined ? null : (tl.af || 0) },
+    } : null;
+    oberflaeche.zeigeTornado(r.laeuft && zustand === "netz" ? daten : null);
+  }
   const kz = kern.holeKatapultNetz();
   // Claude 10.12.: nur während der Runde und mit Ladezeit (vorher „Katapult lädt: NaN s“ auch auf dem Endbildschirm)
-  oberflaeche.zeigeKatapult(spielerArt === "feuer" && kz && r.laeuft && zustand === "laeuft"
+  // Claude 12.12.: im Mehrspieler heißt der Zustand "netz" (vorher "laeuft" → Anzeige kam nie)
+  oberflaeche.zeigeKatapult(spielerArt === "feuer" && kz && r.laeuft && zustand === "netz"
     ? { bereit: !!kz.b, ladung: kz.l || 0, ladezeit: katapultSys.konstanten.KATAPULT_LADEZEIT } : null);
   // Etappe 5g: „Feuerball!“-Warnung für Wasser (aus dem Server-Abbild),
   // solange ein Ball fliegt (alle ~2 s)
-  if (kz && Array.isArray(kz.f) && kz.f.length && spielerArt === "wasser" && zustand === "laeuft" &&
+  if (kz && Array.isArray(kz.f) && kz.f.length && spielerArt === "wasser" && zustand === "netz" && r.laeuft &&
       zeitReal - letzteFbWarnung > 2) {   // nur in der laufenden Runde (Claude 11.12.: kam sonst noch im Raum)
     letzteFbWarnung = zeitReal;
     const f = kz.f[0];
@@ -920,12 +933,12 @@ function schleife(zeit) {
       oberflaeche.zeigeKatapult(spielerArt === "feuer" && modus.laeuft()
         ? { bereit: kz.bereit, ladung: kz.ladung, ladezeit: kz.ladezeit } : null);
       // Etappe 5b: Tornado-Ladebalken für beide Teams
-      const l = tornadoSys.ladung();
+      const l = tornadoSys.ladung(), ab = tornadoSys.abklingen();
       const aktiv = {};
       for (const tr of tornadoSys.tornados()) aktiv[tr.art] = tr.kraft;
       const daten = {};
       for (const art of ["wasser", "feuer"]) {
-        daten[art] = { ladung: l[art], kraft: aktiv[art] !== undefined ? aktiv[art] : null };
+        daten[art] = { ladung: l[art], kraft: aktiv[art] !== undefined ? aktiv[art] : null, abklingen: ab[art] };
       }
       oberflaeche.zeigeTornado(modus.laeuft() ? daten : null);
     }

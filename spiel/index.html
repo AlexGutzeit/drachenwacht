@@ -21,9 +21,6 @@
   h1 { font-size: clamp(34px, 7vw, 64px); margin: 0 0 10px; letter-spacing: 2px;
     color: #7fd8e8; text-shadow: 0 2px 18px rgba(64,196,224,.45); }
   .geschichte { max-width: 620px; line-height: 1.5; color: #c8d8e4; margin: 0 0 22px; }
-  .steuerung-hilfe { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center;
-    font-size: 14px; color: #9fb4c4; margin-bottom: 26px; }
-  .steuerung-hilfe b { color: #eef3f8; }
   button { font: inherit; font-size: 18px; padding: 12px 34px; border-radius: 10px;
     border: 1px solid #4aa8c0; background: linear-gradient(180deg, #1d6d86, #14506a);
     color: #fff; cursor: pointer; box-shadow: 0 4px 18px rgba(30,140,180,.35); }
@@ -251,17 +248,26 @@
   /* Etappe 5a: Wertungstabelle (Pause + Ende), quer lesbar, scrollen erlaubt */
   .wertung-rollo { overflow-x: auto; max-width: min(92vw, 700px); margin: 10px auto; }
   /* Startbildschirm auf dem Handy quer: kompakter und scrollbar */
-  #start-bildschirm { overflow-y: auto; }
+  #start-bildschirm { overflow-y: auto; justify-content: safe center; }
+  /* Claude 12.12.: zwei Seiten im Startbildschirm */
+  .start-seite { display: flex; flex-direction: column; align-items: center; width: 100%; }
+  .menue-spalte { display: flex; flex-direction: column; gap: 14px; width: min(320px, 86vw); }
+  .menue-spalte button { width: 100%; font-size: 20px; padding: 14px 20px; }
+  .seiten-titel { margin: 0 0 8px; font-size: 22px; color: #cfe6ee; letter-spacing: 1px; }
+  button.zweitrangig { background: rgba(20,60,80,.55); box-shadow: none; }
+  #einzel-wahl .knopf-reihe { margin-top: 4px; }
   @media (max-height: 500px) {
     #start-bildschirm { justify-content: flex-start; padding-top: 6px; }
     #start-bildschirm h1 { font-size: 26px; margin-bottom: 2px; }
     /* Auf sehr kurzen Bildschirmen entfällt die Geschichte (Platz für die Wahlzeilen) */
     #start-bildschirm .geschichte { display: none; }
-    #start-bildschirm .steuerung-hilfe { font-size: 11px; margin-bottom: 6px; gap: 10px; }
     #start-bildschirm .wahl-zeile { margin-bottom: 8px; gap: 6px; font-size: 13px; }
     #start-bildschirm .wahl-knopf { font-size: 13px; padding: 4px 12px; }
     #start-bildschirm .knopf-reihe button { padding: 8px 26px; font-size: 16px; }
     #start-bildschirm .danksagung { margin-top: 0.4em; font-size: 0.62em; }
+    #start-bildschirm .menue-spalte { gap: 8px; }
+    #start-bildschirm .menue-spalte button { padding: 9px 20px; font-size: 17px; }
+    #start-bildschirm .seiten-titel { font-size: 17px; margin-bottom: 4px; }
   }
   /* Pause mit Wertung muss auf dem Handy quer ganz passen (Knöpfe unten sichtbar) */
   #pause-bildschirm h1 { font-size: clamp(26px, 5vw, 48px); margin-bottom: 2px; }
@@ -295,25 +301,31 @@
     pointer-events: none; text-shadow: 0 1px 6px #000; }
   #nest-hinweis small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; color: #cfd8e2; }
 
-  /* Hochformat-Hinweis: schmales Band oben, lässt alle Taps durch */  #hochformat-hinweis { position: fixed; top: 0; left: 0; right: 0; z-index: 40;
-    display: none; align-items: center; justify-content: center; text-align: center;
-    background: rgba(8,16,28,.78); font-size: 13px; line-height: 1.3; color: #cfe2ee;
-    padding: 6px 12px; box-sizing: border-box; pointer-events: none; }
-  /* Ladebildschirm (laden.js): Feuer und Wasser umkreisen sich */
+  /* Hochformat-Hinweis: Claude 12.12. (Alex) kein Band mehr über Titel/HUD, sondern eine Zeile im Hauptmenü */
+  #hochformat-hinweis { display: none; align-items: center; justify-content: center; text-align: center;
+    font-size: 13px; line-height: 1.3; color: #9fb4c4; margin: 16px 0 0; max-width: 86vw; }
+  /* Ladebildschirm (laden.js): Feuer- und Wasserdrache jagen sich im Kreis (Claude 12.12., vorher Kugeln) */
   #lade-bildschirm { z-index: 50; background: radial-gradient(ellipse at 50% 40%, #12304a, #060d16 70%);
     transition: opacity .6s ease; }
   #lade-bildschirm.weg { opacity: 0; pointer-events: none; }
-  .lade-zeichen { width: 132px; height: 132px; position: relative; margin-bottom: 26px; animation: lade-dreh 2.4s linear infinite; }
-  .lade-zeichen span { position: absolute; width: 46px; height: 46px; border-radius: 50%; top: 43px; }
-  .lade-zeichen .wasser { left: 0; background: radial-gradient(circle at 35% 35%, #bff4ff, #39a9d8 45%, #135a86);
-    box-shadow: 0 0 22px 6px rgba(70,190,240,.55); animation: lade-puls 1.2s ease-in-out infinite; }
-  .lade-zeichen .feuer { right: 0; background: radial-gradient(circle at 35% 35%, #fff2b0, #ff9a2e 45%, #b8340f);
-    box-shadow: 0 0 22px 6px rgba(255,130,40,.55); animation: lade-puls 1.2s ease-in-out infinite .6s; }
-  .lade-zeichen::after { content: ""; position: absolute; inset: 52px; border-radius: 50%;
+  .lade-zeichen { width: 180px; height: 180px; position: relative; margin-bottom: 18px; animation: lade-dreh 3.2s linear infinite; }
+  .lade-drache { position: absolute; width: 84px; height: 84px; top: 48px; overflow: visible; }
+  .lade-drache.wasser { left: -6px; filter: drop-shadow(0 0 9px rgba(70,190,240,.75)); }
+  .lade-drache.feuer { right: -6px; transform: rotate(180deg); filter: drop-shadow(0 0 9px rgba(255,130,40,.75)); }
+  .lade-drache .fl { transform-box: view-box; transform-origin: -5px -8px; animation: lade-flap .45s ease-in-out infinite alternate; }
+  .lade-drache.feuer .fl { animation-delay: -.22s; }
+  .lade-drache .rippe { fill: none; stroke: rgba(255,255,255,.4); stroke-width: .8; }
+  .lade-drache .kamm { stroke: rgba(0,0,0,.28); stroke-width: 1.6; stroke-dasharray: 2 2.2; }
+  .lade-drache .auge { fill: #fff; }
+  .lade-drache .atem { transform-box: fill-box; transform-origin: 50% 100%; animation: lade-atem .9s ease-in-out infinite; }
+  .lade-drache.wasser .atem { fill: rgba(200,244,255,.9); }
+  .lade-drache.feuer .atem { fill: #ffd35a; animation-delay: -.45s; }
+  .lade-zeichen::after { content: ""; position: absolute; inset: 74px; border-radius: 50%;
     background: radial-gradient(circle, rgba(255,255,255,.85), rgba(200,230,255,0) 70%); filter: blur(3px);
     animation: lade-dampf 1.2s ease-in-out infinite; }
   @keyframes lade-dreh { to { transform: rotate(360deg); } }
-  @keyframes lade-puls { 50% { transform: scale(1.18); } }
+  @keyframes lade-flap { to { transform: scaleX(.3) scaleY(.9); } }
+  @keyframes lade-atem { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: .95; transform: scale(1.15) translateY(-2px); } }
   @keyframes lade-dampf { 50% { transform: scale(1.6); opacity: .4; } }
   #lade-balken { width: min(320px, 70vw); height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; }
   #lade-fill { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #39a9d8, #9fe4f4, #ffb24a);
@@ -379,6 +391,8 @@
   }
   /* Etappe 6b3: Schubhebel/Touch-Knöpfe hinter Menü-Bildschirmen verdecken */
   body.ms-menue #touch-ui { display: none !important; }
+  /* Claude 12.12.: Steuerknöpfe schienen blass durch Haupt-/Einzelspieler-/Pausemenü – außerhalb des Spiels aus */
+  body.im-menue #touch-ui, body.im-menue #schubhebel { display: none !important; }
   body.ms-menue #schubhebel { display: none !important; }
   @media (max-height: 500px) {
     #mehrspieler-bildschirm, #raum-bildschirm { justify-content: flex-start; padding-top: 8px; }
@@ -394,7 +408,7 @@
 </head>
 <body>
   <div class="bildschirm" id="lade-bildschirm">
-    <div class="lade-zeichen"><span class="wasser"></span><span class="feuer"></span></div>
+    <div class="lade-zeichen"><svg class="lade-drache wasser" viewBox="-50 -50 100 100" aria-hidden="true"><defs><radialGradient id="lg-wasser" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="#d4f7ff"/><stop offset=".45" stop-color="#39a9d8"/><stop offset="1" stop-color="#0f4c74"/></radialGradient></defs><g fill="url(#lg-wasser)"><g class="fl"><path d="M-5 -14 C -16 -24 -32 -26 -46 -18 C -40 -14 -40 -9 -42 -4 C -35 -6 -31 -2 -30 3 C -24 -1 -19 1 -16 6 C -12 0 -8 -2 -5 2 Z"/><path class="rippe" d="M-5 -12 L -46 -18 M -5 -10 L -42 -4 M -5 -8 L -30 3 M -5 -6 L -16 6"/></g><g transform="scale(-1 1)"><g class="fl"><path d="M-5 -14 C -16 -24 -32 -26 -46 -18 C -40 -14 -40 -9 -42 -4 C -35 -6 -31 -2 -30 3 C -24 -1 -19 1 -16 6 C -12 0 -8 -2 -5 2 Z"/><path class="rippe" d="M-5 -12 L -46 -18 M -5 -10 L -42 -4 M -5 -8 L -30 3 M -5 -6 L -16 6"/></g></g><path d="M-3.5 14 C -3 26 -9 32 -5 41 L -10 48 L -1 46 L 0 41 C -4 33 4 27 3.5 14 Z"/><path d="M0 -24 C 5 -20 7 -8 6.5 2 C 6 10 4.5 15 0 19 C -4.5 15 -6 10 -6.5 2 C -7 -8 -5 -20 0 -24 Z"/><path d="M0 -41 C 3 -39 5 -34 4.5 -29 C 4 -25 2 -22 0 -22 C -2 -22 -4 -25 -4.5 -29 C -5 -34 -3 -39 0 -41 Z"/><path d="M-3 -31 L -8 -37 L -2 -34 Z M3 -31 L 8 -37 L 2 -34 Z"/></g><path class="kamm" d="M0 -20 L0 14"/><circle class="auge" cx="-2.2" cy="-34" r="1"/><circle class="auge" cx="2.2" cy="-34" r="1"/><ellipse class="atem" cx="0" cy="-47" rx="2.6" ry="4"/></svg><svg class="lade-drache feuer" viewBox="-50 -50 100 100" aria-hidden="true"><defs><radialGradient id="lg-feuer" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="#fff2b0"/><stop offset=".45" stop-color="#ff9a2e"/><stop offset="1" stop-color="#a82c0c"/></radialGradient></defs><g fill="url(#lg-feuer)"><g class="fl"><path d="M-5 -14 C -16 -24 -32 -26 -46 -18 C -40 -14 -40 -9 -42 -4 C -35 -6 -31 -2 -30 3 C -24 -1 -19 1 -16 6 C -12 0 -8 -2 -5 2 Z"/><path class="rippe" d="M-5 -12 L -46 -18 M -5 -10 L -42 -4 M -5 -8 L -30 3 M -5 -6 L -16 6"/></g><g transform="scale(-1 1)"><g class="fl"><path d="M-5 -14 C -16 -24 -32 -26 -46 -18 C -40 -14 -40 -9 -42 -4 C -35 -6 -31 -2 -30 3 C -24 -1 -19 1 -16 6 C -12 0 -8 -2 -5 2 Z"/><path class="rippe" d="M-5 -12 L -46 -18 M -5 -10 L -42 -4 M -5 -8 L -30 3 M -5 -6 L -16 6"/></g></g><path d="M-3.5 14 C -3 26 -9 32 -5 41 L -10 48 L -1 46 L 0 41 C -4 33 4 27 3.5 14 Z"/><path d="M0 -24 C 5 -20 7 -8 6.5 2 C 6 10 4.5 15 0 19 C -4.5 15 -6 10 -6.5 2 C -7 -8 -5 -20 0 -24 Z"/><path d="M0 -41 C 3 -39 5 -34 4.5 -29 C 4 -25 2 -22 0 -22 C -2 -22 -4 -25 -4.5 -29 C -5 -34 -3 -39 0 -41 Z"/><path d="M-3 -31 L -8 -37 L -2 -34 Z M3 -31 L 8 -37 L 2 -34 Z"/></g><path class="kamm" d="M0 -20 L0 14"/><circle class="auge" cx="-2.2" cy="-34" r="1"/><circle class="auge" cx="2.2" cy="-34" r="1"/><ellipse class="atem" cx="0" cy="-47" rx="2.6" ry="4"/></svg></div>
     <h1>Drachenwacht</h1>
     <div id="lade-balken"><div id="lade-fill"></div></div>
     <div id="lade-text">Welt wird geladen …</div>
@@ -449,23 +463,32 @@
     <div id="schub-griff"></div>
   </div>
 
-  <div id="hochformat-hinweis">📱↻ &nbsp;Handy quer halten – das Spiel läuft aber auch so weiter.</div>
 
   <div class="bildschirm" id="start-bildschirm">
     <h1>Drachenwacht</h1>
+    <!-- Claude 12.12.: Hauptmenü (erste Seite) -->
+    <div class="start-seite" id="start-menue">
+      <p class="geschichte untertitel">Feuerdrachen gegen Wasserdrachen – brennt die Stadt, oder wird sie gerettet?</p>
+      <div class="menue-spalte">
+        <button id="einzelspieler">Einzelspieler</button>
+        <button id="mit-freunden">Mehrspieler</button>
+        <button id="einstellungen">Einstellungen</button>
+        <button id="anleitung-knopf">Anleitung</button>
+      </div>
+      <div id="hochformat-hinweis">📱↻ &nbsp;Tipp: Quer gehaltenes Handy zeigt mehr – das Spiel läuft aber auch hochkant.</div>
+      <p class="danksagung" style="margin-top:1.4em;font-size:0.72em;opacity:0.7;max-width:36em;text-align:center">
+        Drachenmodell: <a href="https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710" target="_blank" rel="noopener" style="color:inherit">„Dragon Flying Cycle“</a>
+        von <a href="https://sketchfab.com/RedCoreTimber" target="_blank" rel="noopener" style="color:inherit">RedCoreTimber</a>,
+        Lizenz <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>
+        (Feuerdrache: umgefärbt).
+      </p>
+    </div>
+    <!-- Claude 12.12.: Einzelspieler-Wahl (Modus, Team, Schwierigkeit …) -->
+    <div class="start-seite" id="einzel-wahl" hidden>
+    <h2 class="seiten-titel">Einzelspieler</h2>
     <p class="geschichte" id="start-geschichte">Feuerdrachen wollen die Stadt niederbrennen, Wasserdrachen wollen sie retten.
       Wähle dein Team – drei gegen drei, Seite an Seite mit zwei Gefährten. Löschen oder anzünden, Katapult, Tornado:
       Am Ende zählt, ob noch mindestens die Hälfte der Stadt steht.</p>
-    <div class="steuerung-hilfe" id="hilfe-tastatur">
-      <span><b>W/S oder ↑/↓</b> nicken</span>
-      <span><b>A/D oder ←/→</b> kurven</span>
-      <span><b>Q/E</b> Rolle</span>
-      <span><b>R</b> Looping</span>
-      <span><b>Umschalt/Strg/Mausrad</b> Schubhebel</span>
-      <span><b>Leertaste</b> spucken</span>
-      <span><b>P/Esc</b> Pause</span>
-      <span><b>Mausklick</b> Maussteuerung</span>
-    </div>
     <div class="wahl-zeile">
       <b>Modus:</b>
       <button id="modus-stadt" class="wahl-knopf" role="switch" aria-checked="true">Kampf um die Stadt</button>
@@ -511,17 +534,10 @@
     </div>
     <div class="knopf-reihe">
       <button id="start-stadt" hidden>Kampf um die Stadt</button>
+      <button id="einzel-zurueck" class="zweitrangig">Zurück</button>
       <button id="start">Aufsteigen!</button>
-      <button id="mit-freunden">Mit Freunden</button>
-      <button id="einstellungen">Einstellungen</button>
-      <button id="anleitung-knopf">Anleitung</button>
     </div>
-    <p class="danksagung" style="margin-top:1.4em;font-size:0.72em;opacity:0.7;max-width:36em;text-align:center">
-      Drachenmodell: <a href="https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710" target="_blank" rel="noopener" style="color:inherit">„Dragon Flying Cycle“</a>
-      von <a href="https://sketchfab.com/RedCoreTimber" target="_blank" rel="noopener" style="color:inherit">RedCoreTimber</a>,
-      Lizenz <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>
-      (Feuerdrache: umgefärbt).
-    </p>
+    </div>
   </div>
 
   <div class="bildschirm" id="einstellungen-bildschirm" hidden>
@@ -653,7 +669,9 @@
         <h3>Aufladen</h3>
         <ul>
           <li>Mindestens die <b>Hälfte der lebenden Drachen eines Teams</b> kreist über der eigenen großen Quelle (See bzw. Lavaspalte, bis ~40 m Höhe) – <b>alle im selben Drehsinn</b>.</li>
-          <li>Dann füllt sich die Tornado-Anzeige oben in etwa 10 Sekunden. Wird ein Kreisender getroffen oder verlässt er den Kreis, verliert die Ladung 15 % und stockt kurz.</li>
+          <li>Dann füllt sich die Tornado-Anzeige oben in <b>10 Sekunden</b> – jeder <b>weitere</b> Kreisende macht es 2 Sekunden schneller (bis 6 Sekunden).</li>
+          <li>Wird ein Kreisender <b>getroffen</b>, verliert die Ladung 15 % und stockt kurz. Wer den Kreis <b>verlässt</b>, stört nur, wenn danach zu wenige übrig sind.</li>
+          <li>Pro Team gibt es <b>höchstens einen Tornado</b>. Solange er unterwegs ist und noch <b>30 Sekunden nach seinem Zerfall</b> lädt nichts – die Anzeige zählt herunter („wieder in … s“).</li>
         </ul>
         <h3>Wirkung</h3>
         <ul>
@@ -666,6 +684,7 @@
 
       <details>
         <summary>Spielmodi</summary>
+        <p>Allein: <b>Hauptmenü → Einzelspieler</b>, dort Modus, Team, Schwierigkeit und Rundenlänge wählen. Im Mehrspieler stellt das der Raummaster ein.</p>
         <h3>Kampf um die Stadt</h3>
         <p>Es zählt nur die Stadt. Sinkt sie unter <b>20 %</b>, gewinnt Feuer sofort. Sonst entscheidet das Rundenende: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Rundenlänge 5–30 Minuten.</p>
         <h3>Team-Death-Match</h3>
@@ -698,9 +717,9 @@
       </details>
 
       <details>
-        <summary>Mit Freunden (Mehrspieler)</summary>
+        <summary>Mehrspieler</summary>
         <ul>
-          <li><b>Mit Freunden</b> → Namen eingeben → Raum eröffnen. Freunde sehen deinen Raum in der Liste und fragen an; du als Raumleiter nimmst sie an.</li>
+          <li><b>Mehrspieler</b> → Namen eingeben → Raum eröffnen. Freunde sehen deinen Raum in der Liste und fragen an; du als Raumleiter nimmst sie an.</li>
           <li>Bis zu 12 Spieler je Raum (6 je Team). Jeder kann vor dem Start das Team wechseln.</li>
           <li>Der Raumleiter stellt Modus, Dauer und Schwierigkeit ein und ob <b>Bots</b> die Teams auffüllen.</li>
           <li>Bricht deine Verbindung ab, fliegt dein Drache heim, und nach kurzer Zeit übernimmt ein Bot (abschaltbar). Lädst du die Seite neu, kommst du wieder in deine Runde.</li>
@@ -758,7 +777,7 @@
   </div>
 
   <div class="bildschirm" id="mehrspieler-bildschirm" hidden>
-    <h1>Mit Freunden</h1>
+    <h1>Mehrspieler</h1>
     <p class="geschichte">Gemeinsam fliegen: Offene Räume aussuchen und anfragen –
       der Raummaster lässt dich rein. Alle spielen in derselben Welt.</p>
     <div class="einstellungs-liste">

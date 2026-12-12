@@ -19,7 +19,7 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 
 - [🎯 Spielen](#-spielen)
   - [Spielmodi](#spielmodi) · [Bedienung](#bedienung) · [Waffen und Gefahren](#waffen-und-gefahren) ·
-    [👥 Mit Freunden](#-mit-freunden)
+    [👥 Mehrspieler](#-mehrspieler)
 - [🧱 Aufbau](#-aufbau)
 - [🚀 Selbst betreiben](#-selbst-betreiben)
   - [Nur das Spiel](#nur-das-spiel) · [Mit Mehrspieler](#mit-mehrspieler) · [Einstellungen](#einstellungen-env-variablen)
@@ -30,7 +30,10 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 
 ## 🎯 Spielen
 
-![Startbildschirm](bilder/start.png)
+![Einzelspieler: Modus, Team, Schwierigkeit und Rundenlänge wählen](bilder/start.png)
+
+Das Hauptmenü bietet **Einzelspieler**, **Mehrspieler**, **Einstellungen** und **Anleitung**. Im Einzelspieler
+wählt man Modus, Team, Schwierigkeit und Rundenlänge; die Einleitung oben erklärt den gewählten Modus.
 
 ### Spielmodi
 
@@ -57,7 +60,7 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 | Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
 
 Eine ausführliche **Anleitung** (Steuerung, Katapult, Tornado, Modi, Schwierigkeit, Mehrspieler) gibt es im Spiel –
-Knopf „Anleitung“ auf dem Startbildschirm und im Pausenmenü.
+Knopf „Anleitung“ im Hauptmenü und im Pausenmenü.
 
 Heilen und Auftanken geht nur an der großen Quelle des eigenen Teams: Wasser am See, Feuer über dem Lavafeld. Wasser
 füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennenden Häusern.
@@ -65,8 +68,9 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 ### Waffen und Gefahren
 
 - **Strahlen:** gleiche Streuung, gleiches Tempo, gleiche Reichweite. Wasser sinkt leicht, Feuer steigt genauso leicht.
-- **Tornado:** Kreist mindestens die Hälfte eines Teams etwa 10 s gleichsinnig über der eigenen Quelle, zieht ein
-  Tornado quer durch die Stadt. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
+- **Tornado:** Kreist mindestens die Hälfte eines Teams 10 s gleichsinnig über der eigenen Quelle, zieht ein
+  Tornado quer durch die Stadt (jeder weitere Kreisende: 2 s schneller, bis 6 s). Pro Team höchstens einer; nach
+  seinem Zerfall 30 s Pause, bevor wieder geladen werden kann. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
   und schleudert dich hinaus.
 - **Katapult (Feuer):** neben der Feuerhöhle, lädt jede Minute nach. Tief und dicht heranfliegen – der Drache setzt
   sich, man verschiebt einen Zielkreis über der Stadt und schießt; der Einschlag setzt im Umkreis alles in Brand.
@@ -83,11 +87,11 @@ Gilt für **alle** KI-Drachen – Gegner und eigene Gefährten –, damit jede S
 Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genauigkeit beim Anzünden und Löschen
 (Leicht: ungenau und schwebt selten zum Zielen). Katapult und Tornado nutzen alle Stufen gleich.
 
-### 👥 Mit Freunden
+### 👥 Mehrspieler
 
 ![Raum mit vier Spielern und einer offenen Anfrage, aus Sicht des Raummasters](bilder/raum.png)
 
-- „Mit Freunden“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
+- „Mehrspieler“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
   (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage) und dem Raum einen Namen geben.
 - Der Raummaster stellt Modus, Rundenlänge, Schwierigkeit und **Bots** ein: keine (auch ungleiche Teams), gleich viele
   oder gleich viele + N; Teams mit Bots haben mindestens 3 Drachen, höchstens 6.

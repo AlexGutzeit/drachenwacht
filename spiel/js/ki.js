@@ -1284,8 +1284,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (ki.zustand === "katapult" && d.phase === "geparkt") return "katapult";
     // Etappe 5b: eigener Tornado aktiv? Dann nicht mehr kreisen (Aufladen
     // ist zwecklos) – die KI kehrt zu ihrer Aufgabe zurück
+    // Claude 12.12. (Alex): in der Abklingzeit nach dem Zerfall lädt nichts – dann ebenfalls nicht kreisen
     const eigenTornadoAktiv = tornado &&
-      tornado.tornados().some(t => t.art === d.art);
+      (tornado.tornados().some(t => t.art === d.art) || (tornado.bereit && !tornado.bereit(d.art)));
     // Etappe 5b: Tornado-Kreis beibehalten (höchstens ~25 s pro Episode)
     if (ki.zustand === "tornadoKreis" && !ki.tornadoAn && !eigenTornadoAktiv &&
         zeit < (ki.tornadoBis || 0)) {

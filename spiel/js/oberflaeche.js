@@ -14,7 +14,6 @@ export function erzeugeOberflaeche() {
     fps: document.getElementById("fps-anzeige"),
     startKnopf: document.getElementById("start"),
     weiterKnopf: document.getElementById("weiter"),
-    hilfe: document.getElementById("hilfe-tastatur"),
     einstellungen: document.getElementById("einstellungen-bildschirm"),
     einstellungenKnopf: document.getElementById("einstellungen"),
     einstellungenPauseKnopf: document.getElementById("einstellungen-pause"),
@@ -137,6 +136,22 @@ export function erzeugeOberflaeche() {
     z.knopf.addEventListener("click", () => setzeEiZiel(z.n));
   }
   setzeEiZiel(3);
+  // Claude 12.12.: Startbildschirm in zwei Seiten – Hauptmenü und Einzelspieler-Wahl
+  function zeigeStartSeite(seite) {
+    const einzel = seite === "einzel";
+    const menue = document.getElementById("start-menue");
+    const wahl = document.getElementById("einzel-wahl");
+    if (menue) menue.hidden = einzel;
+    if (wahl) wahl.hidden = !einzel;
+    if (el.start) el.start.scrollTop = 0;
+  }
+  const startSeite = () => (document.getElementById("einzel-wahl")?.hidden === false ? "einzel" : "menue");
+  document.getElementById("einzelspieler")?.addEventListener("click", () => zeigeStartSeite("einzel"));
+  document.getElementById("einzel-zurueck")?.addEventListener("click", () => zeigeStartSeite("menue"));
+  window.addEventListener("keydown", (e) => {   // Esc auf der Einzelspieler-Wahl = Zurück
+    if (e.code === "Escape" && el.start && !el.start.hidden && startSeite() === "einzel") zeigeStartSeite("menue");
+  });
+
   // Einleitung auf dem Startbildschirm je Modus (Alex 12.12.)
   const MODUS_TEXT = {
     stadt: "Feuerdrachen wollen die Stadt niederbrennen, Wasserdrachen wollen sie retten. " +
@@ -187,12 +202,7 @@ export function erzeugeOberflaeche() {
   const zeigeFps = new URLSearchParams(location.search).get("fps") === "1";
   if (zeigeFps) el.fps.hidden = false;
 
-  // Touch-Geräte: Tastatur-Hilfe ausblenden (Touch-Buttons sind sichtbar)
-  if (("ontouchstart" in window) || navigator.maxTouchPoints > 0) {
-    el.hilfe.innerHTML =
-      "<span>Links: <b>Steuerknüppel</b> nicken/kurven</span>" +
-      "<span>Rechts: <b>Schubhebel</b> (Tempo, Schweben), <b>Rolle</b>, <b>Looping</b>, <b>Spucken</b></span>";
-  }
+  // Claude 12.12.: Kurz-Steuerhilfe auf dem Startbildschirm entfernt (Alex: steht in der Anleitung)
 
   // Kurzer Hinweis (z. B. „zu tief für Looping“), blendet nach ~1,6 s aus
   let hinweisBis = 0;
@@ -325,6 +335,7 @@ export function erzeugeOberflaeche() {
   }
 
   function zeigeBildschirm(zustand) {
+    document.body.classList.toggle("im-menue", zustand !== "laeuft" && zustand !== "netz");
     el.start.hidden = zustand !== "start";
     el.pause.hidden = zustand !== "pause";
     el.einstellungen.hidden = zustand !== "einstellungen";
@@ -593,9 +604,16 @@ export function erzeugeOberflaeche() {
     const zeilen = [];
     for (const art of ["wasser", "feuer"]) {
       const d = daten[art];
-      if (!d || (d.ladung <= 0 && !d.kraft)) continue;
       const name = art === "wasser" ? "Wassertornado" : "Feuertornado";
       const farbe = art === "wasser" ? "#4ec3e8" : "#ff8a3c";
+      // Claude 12.12.: Abklingzeit nach dem Zerfall (grauer, rückwärts laufender Balken)
+      if (d && d.kraft === null && d.abklingen > 0) {
+        const anteil = Math.min(1, d.abklingen / 30);
+        zeilen.push(`<div class="tornado-ein"><span>${name} wieder in ${Math.ceil(d.abklingen)} s</span>` +
+          `<div class="balken"><div class="fuellung" style="width:${Math.round(anteil * 100)}%;background:#6b7c88"></div></div></div>`);
+        continue;
+      }
+      if (!d || (d.ladung <= 0 && !d.kraft)) continue;
       const wert = d.kraft !== null ? d.kraft : d.ladung;
       const text = d.kraft !== null
         ? `${name} ${Math.round(d.kraft * 100)} %`
@@ -619,7 +637,7 @@ export function erzeugeOberflaeche() {
     zeigeKatapult, zeigeKatapultZiel, zeigeKatapultPlatz, zeigeTornado, zeigeTdmStand,
     wahl: () => ({ team: teamWahl, schwierigkeit: schwierigkeitWahl, dauerMin: dauerWahl,
       modus: modusWahl, tdmZiel, tdmStadtZaehlt: tdmStadt, eiZiel }),
-    setzeModusWahl, setzeTdmZiel, setzeTdmStadt,
+    setzeModusWahl, setzeTdmZiel, setzeTdmStadt, zeigeStartSeite, startSeite,
     zeigeEi, zeigeRundenende,
     eiWeiterKnopf: el.eiWeiterKnopf, eiZwischenHauptmenue: el.eiZwischenHauptmenue,
     startKnopf: el.startKnopf, weiterKnopf: el.weiterKnopf,

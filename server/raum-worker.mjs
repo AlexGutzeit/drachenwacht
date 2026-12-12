@@ -277,6 +277,9 @@ function sendeZustand() {
       sp: d.spuckt ? 1 : 0 })),
     haeuser: delta, hv: voll ? 1 : 0,
     tornados: z.tornados,
+    // Claude 12.12.: Tornado-Ladung + Abklingzeit je Team (HUD der Mitspieler)
+    tl: z.tornadoLadung ? { w: z.tornadoLadung.l.wasser, f: z.tornadoLadung.l.feuer,
+      aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer } : null,
     katapult: { b: z.katapult.bereit ? 1 : 0, l: z.katapult.ladung, s: z.katapult.schuesse,
       x: z.katapult.x, y: z.katapult.y, z: z.katapult.z,
       // Etappe 6b3: fliegende Feuerbälle ({i, v, n, t})
