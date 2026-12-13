@@ -39,7 +39,7 @@ wählt man Modus, Team, Schwierigkeit und Rundenlänge; die Einleitung oben erkl
 
 | Modus | Ziel | Ende |
 |---|---|---|
-| **Kampf um die Stadt** | Nur die Stadt zählt. Wasser löscht, Feuer zündet an. | Fällt die Stadt unter 20 %, gewinnt Feuer sofort; sonst entscheidet am Ende: ab 50 % Wasser, darunter Feuer |
+| **Kampf um die Stadt** | Nur die Stadt zählt. Wasser löscht, Feuer zündet an. | Es zählt der Stand am Rundenende: ab 50 % der Stadt gewinnt Wasser, darunter Feuer (kein vorzeitiger Sieg) |
 | **Team-Death-Match** | Nur Abschüsse zählen. | Wer zuerst das Ziel (Standard 20) erreicht oder nach 10 min mehr hat; bei Gleichstand Verlängerung – der nächste Abschuss gewinnt (höchstens 2 min) |
 | **Goldenes Ei** | Nur abgelieferte Eier zählen. Das Ei liegt auf dem Marktplatz und muss ins eigene Nest. | Wer abliefert, gewinnt die Runde; ohne Ablieferung unentschieden. Wird das Ei bei Zeitablauf getragen, läuft die Runde weiter, bis es ankommt oder fällt. Gewonnene Runden 1–9 (Standard 3) |
 

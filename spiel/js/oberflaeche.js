@@ -390,7 +390,7 @@ export function erzeugeOberflaeche() {
     }
   }
 
-  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei, sofortGrenze = 20 }) {
+  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei }) {
     el.endeTitel.textContent = text;
     el.endeTitel.style.color = sieg ? "#8fe08a" : ergebnis === "unentschieden" ? "#d8d0a0" : "#e07850";
     if (tdm && ergebnis) {
@@ -408,9 +408,8 @@ export function erzeugeOberflaeche() {
           : sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.");
     } else {
       const wer = ergebnis === "wasser" ? "Wasser" : "Feuer";
-      // Regel: unter 20 % sofort Feuer, sonst am Ende ab 50 % Wasser (modus.js)
-      const lage = ergebnis === "wasser" ? `${stadtProzent} % der Stadt stehen noch – mehr als die Hälfte.`
-        : stadtProzent < sofortGrenze ? `Nur noch ${stadtProzent} % der Stadt stehen – unter ${sofortGrenze} % ist sie sofort verloren.`
+      // Regel: am Rundenende ab 50 % Wasser, darunter Feuer (modus.js; die Sofort-Regel gibt es seit 13.12. nicht mehr)
+      const lage = ergebnis === "wasser" ? `${stadtProzent} % der Stadt stehen noch – mindestens die Hälfte.`
         : `Nur noch ${stadtProzent} % der Stadt stehen – weniger als die Hälfte.`;
       el.endeText.textContent = lage + " " + (sieg ? "Euer Team hat gewonnen." : "Euer Team hat verloren.") +
         ` (${wer} ${ergebnis === "wasser" ? "verteidigte" : "eroberte"} die Stadt)`;

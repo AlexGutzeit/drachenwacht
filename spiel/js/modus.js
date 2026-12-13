@@ -1,8 +1,8 @@
 // modus.js – Etappe 4: Spielmodus „Kampf um die Stadt“ (allein gegen KI).
 //
-// Runde 5 min (Standard 300 s). Stadt unter 20 % -> Feuer gewinnt sofort;
-// sonst entscheidet das Rundenende: ab 50 % Wasser, darunter Feuer (Alex 07.12.: „Hälfte zählt“ – bei gleich
-// starken Teams pendelt die Stadt um 45–70 %, mit der reinen 20-%-Regel gewann fast immer Wasser). Teams 3 gegen 3: Spieler + 2 KI
+// Runde 5 min (Standard 300 s). Es entscheidet das Rundenende: ab 50 % Wasser, darunter Feuer (Alex 07.12.:
+// „Hälfte zählt“ – bei gleich starken Teams pendelt die Stadt um 45–70 %). Die frühere Sofort-Regel „unter 20 %
+// gewinnt Feuer sofort“ gibt es seit 13.12. nicht mehr (siehe unten). Teams 3 gegen 3: Spieler + 2 KI
 // im eigenen Team, 3 KI-Gegner. Ohne Spieler (Test/Zeitraffer) nur KI.
 //
 // Werte: stadtProzent aus stadt.zustandsUebersicht(); Abschüsse aus
@@ -10,16 +10,12 @@
 // Die Zuschreibung (wer was entzündet/gelöscht hat) erfolgt über die
 // nächste Strahl-Quelle in der Nähe des Hauses zum Ereigniszeitpunkt.
 
-const STUNKE_MINDEST_PROZENT = 20;   // darunter gewinnt Feuer sofort (nur Stadtmodus)
-// Claude 12.12. (Alex fragte nach der Balance je Rundenlänge): der Stadtzustand schwankt im Lauf einer Runde stark
-// (±17 Prozentpunkte). In langen Runden fällt er deshalb irgendwann fast sicher einmal unter 20 % – bei 30 Minuten
-// endete jede zweite Runde vorzeitig für Feuer (24 aufgezeichnete Runden: Wasser 38 % mit, 67 % ohne Sofort-Regel).
-// Darum sinkt die Sofort-Grenze ab 15 Minuten: 20 min → 18 %, 30 min → 14 % (gemessen 54 % Wasser).
-// Bis 15 Minuten bleibt es bei 20 % (dort ändert die Regel das Ergebnis nicht messbar: 50 / 62 / 42 %).
-export function sofortGrenze(dauerSek) {
-  return dauerSek <= 900 ? STUNKE_MINDEST_PROZENT
-    : Math.max(14, Math.round(STUNKE_MINDEST_PROZENT - (dauerSek - 900) / 150));
-}
+// Alex 13.12.2026: Die Sofort-Regel („Stadt unter 20 % → Feuer gewinnt sofort“) ist ABGESCHAFFT. Seine Gründe:
+// Ein Feuertornado plus drei Drachen bringen die Stadt schnell ins Wanken, eine Minute später wäre sie wieder
+// ausgeglichen – und Wasser hatte gar keine Möglichkeit auf einen Sofort-Sieg. Messung dazu: Die Stadt lag in den
+// betroffenen Runden im Mittel nur 70–100 s unter 20 %, und über die Hälfte dieser Runden stand am Ende (30 min)
+// wieder bei 50 % oder mehr; bei 20-min-Runden endeten 22–29 von 100 vorzeitig – jede für Feuer.
+// Es zählt nur noch der Stand am Rundenende.
 const SIEG_GRENZE_ENDE = 50;         // am Rundenende: ab hier Wasser, darunter Feuer
 const TDM_ZIEL_STANDARD = 20;        // Abschüsse fürs Team (Etappe 5e)
 const TDM_DAUER = 600;               // 10 min (eigene Auswahl nicht nötig)
@@ -143,7 +139,6 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       modus: ei ? "ei" : tdm ? "tdm" : "stadt", art, schwierigkeit,
       dauer: dauer !== undefined ? dauer : (tdm ? TDM_DAUER : 300),
       ohneSpieler: !!ohneSpieler,
-      sofort: sofortGrenze(dauer !== undefined ? dauer : (tdm ? TDM_DAUER : 300)),   // Stadtmodus: darunter gewinnt Feuer sofort
       zeitRest: 0, ergebnis: null, laeuft: true,
       verlaengerung: null,   // null = keine; TDM: Restsekunden, Ei: 0 (läuft, solange das Ei getragen wird)
       tdm: tdm ? {
@@ -357,7 +352,6 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
     return {
       ergebnis: runde ? runde.ergebnis : null,
       stadtProzent: prozent,
-      sofortGrenze: runde ? runde.sofort : STUNKE_MINDEST_PROZENT,
       zeitRest: runde ? Math.max(0, Math.round(runde.zeitRest)) : 0,
       art: spielerTeamArt,
       sieg: !!(runde && !runde.laeuft && runde.ergebnis) && sieg,
@@ -411,7 +405,6 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       }
       return;
     }
-    if (prozent < runde.sofort) { beenden("feuer"); return; }
     if (runde.zeitRest <= 0) {
       runde.zeitRest = 0;
       beenden(prozent >= SIEG_GRENZE_ENDE ? "wasser" : "feuer");
@@ -477,7 +470,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
           ? `Goldenes Ei: wer das Ei im eigenen Nest abliefert, gewinnt die Runde; Runde ${runde.ei.rundeNr} von höchstens ${eiMaxRunden(runde.ei.ziel)}, Ziel ${runde.ei.ziel}`
           : runde && runde.tdm
           ? `Team-Death-Match: ${runde.tdm.ziel} Abschüsse (oder nach 10 min mehr Abschüsse; bei Gleichstand Verlängerung)`
-          : `Unter ${runde ? runde.sofort : STUNKE_MINDEST_PROZENT} % sofort Feuer, sonst am Ende ab 50 % Wasser`,
+          : `Es zählt der Stand am Rundenende: ab ${SIEG_GRENZE_ENDE} % der Stadt gewinnt Wasser, darunter Feuer`,
       },
     };
   }

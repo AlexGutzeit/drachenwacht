@@ -73,12 +73,10 @@ for (const [art, kaputt] of [["feuer", true], ["feuer", false], ["wasser", true]
     `${ende.ergebnis}: „${ende.text}“, sieg ${ende.sieg}`);
 }
 
-// ---------------------------------------------------------------- Sofort-Grenze je Rundenlänge
+// ---------------------------------------------------------------- keine Sofort-Regel mehr (Alex 13.12.)
 {
-  const { sofortGrenze } = await import(new URL("spiel/js/modus.js", WURZEL).href);
-  const g = [300, 600, 900, 1200, 1800].map(sofortGrenze);
-  pruefe("Sofort-Grenze: 20 % bis 15 min, 18 % bei 20 min, 14 % bei 30 min", g.join(",") === "20,20,20,18,14", g.join(","));
-  const probe = (dauer, heil) => {   // heil = Zahl der Häuser, die stehen bleiben
+  const m = await import(new URL("spiel/js/modus.js", WURZEL).href);
+  const probe = (dauer, heil, schritte) => {   // heil = Zahl der Häuser, die stehen bleiben
     const kern = neu();
     let ende = null;
     kern.beiEreignis(e => { if (e.typ === "rundenende") ende = e.details; });
@@ -86,12 +84,14 @@ for (const [art, kaputt] of [["feuer", true], ["feuer", false], ["wasser", true]
     kern.ki.alleEntfernen();
     const br = kern.stadt.haeuser.filter(h => h.brennbar);
     br.slice(heil).forEach(h => kern.brennen.setzeHaus(h.id, { zustand: "zerstoert" }));
-    for (let i = 0; i < 30; i++) kern.schritt(DT);
-    return { prozent: kern.stadt.zustandsUebersicht().zustandProzent, ende: ende ? ende.ergebnis : null, grenze: kern.modus.holeRunde() && kern.modus.details().sofortGrenze };
+    for (let i = 0; i < schritte && !ende; i++) kern.schritt(DT);
+    return { prozent: kern.stadt.zustandsUebersicht().zustandProzent, ende: ende ? ende.ergebnis : null, regel: kern.modus.wertung().runde.regel };
   };
-  const a = probe(300, 5), b = probe(1800, 5), c = probe(1800, 3);
-  pruefe("5-min-Runde: bei ~16 % gewinnt Feuer sofort", a.prozent < 20 && a.prozent >= 14 && a.ende === "feuer", JSON.stringify(a));
-  pruefe("30-min-Runde: bei ~16 % läuft sie weiter, unter 14 % gewinnt Feuer sofort", b.prozent >= 14 && b.ende === null && c.prozent < 14 && c.ende === "feuer", JSON.stringify([b, c]));
+  const a = probe(300, 0, 600), b = probe(1800, 3, 600);
+  pruefe("Stadt bei 0 % bzw. ~10 %: die Runde läuft weiter (kein Sofort-Sieg für Feuer)", a.prozent < 5 && a.ende === null && b.prozent < 14 && b.ende === null, JSON.stringify([a.prozent, a.ende, b.prozent, b.ende]));
+  const c = probe(8, 0, 700);
+  pruefe("… am Rundenende gewinnt dann Feuer (unter 50 %)", c.ende === "feuer", JSON.stringify([c.prozent, c.ende]));
+  pruefe("Regeltext nennt nur noch das Rundenende; sofortGrenze gibt es nicht mehr", /Rundenende/.test(a.regel) && !/sofort/i.test(a.regel) && m.sofortGrenze === undefined, a.regel);
 }
 
 // ---------------------------------------------------------------- Ei: Match endet, Verlängerung endet
