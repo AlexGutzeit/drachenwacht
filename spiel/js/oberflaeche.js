@@ -37,6 +37,10 @@ export function erzeugeOberflaeche() {
     endeTitel: document.getElementById("ende-titel"),
     endeText: document.getElementById("ende-text"),
     endeStats: document.getElementById("ende-stats"),
+    endeVerlauf: document.getElementById("ende-verlauf"),
+    endeVerlaufText: document.getElementById("ende-verlauf-text"),
+    schlussStand: document.getElementById("schluss-stand"),
+    tornadoRufKnopf: document.getElementById("tornado-ruf-knopf"),
     endeNochMalKnopf: document.getElementById("ende-nochmal"),
     endeHauptmenueKnopf: document.getElementById("ende-hauptmenue"),
     startStadtKnopf: document.getElementById("start-stadt"),
@@ -320,7 +324,7 @@ export function erzeugeOberflaeche() {
       return;
     }
     el.katapultAnzeige.hidden = false;
-    reiheUnter(el.katapultAnzeige, ["runden-zeit", "tdm-stand", "ei-stand"]);
+    reiheUnter(el.katapultAnzeige, ["runden-zeit", "schluss-stand", "tdm-stand", "ei-stand"]);
     const text = k.bereit ? "Katapult bereit" :
       `Katapult lädt: ${Math.ceil((1 - k.ladung) * k.ladezeit)} s`;
     if (text !== letzterKatapultText) {
@@ -390,7 +394,70 @@ export function erzeugeOberflaeche() {
     }
   }
 
-  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei }) {
+  /** Claude 13.12. (Alex: „Rundenverlauf finde ich auch interessant“): Kurve des Stadtzustands über die Runde –
+   *  blau über der 50-%-Linie (Wasser führt), orange darunter (Feuer führt). verlauf = { schritt (s), werte [%] } */
+  function zeichneVerlauf(verlauf) {
+    const c = el.endeVerlauf, tx = el.endeVerlaufText;
+    if (!c || !tx) return;
+    const werte = verlauf && Array.isArray(verlauf.werte) ? verlauf.werte.map(v => Math.max(0, Math.min(100, +v || 0))) : [];
+    if (werte.length < 3) { c.hidden = true; tx.hidden = true; return; }
+    c.hidden = false; tx.hidden = false;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const B = Math.max(240, Math.min(560, c.clientWidth || 480)), H = Math.max(60, c.clientHeight || 110);
+    c.width = Math.round(B * dpr); c.height = Math.round(H * dpr);
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, B, H);
+    const l = 42, r = 10, o = 8, u = 18, w = B - l - r, h = H - o - u;
+    const x = (i) => l + w * i / (werte.length - 1), y = (v) => o + h * (1 - v / 100);
+    g.fillStyle = "rgba(8,16,28,0.55)"; g.fillRect(l, o, w, h);
+    // Flächen: oberhalb der Mitte blau, unterhalb orange (über einen Ausschnitt je Hälfte)
+    const flaeche = (oben) => {
+      g.save(); g.beginPath();
+      if (oben) g.rect(l, o, w, h / 2); else g.rect(l, o + h / 2, w, h / 2);
+      g.clip(); g.beginPath(); g.moveTo(x(0), y(50));
+      for (let i = 0; i < werte.length; i++) g.lineTo(x(i), y(werte[i]));
+      g.lineTo(x(werte.length - 1), y(50)); g.closePath();
+      g.fillStyle = oben ? "rgba(78,195,232,0.45)" : "rgba(255,138,60,0.45)"; g.fill(); g.restore();
+    };
+    flaeche(true); flaeche(false);
+    g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = 1; g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(l, y(50)); g.lineTo(l + w, y(50)); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = "#eef3f8"; g.lineWidth = 1.6; g.lineJoin = "round"; g.beginPath();
+    for (let i = 0; i < werte.length; i++) { if (i) g.lineTo(x(i), y(werte[i])); else g.moveTo(x(i), y(werte[i])); }
+    g.stroke();
+    g.fillStyle = "#cfd8e2"; g.font = "11px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "right";
+    for (const v of [100, 50, 0]) g.fillText(v + " %", l - 4, y(v));
+    const dauer = (werte.length - 1) * (verlauf.schritt || 5);
+    g.textBaseline = "top"; g.textAlign = "left"; g.fillText("0:00", l, o + h + 4);
+    g.textAlign = "right"; g.fillText(`${Math.floor(dauer / 60)}:${String(Math.round(dauer % 60)).padStart(2, "0")}`, l + w, o + h + 4);
+    let wechsel = 0;
+    for (let i = 1; i < werte.length; i++) if ((werte[i] >= 50) !== (werte[i - 1] >= 50)) wechsel++;
+    const anteil = Math.round(100 * werte.filter(v => v >= 50).length / werte.length);
+    tx.textContent = `Stadtverlauf: tiefster Stand ${zahl(Math.min(...werte))} %, höchster ${zahl(Math.max(...werte))} % · ` +
+      `Wasser führte ${zahl(anteil)} % der Zeit · Führung wechselte ${zahl(wechsel)}-mal`;
+  }
+
+  /** Schlussminute (Alex 13.12.: „Schlussminute hervorheben ist auch gut“): Im Stadtmodus zählt nur der Stand am
+   *  Rundenende – in den letzten 60 s die Zeit hervorheben und den Stand ausschreiben. daten = { rest, prozent } | null */
+  let schlussText = "";
+  function zeigeSchluss(daten) {
+    const an = !!daten && daten.rest > 0 && daten.rest <= 60;
+    if (el.rundenZeit) el.rundenZeit.classList.toggle("schluss", an);
+    if (!el.schlussStand) return;
+    if (!an) { el.schlussStand.hidden = true; schlussText = ""; return; }
+    const p = Math.round(daten.prozent), wasser = p >= 50;
+    const text = `Stadt ${p} % – ${wasser ? "Wasser" : "Feuer"} führt`;
+    if (text !== schlussText) {
+      schlussText = text;
+      el.schlussStand.textContent = text;
+      el.schlussStand.classList.toggle("wasser", wasser); el.schlussStand.classList.toggle("feuer", !wasser);
+    }
+    el.schlussStand.hidden = false;
+    reiheUnter(el.schlussStand, ["runden-zeit", "radar", "tornado-ruf-knopf"]);   // Hochformat: unter Karte und Ruf-Knopf
+  }
+
+  function zeigeEnde({ text, stadtProzent, stats, sieg, ergebnis, wertung: w, tdm, ei, verlauf }) {
     el.endeTitel.textContent = text;
     el.endeTitel.style.color = sieg ? "#8fe08a" : ergebnis === "unentschieden" ? "#d8d0a0" : "#e07850";
     if (tdm && ergebnis) {
@@ -424,6 +491,8 @@ export function erzeugeOberflaeche() {
     if (el.endeWertung) el.endeWertung.innerHTML = baueWertungHtml(w);
     zeigeBildschirm("ende");
     el.rundenZeit.hidden = true;
+    zeigeSchluss(null);
+    zeichneVerlauf(!tdm && !ei ? verlauf : null);   // nach dem Einblenden: die Breite der Kurve steht erst dann fest
   }
 
   let letzteStadtProzent = -1;
@@ -615,10 +684,27 @@ export function erzeugeOberflaeche() {
 
   // Etappe 5b: Tornado-Ladebalken für BEIDE Teams („Wassertornado lädt 60 %“)
   let tornadoLetzterText = "";
+  let tornadoRufCb = null;
+  // Der Knopf wird mit der Anzeige neu aufgebaut – deshalb EIN Lauscher auf dem Behälter (pointerdown: reagiert sofort,
+  // auch wenn die Anzeige im selben Augenblick neu gezeichnet wird)
+  for (const behaelter of [el.tornadoAnzeige, el.tornadoRufKnopf]) if (behaelter) behaelter.addEventListener("pointerdown", (e) => {
+    if (!e.target || !e.target.closest || !e.target.closest("[data-ruf]")) return;
+    e.preventDefault(); e.stopPropagation();
+    if (tornadoRufCb) tornadoRufCb();
+  });
+  /** Eigener Ruf-Knopf an der Karte (nur Touch-Geräte): art = "wasser"/"feuer" oder null = ausblenden */
+  function zeigeRufKnopf(art) {
+    const k = el.tornadoRufKnopf;
+    if (!k) return;
+    if (k.hidden !== !art) k.hidden = !art;
+    if (art && !k.classList.contains(art)) { k.classList.remove("wasser", "feuer"); k.classList.add(art); }
+  }
   function zeigeTornado(daten, eigen) {
     if (!el.tornadoAnzeige) return;
-    if (!daten) { el.tornadoAnzeige.hidden = true; return; }
+    if (!daten) { el.tornadoAnzeige.hidden = true; zeigeRufKnopf(null); return; }
     const zeilen = [];
+    const touchUi = document.body.classList.contains("touch");
+    let rufKnopf = null;   // Touch: der Knopf sitzt an der Karte, nicht in der Anzeige
     for (const art of ["wasser", "feuer"]) {
       const d = daten[art];
       const name = art === "wasser" ? "Wassertornado" : "Feuertornado";
@@ -630,13 +716,27 @@ export function erzeugeOberflaeche() {
           `<div class="balken"><div class="fuellung" style="width:${Math.round(anteil * 100)}%;background:#6b7c88"></div></div></div>`);
         continue;
       }
-      // Claude 12.12. (Alex): Die KI-Gefährten beginnen jetzt auch selbst zu kreisen – im EIGENEN Team zeigen, wenn
-      // schon jemand kreist oder dorthin unterwegs ist, aber noch welche fehlen („1 von 2 dabei“): dann weiß man,
-      // dass Mitkreisen hilft. Kommt 20 s lang niemand, bricht die KI ab (ki.js TORNADO_ALLEIN_MAX).
-      if (d && art === eigen && d.kraft === null && d.kreiser > 0 && d.kreiser < d.noetig) {
-        zeilen.push(`<div class="tornado-ein"><span>${name}: ${zahl(d.kreiser)} von ${zahl(d.noetig)} dabei</span>` +
-          `<div class="balken"><div class="fuellung" style="width:${Math.round(Math.min(1, d.ladung || 0) * 100)}%;background:${farbe}"></div></div></div>`);
-        continue;
+      // Claude 12./13.12. (Alex): eigenes Team – Ruf-Knopf und „1 von 2 dabei“.
+      //  · Tornado-Ruf (13.12.): Knopf „🌪 rufen“ (PC: Taste T, Gamepad X), solange ein Ruf möglich ist. Die KI-
+      //    Gefährten fliegen dann 25 s lang zur Quelle (ki.js). Läuft der Ruf: „gerufen · 1 von 2 dabei“.
+      //  · Die Gefährten beginnen auch von selbst: fehlen noch welche, steht da „1 von 2 dabei“ – Mitkreisen hilft.
+      //    Kommt 20 s lang niemand, bricht die KI ab (ki.js TORNADO_ALLEIN_MAX).
+      if (d && art === eigen && d.kraft === null) {
+        const k = d.kreiser || 0, n = d.noetig || 0, genug = n > 0 && k >= n;
+        const rufbar = !(d.ruf > 0) && !(d.rufIn > 0) && !genug;
+        if (rufbar && touchUi) rufKnopf = art;
+        const knopf = rufbar && !touchUi ? `<button class="tornado-ruf ${art}" data-ruf="1">🌪 rufen (T)</button>` : "";
+        // „… dabei“ zeigen, solange welche fehlen ODER schon genug unterwegs sind, aber noch nichts lädt (Anflug) –
+        // sonst wäre die Anzeige nach dem Ruf kurz leer
+        if ((d.ruf > 0 || k > 0) && (!genug || !(d.ladung > 0))) {
+          zeilen.push(`<div class="tornado-ein"><span>${name}${d.ruf > 0 ? " gerufen ·" : ":"} ${zahl(k)} von ${zahl(n)} dabei</span>` +
+            `<div class="balken"><div class="fuellung" style="width:${Math.round(Math.min(1, d.ladung || 0) * 100)}%;background:${farbe}"></div></div>${knopf}</div>`);
+          continue;
+        }
+        if (!(d.ladung > 0)) {
+          if (knopf) zeilen.push(`<div class="tornado-ein"><span>${name}</span>${knopf}</div>`);
+          continue;
+        }
       }
       if (!d || (d.ladung <= 0 && !d.kraft)) continue;
       const wert = d.kraft !== null ? d.kraft : d.ladung;
@@ -646,19 +746,21 @@ export function erzeugeOberflaeche() {
       zeilen.push(`<div class="tornado-ein"><span>${text}</span>` +
         `<div class="balken"><div class="fuellung" style="width:${Math.round(wert * 100)}%;background:${farbe}"></div></div></div>`);
     }
+    zeigeRufKnopf(rufKnopf);
     const html = zeilen.join("");
     if (html !== tornadoLetzterText) {
       tornadoLetzterText = html;
       el.tornadoAnzeige.innerHTML = html;
     }
     el.tornadoAnzeige.hidden = !html;
-    if (html) reiheUnter(el.tornadoAnzeige, ["runden-zeit", "tdm-stand", "ei-stand", "katapult-anzeige"]);
+    if (html) reiheUnter(el.tornadoAnzeige, ["runden-zeit", "schluss-stand", "tdm-stand", "ei-stand", "katapult-anzeige"]);
   }
 
   return {
     zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis, setzeFpsAnzeige, setzeFpsZusatz,
     zeigeSchalterFlugzeug, zeigeSchalterZielhilfe, zeigeArtModus,
-    zeigeRundenZeit, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
+    zeigeRundenZeit, zeigeSchluss, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
+    setzeTornadoRufCb: (fn) => { tornadoRufCb = fn; },
     zeigeKatapult, zeigeKatapultZiel, zeigeKatapultPlatz, zeigeTornado, zeigeTdmStand,
     wahl: () => ({ team: teamWahl, schwierigkeit: schwierigkeitWahl, dauerMin: dauerWahl,
       modus: modusWahl, tdmZiel, tdmStadtZaehlt: tdmStadt, eiZiel }),

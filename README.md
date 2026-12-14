@@ -39,7 +39,7 @@ wählt man Modus, Team, Schwierigkeit und Rundenlänge; die Einleitung oben erkl
 
 | Modus | Ziel | Ende |
 |---|---|---|
-| **Kampf um die Stadt** | Nur die Stadt zählt. Wasser löscht, Feuer zündet an. | Es zählt der Stand am Rundenende: ab 50 % der Stadt gewinnt Wasser, darunter Feuer (kein vorzeitiger Sieg) |
+| **Kampf um die Stadt** | Nur die Stadt zählt. Wasser löscht, Feuer zündet an. | Es zählt der Stand am Rundenende: ab 50 % der Stadt gewinnt Wasser, darunter Feuer (kein vorzeitiger Sieg); in der letzten Minute wird der Stand hervorgehoben, der Endbildschirm zeigt den Verlauf als Kurve |
 | **Team-Death-Match** | Nur Abschüsse zählen. | Wer zuerst das Ziel (Standard 20) erreicht oder nach 10 min mehr hat; bei Gleichstand Verlängerung – der nächste Abschuss gewinnt (höchstens 2 min) |
 | **Goldenes Ei** | Nur abgelieferte Eier zählen. Das Ei liegt auf dem Marktplatz und muss ins eigene Nest. | Wer abliefert, gewinnt die Runde; ohne Ablieferung unentschieden. Wird das Ei bei Zeitablauf getragen, läuft die Runde weiter, bis es ankommt oder fällt. Gewonnene Runden 1–9 (Standard 3) |
 
@@ -60,7 +60,7 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 | Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
 
 **Gamepad:** linker Stick = Nicken/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück,
-B = Abheben vom Katapult, Start = Pause.
+B = Abheben vom Katapult, X = Tornado rufen, Start = Pause.
 
 **Zurück-Taste des Handys:** wirkt wie die Pause-Taste (einmal = Pause, noch einmal = weiterspielen). Die Runde
 verlässt man nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“; erst vom Hauptmenü aus verlässt „Zurück“ die Seite.
@@ -85,6 +85,8 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   Die KI-Gefährten beginnen einen Tornado auch von selbst, wenn er sich lohnt – mit oder ohne Mensch im Team; die
   Anzeige nennt dann z. B. „Wassertornado: 1 von 2 dabei“. Kommt 20 s lang niemand dazu, brechen sie ab und kämpfen
   weiter; fliegt ein Helfer auf die Quelle zu, warten sie bzw. kehren um.
+  **Tornado rufen:** Mit „🌪 rufen“ in der Tornado-Anzeige (Taste T, Gamepad X) schickst du deine Gefährten sofort zur
+  Quelle – auch wenn sie es selbst nicht für lohnend halten (höchstens alle 40 s).
 - **Katapult (Feuer):** neben der Feuerhöhle, lädt jede Minute nach. Tief und dicht heranfliegen – der Drache setzt
   sich, man verschiebt einen Zielkreis über der Stadt und schießt; der Einschlag setzt im Umkreis alles in Brand.
   „Abheben“ startet sofort wieder, mit oder ohne Schuss. Ein Wasserdrache kann den Feuerball abfangen – er stirbt

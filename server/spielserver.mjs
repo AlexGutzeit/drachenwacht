@@ -819,6 +819,10 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           if (raum.worker) raum.worker.postMessage({ t: "abheben", id: du.id });
           break;
         }
+        case "tornadoRuf": {
+          if (raum.zustand === "laeuft" && raum.worker) raum.worker.postMessage({ t: "tornadoRuf", id: du.id });
+          break;
+        }
         case "verlassen": {
           verlasseRaum(ws);
           break;

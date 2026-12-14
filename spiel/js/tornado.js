@@ -88,9 +88,12 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   // ---- Zustand
   const team = {   // je Team: {ladung, stockungBis, storer, letzteLadung}
     // auflader: wer beim Aufladen mitgekreist ist (Claude 11.12., Alex: „sollen extra belohnt werden“)
-    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0 },
-    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0 },
+    // rufBis/rufSperreBis: Tornado-Ruf eines Menschen (Claude 13.12., Alex: „Den Tornado-Ruf finde ich eine gute Idee“)
+    wasser: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0, rufBis: -1, rufSperreBis: -1 },
+    feuer: { ladung: 0, stockungBis: -1, storer: null, letzte: 0, gesehen: new Map(), auflader: new Set(), bereitAb: 0, rufBis: -1, rufSperreBis: -1 },
   };
+  const RUF_DAUER = 25;     // s: so lange gilt ein Ruf („ich will einen Tornado“) – die KI-Gefährten fliegen zur Quelle
+  const RUF_ABSTAND = 40;   // s: frühestens so lange nach einem Ruf der nächste (je Team)
   const aktive = new Map();   // art -> Tornado (je Team höchstens einer)
   let zeit = 0;
   // Etappe 5d: Statistik seit Rundenbeginn (tornadoStatistik in test.js)
@@ -227,6 +230,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       statistik.ladungMax[art] = Math.max(statistik.ladungMax[art], t.ladung);
       if (t.ladung >= 1) {
         t.ladung = 0;
+        t.rufBis = -1;   // der gerufene Tornado ist da
         statistik.entstanden[art]++;   
         erzeuge(art, 1, null, [...t.auflader]);
         t.auflader.clear();
@@ -526,6 +530,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     for (const t of [...aktive.values()]) entfern(t, "reset");
     for (const a of ["wasser", "feuer"]) {
       team[a].ladung = 0; team[a].stockungBis = -1; team[a].storer = null; team[a].bereitAb = 0;
+      team[a].rufBis = -1; team[a].rufSperreBis = -1;
       team[a].gesehen.clear();
       team[a].auflader.clear();
       statistik.entstanden[a] = 0; statistik.ladungMax[a] = 0;
@@ -613,10 +618,24 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         if (!aktive.has(art) && !(zeit < t.bereitAb)) {
           for (const d of verwaltung.drachen) if (d.lebt && d.team === art && d.tornadoAbsicht && !ids.has(d.id)) k++;
         }
-        return { k, n: t.noetig || 0 };
+        // ruf: Restzeit eines laufenden Rufs · rufIn: so lange ist kein neuer Ruf möglich (0 = jetzt möglich;
+        // auch solange der eigene Tornado lebt oder abklingt)
+        const blockiert = aktive.has(art) || zeit < t.bereitAb;
+        return { k, n: t.noetig || 0, ruf: Math.max(0, +(t.rufBis - zeit).toFixed(1)),
+          rufIn: blockiert ? Math.max(1, +(t.bereitAb - zeit).toFixed(1)) : Math.max(0, +(t.rufSperreBis - zeit).toFixed(1)) };
       };
       return { wasser: stand("wasser"), feuer: stand("feuer") };
     },
+    /** Tornado-Ruf eines Menschen: Die KI-Gefährten seines Teams fliegen RUF_DAUER s lang zur Quelle und kreisen
+     *  (ki.js), als würde er selbst schon kreisen. Geht nicht, solange der eigene Tornado lebt/abklingt, und höchstens
+     *  alle RUF_ABSTAND s. Rückgabe: true = Ruf angenommen. */
+    rufe: (art) => {
+      const t = team[art];
+      if (!t || aktive.has(art) || zeit < t.bereitAb || zeit < t.rufSperreBis) return false;
+      t.rufBis = zeit + RUF_DAUER; t.rufSperreBis = zeit + RUF_ABSTAND;
+      return true;
+    },
+    rufAktiv: (art) => !!team[art] && zeit < team[art].rufBis && !aktive.has(art),
     setzeLavaspalte: (pos, feldAbstand) => {
       lavaspaltePos = pos;
       feldAbstandFn = feldAbstand || null;

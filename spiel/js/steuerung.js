@@ -7,7 +7,7 @@ export function istTouchGeraet() {
   return ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 }
 
-export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben } = {}) {
+export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTornadoRuf } = {}) {
   const eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false, looping: false };
   const tasten = new Set();
   const touch = { knueppelNicken: 0, knueppelKurve: 0, boost: false, spucken: false, rolle: 0, looping: false };
@@ -37,13 +37,14 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben } = {}) 
   // ---------------------------------------------------------------- Tastatur
   const relevant = new Set(["KeyW", "KeyS", "KeyA", "KeyD",
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-    "KeyQ", "KeyE", "KeyR", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
+    "KeyQ", "KeyE", "KeyR", "KeyT", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
 
   window.addEventListener("keydown", (e) => {
     if (relevant.has(e.code)) {
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       if ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat) fordereRolle(e.code === "KeyQ" ? -1 : 1);
       if (e.code === "KeyR" && !e.repeat) fordereLooping();
+      if (e.code === "KeyT" && !e.repeat && aufTornadoRuf) aufTornadoRuf();   // Tornado-Ruf (Claude 13.12.)
       if (e.code === "KeyP") { onPause && onPause(); return; }
       if (e.code === "Escape") {
         if (mausAktiv) { beendeZeigersperre(); return; }
@@ -209,6 +210,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben } = {}) 
       if (flanke(3)) fordereLooping();
       if (b(3)) pad.looping = true;
       if (flanke(1) && aufAbheben) aufAbheben();
+      if (flanke(2) && aufTornadoRuf) aufTornadoRuf();   // X: Tornado-Ruf
       if (flanke(9) && onPause) onPause();
     }
   }

@@ -1221,9 +1221,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     }
     return wert;
   }
-  /** Wie viele Teamkameraden (ohne d selbst) machen beim Tornado mit? Wer schon kreist, wer als KI gerade zum
-   *  Kreisen fliegt (d.tornadoAbsicht) und ein Mensch, der nahe an der Quelle ist (seine Absicht kennt man nicht). */
-  let alleinAbbrueche = 0, rueckkehren = 0;
+  let alleinAbbrueche = 0, rueckkehren = 0;   // Zähler für Messung und Tests
   function tornadoQuelle(art) {
     const inf = quellen ? quellen.info() : null;
     return art === "wasser" ? hohen.see : (inf && inf.lavaspalte);
@@ -1238,13 +1236,19 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (weit > TORNADO_ANFLUG_WEIT || !(fz.tempo > 5)) return false;
     return (Math.sin(fz.yaw) * dx + Math.cos(fz.yaw) * dz) / weit >= TORNADO_ANFLUG_COS;
   }
+  /** Wie viele Teamkameraden (ohne d selbst) machen beim Tornado mit? Wer schon kreist, wer als KI gerade zum
+   *  Kreisen fliegt (d.tornadoAbsicht) und ein Mensch, der an der Quelle ist oder auf sie zufliegt (menschKommt). */
   function tornadoMitstreiter(d) {
     const kreisend = new Set(tornado.storer(d.art) || []);
     const c = tornadoQuelle(d.art);
     let n = 0;
+    // Tornado-Ruf (13.12.): Solange der Ruf gilt, zählt jeder fliegende Mensch des Teams als „kommt“ – er hat gerufen
+    // bzw. den Ruf gesehen; die KI wartet an der Quelle auf ihn
+    const ruf = !!(tornado.rufAktiv && tornado.rufAktiv(d.art));
     for (const x of verwaltung.drachen) {
       if (x === d || !x.lebt || x.team !== d.art) continue;
-      if (kreisend.has(x.id) || x.tornadoAbsicht || menschKommt(x, c, false)) n++;
+      if (kreisend.has(x.id) || x.tornadoAbsicht || menschKommt(x, c, false) ||
+          (ruf && x.spieler && !x.unverwundbar && x.phase === "flug")) n++;
     }
     return n;
   }
@@ -1334,7 +1338,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Claude 12.12. (Alex): in der Abklingzeit nach dem Zerfall lädt nichts – dann ebenfalls nicht kreisen
     const eigenTornadoAktiv = tornado &&
       (tornado.tornados().some(t => t.art === d.art) || (tornado.bereit && !tornado.bereit(d.art)));
-    // Etappe 5b: Tornado-Kreis beibehalten (höchstens ~25 s pro Episode)
+    // Etappe 5b: Tornado-Kreis beibehalten (höchstens TORNADO_EPISODE_SEK je Versuch)
     if (ki.zustand === "tornadoKreis" && !ki.tornadoAn && !eigenTornadoAktiv &&
         zeit < (ki.tornadoBis || 0)) {
       // Claude 12.12. (Alex): Fehlen Mitstreiter und kommt TORNADO_ALLEIN_MAX s lang keiner dazu → abbrechen,
@@ -1443,16 +1447,18 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       //     Pause (sonst verpassen sich zwei mit versetzten Pausen immer wieder) und auch kurz nach dem eigenen
       //     Abbruch: Kommt einem der Helfer entgegen, fliegt man gemeinsam zurück (Alex 12.12.)
       //  d) kurz nach dem eigenen Abbruch fliegt ein MENSCH auf die Quelle zu -> umkehren und mitkreisen
+      //  e) ein Mensch des Teams hat den Tornado GERUFEN (Knopf/Taste T) -> wie a): die KI kommt in jedem Fall
       const abklingt = zeit < (ki.tornadoBis || 0);
+      const gerufen = !!(tornado.rufAktiv && tornado.rufAktiv(d.art));
       const selbst = !abklingt && kreisWuenschen(d.art) && zeit - (ki.tornadoZeit || -1e9) > TORNADO_PAUSE;
-      const kameradBis = !spielerKreis && !selbst ? kameradVersuchBis(d, zeit) : 0;
-      const umkehr = !spielerKreis && !selbst && !(kameradBis > 0) &&
+      const kameradBis = !spielerKreis && !gerufen && !selbst ? kameradVersuchBis(d, zeit) : 0;
+      const umkehr = !spielerKreis && !gerufen && !selbst && !(kameradBis > 0) &&
         zeit - (ki.tornadoAbbruchZeit ?? -1e9) < TORNADO_RUECKKEHR && menschImAnflug(d);
-      if (kiKreis < noetig && (spielerKreis || selbst || kameradBis > 0 || umkehr)) {
+      if (kiKreis < noetig && (spielerKreis || gerufen || selbst || kameradBis > 0 || umkehr)) {
         ki.tornadoAn = true;
         ki.tornadoBis = kameradBis > 0 ? kameradBis : zeit + TORNADO_EPISODE_SEK;
         ki.tornadoAlleinSeit = null;
-        if (selbst && !spielerKreis) ki.tornadoZeit = zeit;
+        if (selbst && !spielerKreis && !gerufen) ki.tornadoZeit = zeit;
         if (umkehr) { rueckkehren++; ki.tornadoAbbruchZeit = -1e9; }
         return "tornadoKreis";
       }

@@ -124,7 +124,8 @@
   #hinweis-anzeige { position: fixed; left: 50%; top: 26%; transform: translateX(-50%);
     z-index: 13; pointer-events: none; font-size: 17px; color: #ffd8a0;
     text-shadow: 0 2px 8px rgba(0,0,0,.9); text-align: center;
-    background: rgba(8,16,28,.6); border-radius: 8px; padding: 5px 14px; }
+    background: rgba(8,16,28,.6); border-radius: 8px; padding: 5px 14px;
+    max-width: min(92vw, 400px); box-sizing: border-box; }   /* lange Hinweise umbrechen statt Balken/Meldungen zu überdecken */
   #feind-balken-wurzel { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
   .feind-balken { position: absolute; width: 54px; height: 6px; margin-left: -27px;
     border-radius: 3px; background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.35);
@@ -150,6 +151,19 @@
     color: #eef3f8; text-shadow: 0 2px 8px rgba(0,0,0,.8); background: rgba(8,16,28,.55);
     border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 3px 14px; }
   #ende-stats { color: #c8d8e4; margin: 6px 0 20px; font-size: 17px; }
+  /* Claude 13.12.: Rundenverlauf (Kurve des Stadtzustands) auf dem Endbildschirm */
+  #ende-verlauf { display: block; width: min(560px, 92vw); height: 110px; margin: -8px auto 2px; }
+  #ende-verlauf[hidden], #ende-verlauf-text[hidden] { display: none; }
+  #ende-verlauf-text { color: #c8d8e4; font-size: 13px; margin: 0 0 14px; }
+  @media (max-height: 500px) { #ende-verlauf { height: 72px; } #ende-verlauf-text { margin-bottom: 8px; } }
+  /* Claude 13.12.: Schlussminute – Zeit pulsiert, darunter steht der Stand */
+  #runden-zeit.schluss { color: #ffe08a; border-color: rgba(255,224,138,.7); animation: schlussPuls 1s ease-in-out infinite; }
+  @keyframes schlussPuls { 0%, 100% { box-shadow: 0 0 0 0 rgba(255,224,138,0); } 50% { box-shadow: 0 0 14px 3px rgba(255,224,138,.55); } }
+  #schluss-stand { position: fixed; top: 50px; left: 50%; transform: translateX(-50%); z-index: 14; pointer-events: none;
+    font: 700 15px/1.2 system-ui, sans-serif; text-shadow: 0 1px 3px #000; background: rgba(8,16,28,.6);
+    border-radius: 10px; padding: 3px 12px; white-space: nowrap; }
+  #schluss-stand.wasser { color: #7fd6f5; }
+  #schluss-stand.feuer { color: #ffab6b; }
 
   /* Etappe 5f: Goldenes Ei – HUD-Zeile, Randpfeil, kompakte Runden-Wahl */
   #ei-stand { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); margin-top: 40px;
@@ -222,6 +236,16 @@
     text-shadow: 0 1px 2px #000; }
   #tornado-anzeige .balken { width: 90px; height: 8px; background: rgba(0,0,0,0.5); border-radius: 4px; overflow: hidden; }
   #tornado-anzeige .fuellung { height: 100%; width: 0; }
+  /* Claude 13.12.: Tornado-Ruf. Am PC steht der Knopf in der Tornado-Anzeige (Hinweis auf Taste T); auf Touch-Geräten
+     sitzt er als eigener Knopf an der Karte (Alex 14.12.: „sitzt sehr mittig – an der Map anordnen“): quer links
+     neben dem Radar, hoch darunter. */
+  .tornado-ruf { pointer-events: auto; cursor: pointer; font: 600 13px system-ui, sans-serif; color: #eef3f8;
+    background: rgba(8,16,28,.7); border: 1px solid rgba(255,255,255,.4); border-radius: 16px; padding: 6px 12px; min-height: 32px;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; white-space: nowrap; }
+  .tornado-ruf.wasser { border-color: #4ec3e8; }
+  .tornado-ruf.feuer { border-color: #ff8a3c; }
+  .tornado-ruf:active { background: rgba(255,255,255,.25); }
+  #tornado-ruf-knopf { position: fixed; z-index: 15; right: 154px; top: 12px; min-height: 38px; }
   /* Claude 11.12. (Alex): „Abbrechen“ → „Abheben“ – startet direkt vom Katapult (ohne Esc/Pause) */
   #katapult-abbrechen { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 26;
     background: rgba(80,30,10,.85); border: 1px solid #ff9040; border-radius: 14px;
@@ -241,8 +265,10 @@
     #leben-balken { width: 150px; }
     #boost-balken, #tank-balken { width: 120px; }
     #runden-zeit { left: auto; right: 10px; top: 62px; transform: none; font-size: 20px; padding: 2px 10px; }
+    #schluss-stand { left: auto; right: 10px; top: 96px; transform: none; font-size: 13px; }
     #abschuss-meldungen, body.touch #abschuss-meldungen { top: 100px; right: 102px; max-width: 58vw; }
     #radar, body.touch #radar { right: 10px; top: 100px; width: 84px; height: 84px; }
+    #tornado-ruf-knopf { right: 10px; top: 190px; width: 84px; padding: 6px 2px; }
     #tdm-stand, #ei-stand { top: 186px; margin-top: 0; font-size: 16px; }
     #katapult-anzeige { top: 186px; }   /* mit TDM-/Ei-Stand rückt sie per JS darunter */
     #tornado-anzeige { top: 290px; }
@@ -444,6 +470,7 @@
   </div>
 
   <canvas id="radar" hidden aria-hidden="true"></canvas>
+  <button id="tornado-ruf-knopf" class="tornado-ruf" data-ruf="1" hidden>🌪 rufen</button>
 
   <!-- Kampfsystem-Rückmeldung (Etappe 3a) -->
   <div id="treffer-blende"></div>
@@ -451,6 +478,7 @@
   <div id="feind-balken-wurzel"></div>
   <div id="abschuss-meldungen"></div>
   <div id="runden-zeit" hidden></div>
+  <div id="schluss-stand" hidden></div>
   <div id="tdm-stand" hidden></div>
   <!-- Etappe 5f: Goldenes Ei – Stand-Zeile + Pfeil am Bildschirmrand -->
   <div id="ei-stand" hidden></div>
@@ -610,6 +638,7 @@
           <tr><td><kbd>Leertaste</kbd></td><td>Spucken (Wasser bzw. Feuer), gedrückt halten</td></tr>
           <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Fassrolle links / rechts</td></tr>
           <tr><td><kbd>R</kbd></td><td>Looping</td></tr>
+          <tr><td><kbd>T</kbd></td><td>Tornado rufen – deine Gefährten fliegen zur Quelle und kreisen</td></tr>
           <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause (dort auch „Hauptmenü“ – Runde beenden)</td></tr>
           <tr><td><kbd>M</kbd></td><td>Ton an / aus</td></tr>
           <tr><td>Mausklick ins Bild</td><td>Maussteuerung: die Maus lenkt, linke Taste spuckt, rechte Taste = Looping. <kbd>Esc</kbd> gibt die Maus wieder frei.</td></tr>
@@ -625,6 +654,7 @@
           <tr><td>RT / LT</td><td>Schubhebel vor / zurück (ohne Schubhebel-Steuerung: RT = Boost)</td></tr>
           <tr><td>LB / RB</td><td>Fassrolle links / rechts</td></tr>
           <tr><td>Y</td><td>Looping</td></tr>
+          <tr><td>X</td><td>Tornado rufen</td></tr>
           <tr><td>B</td><td>Abheben vom Katapult</td></tr>
           <tr><td>Start</td><td>Pause</td></tr>
         </table>
@@ -651,6 +681,7 @@
           <tr><td>Spucken</td><td>gedrückt halten</td></tr>
           <tr><td>◀ Rolle / Rolle ▶</td><td>Fassrolle</td></tr>
           <tr><td>Looping ↻</td><td>Looping</td></tr>
+          <tr><td>🌪 rufen (an der Karte)</td><td>Tornado rufen – deine Gefährten fliegen zur Quelle und kreisen</td></tr>
           <tr><td>❚❚</td><td>Pause</td></tr>
           <tr><td>Zurück-Taste des Handys</td><td>wie die Pause-Taste: einmal = Pause, noch einmal = weiterspielen. Die Runde verlässt du nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“</td></tr>
         </table>
@@ -734,6 +765,7 @@
           <li>Mindestens die <b>Hälfte der lebenden Drachen eines Teams</b> kreist über der eigenen großen Quelle (See bzw. Lavaspalte, bis ~40 m Höhe) – <b>alle im selben Drehsinn</b>.</li>
           <li>Dann füllt sich die Tornado-Anzeige oben in <b>10 Sekunden</b> – jeder <b>weitere</b> Kreisende macht es 2 Sekunden schneller (bis 6 Sekunden).</li>
           <li>Deine <b>KI-Gefährten</b> beginnen auch von selbst zu kreisen, wenn sich ein Tornado lohnt – genau wie die KI des Gegners. Fehlt noch jemand, zeigt die Anzeige oben zum Beispiel <b>„Wassertornado: 1 von 2 dabei“</b>: Kreise mit, dann lädt er. Kommt 20 Sekunden lang niemand dazu, bricht der Gefährte ab und kämpft weiter – fliegst du gerade auf die Quelle zu, wartet er auf dich oder kehrt um und kreist mit dir.</li>
+          <li><b>Tornado rufen:</b> Mit <b>🌪 rufen</b> (am Handy an der Karte, am PC Taste <kbd>T</kbd>, Gamepad X) rufst du dein Team zum Tornado. Deine KI-Gefährten fliegen dann sofort zur Quelle – auch wenn sie es selbst nicht für lohnend halten. Im Dreier-Team reichen die beiden; kreist du mit, lädt er schneller. Ein neuer Ruf geht frühestens nach 40 Sekunden.</li>
           <li>Wird ein Kreisender <b>getroffen</b>, verliert die Ladung 15 % und stockt kurz. Wer den Kreis <b>verlässt</b>, stört nur, wenn danach zu wenige übrig sind.</li>
           <li>Pro Team gibt es <b>höchstens einen Tornado</b>. Solange er unterwegs ist und noch <b>30 Sekunden nach seinem Zerfall</b> lädt nichts – die Anzeige zählt herunter („wieder in … s“).</li>
         </ul>
@@ -750,7 +782,7 @@
         <summary>Spielmodi</summary>
         <p>Allein: <b>Hauptmenü → Einzelspieler</b>, dort Modus, Team, Schwierigkeit und Rundenlänge wählen. Im Mehrspieler stellt das der Raummaster ein.</p>
         <h3>Kampf um die Stadt</h3>
-        <p>Es zählt nur die Stadt – und zwar ihr Stand am <b>Rundenende</b>: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Einen vorzeitigen Sieg gibt es nicht; auch eine fast abgebrannte Stadt kann sich bis zum Schluss erholen. Rundenlänge 5–30 Minuten.</p>
+        <p>Es zählt nur die Stadt – und zwar ihr Stand am <b>Rundenende</b>: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Einen vorzeitigen Sieg gibt es nicht; auch eine fast abgebrannte Stadt kann sich bis zum Schluss erholen. In der <b>letzten Minute</b> leuchtet die Zeit, darunter steht, wer gerade führt. Der Endbildschirm zeigt den <b>Verlauf</b> der Stadt über die ganze Runde. Rundenlänge 5–30 Minuten.</p>
         <h3>Team-Death-Match</h3>
         <p>Es zählen nur Abschüsse. Wer zuerst das Ziel erreicht (10, 20 oder 30), gewinnt sofort; sonst nach 10 Minuten das Team mit mehr Abschüssen. Bei Gleichstand gibt es bis zu 2 Minuten Verlängerung – der nächste Abschuss gewinnt.</p>
         <h3>Goldenes Ei</h3>
@@ -825,6 +857,8 @@
     <h1 id="ende-titel">Die Stadt ist gerettet!</h1>
     <p id="ende-text" class="geschichte"></p>
     <p id="ende-stats"></p>
+    <canvas id="ende-verlauf" hidden></canvas>
+    <p id="ende-verlauf-text" hidden></p>
     <div id="ende-wertung"></div>
     <!-- Etappe 6c: Chat + „Zurück in den Raum“ (nur Mehrspieler) -->
     <div class="chat-block" id="ende-chat" hidden>

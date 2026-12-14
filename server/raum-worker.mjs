@@ -285,7 +285,9 @@ function sendeZustand() {
     tl: z.tornadoLadung ? { w: z.tornadoLadung.l.wasser, f: z.tornadoLadung.l.feuer,
       aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer,
       // kreisende/nötige Drachen je Team („1 von 2 dabei“)
-      kw: z.tornadoLadung.k.wasser.k, nw: z.tornadoLadung.k.wasser.n, kf: z.tornadoLadung.k.feuer.k, nf: z.tornadoLadung.k.feuer.n } : null,
+      kw: z.tornadoLadung.k.wasser.k, nw: z.tornadoLadung.k.wasser.n, kf: z.tornadoLadung.k.feuer.k, nf: z.tornadoLadung.k.feuer.n,
+      // Tornado-Ruf: rw/rf Restzeit eines laufenden Rufs, sw/sf so lange kein neuer Ruf möglich (s)
+      rw: z.tornadoLadung.k.wasser.ruf, rf: z.tornadoLadung.k.feuer.ruf, sw: z.tornadoLadung.k.wasser.rufIn, sf: z.tornadoLadung.k.feuer.rufIn } : null,
     katapult: { b: z.katapult.bereit ? 1 : 0, l: z.katapult.ladung, s: z.katapult.schuesse,
       x: z.katapult.x, y: z.katapult.y, z: z.katapult.z,
       // Etappe 6b3: fliegende Feuerbälle ({i, v, n, t})
@@ -327,6 +329,10 @@ function verarbeite(n) {
     if (!d) return;
     if (d.phase === "geparkt") kern.verwaltung.abhebenHier(d, kern.zeit());
     else kern.verwaltung.abheben(d, kern.zeit());
+  } else if (n.t === "tornadoRuf") {
+    // Tornado-Ruf eines Spielers: Der Kern prüft selbst (lebt, Runde läuft, Abstand zum letzten Ruf)
+    const d = dracheVon.get(n.id);
+    if (d && kern) kern.rufeTornado(d.id);
   } else if (n.t === "verlassen") {
     const d = dracheVon.get(n.id);
     if (!d) return;

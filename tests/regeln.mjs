@@ -73,6 +73,25 @@ for (const [art, kaputt] of [["feuer", true], ["feuer", false], ["wasser", true]
     `${ende.ergebnis}: „${ende.text}“, sieg ${ende.sieg}`);
 }
 
+// ---------------------------------------------------------------- Rundenverlauf (Alex 13.12.)
+{
+  const lauf = (modus) => {
+    const kern = neu();
+    let ende = null;
+    kern.beiEreignis(e => { if (e.typ === "rundenende") ende = e.details; });
+    kern.starteRunde({ modus, art: "wasser", dauer: 22, ziel: 1 });
+    kern.ki.alleEntfernen();
+    const br = kern.stadt.haeuser.filter(h => h.brennbar);
+    for (let i = 0; i < 60 * 40 && !ende; i++) {
+      if (i === 60 * 12) br.slice(0, Math.ceil(br.length * 0.7)).forEach(h => kern.brennen.setzeHaus(h.id, { zustand: "zerstoert" }));
+      kern.schritt(DT);
+    }
+    return ende;
+  };
+  const e = lauf("stadt"), v = e && e.verlauf;
+  pruefe("Rundenverlauf: Start 100 %, alle 5 s ein Wert, letzter Wert = Endstand (22-s-Runde: 6 Werte)",
+    !!v && v.schritt === 5 && v.werte.length === 6 && v.werte[0] === 100 && v.werte[2] === 100 && v.werte[3] < 50 && Math.abs(v.werte[5] - e.stadtProzent) <= 1, JSON.stringify([v, e && e.stadtProzent]));
+}
 // ---------------------------------------------------------------- keine Sofort-Regel mehr (Alex 13.12.)
 {
   const m = await import(new URL("spiel/js/modus.js", WURZEL).href);

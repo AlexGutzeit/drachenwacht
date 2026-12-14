@@ -192,13 +192,16 @@ export function erzeugeRadar(canvas, { reichweite = 520 } = {}) {
  *  Erst ein fünfter Druck ohne jede Berührung würde die Seite verlassen. */
 export function installiereZurueckTaste({ istHauptmenue, zurueck }) {
   const SOLL = 4;
-  let tiefe = (history.state && +history.state.drachenwacht) || 0;   // nach „Neu laden“ liegen sie evtl. noch da
-  let selbst = false;                                                // das nächste popstate haben wir selbst ausgelöst
+  const marke = (st) => (st && +st.drachenwacht) || 0;   // jeder Zusatz-Eintrag trägt seine Nummer (1…SOLL), der Grundeintrag 0
+  let tiefe = marke(history.state);                      // nach „Neu laden“ liegen sie evtl. noch da
+  let selbst = false;                                    // das nächste popstate haben wir selbst ausgelöst
   const haupt = () => { try { return !!istHauptmenue(); } catch { return true; } };
   /** Zurück im Hauptmenü: Zusatz-Einträge herausnehmen, damit EIN Druck die Seite verlässt. */
   function raeumeAuf() {
     if (!haupt() || tiefe <= 0 || selbst) return;
     const n = tiefe; tiefe = 0; selbst = true;
+    // käme (aus welchem Grund auch immer) kein popstate, bliebe „selbst“ sonst für immer stehen und nichts ginge mehr
+    setTimeout(() => { selbst = false; }, 1500);
     try { history.go(-n); } catch { selbst = false; }
   }
   /** Nach einer Nutzergeste: einen Eintrag nachlegen (bis SOLL) bzw. im Hauptmenü aufräumen. */
@@ -211,9 +214,14 @@ export function installiereZurueckTaste({ istHauptmenue, zurueck }) {
     if (jetzt - zuletzt < 300) return;
     if (tiefe < SOLL) { zuletzt = jetzt; try { history.pushState({ drachenwacht: tiefe + 1 }, ""); tiefe++; } catch { /* gesperrter Rahmen */ } }
   }
-  window.addEventListener("popstate", () => {
+  window.addEventListener("popstate", (ev) => {
+    // Claude 13.12. (Nachprüfung): Die Tiefe steht im Eintrag selbst – nicht „eins abziehen“. So stimmt die Zählung
+    // auch, wenn der Browser Einträge überspringt, und die VORWÄRTS-Taste (ebenfalls ein popstate!) wird erkannt:
+    // vorher zählte sie als „Zurück“ und schaltete die Pause um.
+    const vorher = tiefe;
+    tiefe = marke(ev.state);
     if (selbst) { selbst = false; return; }
-    tiefe = Math.max(0, tiefe - 1);
+    if (tiefe >= vorher) return;                       // vorwärts (oder kein Schritt zurück): nichts tun
     if (haupt()) { raeumeAuf(); return; }
     try { zurueck(); } catch (e) { console.error("Zurück-Taste:", e); }
     setTimeout(raeumeAuf, 0);

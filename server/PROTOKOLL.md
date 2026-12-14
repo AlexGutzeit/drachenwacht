@@ -79,6 +79,12 @@ erfahren `anfrage{…, zustand:"aufgeloest"}`.
   `[{i (Schuss-Id), v:[x,y,z] (Start), n:[x,y,z] (Ziel), t (0..1, Bahn = Parabel
   mit Scheitel 130 m – Client rechnet die Position nach)]`), `ei` (`{z, t, p}`),
   `runde` (`{modus, laeuft, zeitRest, rundeNr, rundenSiege}`), `zeit`
+- `tl`: Tornado-Anzeige je Team – `w`/`f` Ladung (0..1), `aw`/`af` Abklingzeit nach dem Zerfall (s),
+  `kw`/`kf` wie viele gerade mitmachen (kreisen oder als KI dorthin fliegen), `nw`/`nf` wie viele es braucht,
+  `rw`/`rf` Restzeit eines laufenden Tornado-Rufs, `sw`/`sf` so lange ist kein neuer Ruf möglich (s)
+- Client → Server `tornadoRuf` (ohne Felder): ruft das eigene Team zum Tornado; der Server prüft (Runde läuft,
+  Drache lebt, kein eigener Tornado aktiv/abklingend, 40 s Abstand je Team) und meldet das Ergebnis über `tl`
+- `rundenende.details.verlauf` (nur Stadtmodus): `{schritt: 5, werte: [100, …]}` – Stadt in % alle 5 s (Kurve am Ende)
 
 
 Eigene Gesundheit/Phase des eigenen Drachen stehen in `zustand.drachen`

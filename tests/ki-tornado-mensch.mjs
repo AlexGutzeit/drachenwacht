@@ -117,6 +117,43 @@ for (const art of ["wasser", "feuer"]) {
   pruefe("… und bleibt dabei, solange der Helfer kommt bzw. am See ist (kein zweiter Abbruch in 40 s)",
     !zweiterAbbruch && schritte > 0 && kreistNachUmkehr / schritte > 0.95, `im Kreis-Zustand ${(100 * kreistNachUmkehr / Math.max(1, schritte)).toFixed(0)} %`);
 }
+// Tornado-Ruf (Alex 13.12.: „Den Tornado-Ruf finde ich eine gute Idee“): Zu Rundenbeginn lohnt sich der Wassertornado
+// für die KI NICHT (heile, trockene Stadt: Wert 3,6 < 5). Ruft der Mensch, fliegen beide Gefährten trotzdem zur Quelle
+// und der Tornado entsteht – ohne dass der Mensch selbst kreist. Zweiter Ruf sofort danach: abgelehnt (Abstand).
+if (typeof (await (async () => { const k = erzeugeKern({ szene: new THREE.Scene(), seed: 9 }); return k.rufeTornado; })()) === "function") {
+  let z = (7 * 2654435761) >>> 0;
+  Math.random = () => { z |= 0; z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const lauf = (rufen) => {
+    const kern = erzeugeKern({ szene: new THREE.Scene(), seed: 7 });
+    kern.starteRunde({ modus: "stadt", art: "wasser", schwierigkeit: "normal", dauer: 900 });
+    const v = kern.verwaltung, mensch = v.drachen.find(d => d.spieler && d.team === "wasser"), m = kern.stadt.markt;
+    // Feuer-KI still halten (sonst brennt es bald und Wasser startet ohnehin): alle Feuerdrachen bleiben im Nest
+    const feuer = v.drachen.filter(d => d.team === "feuer");
+    let angenommen = null, zweiter = null, lohnteVorher = null, entstanden = 0, nach = -1, standBeimRuf = null;
+    for (let i = 0; i < 70 * 60; i++) {
+      mensch.phase = "flug"; mensch.lebt = true; mensch.gesundheit = 100; mensch.schutzBis = 1e9;
+      mensch.flug.setze({ pos: [m.x, 150, m.z], kurs: 0, tempo: 0 }); mensch.gruppe.position.set(m.x, 150, m.z);
+      for (const f of feuer) { if (f.phase === "flug") v.setzeNest(f, kern.zeit(), { abhebenIn: 1e9 }); }
+      if (i === 5 * 60) {
+        lohnteVorher = kern.ki.tornadoDebug().wasser;
+        if (rufen) { angenommen = kern.rufeTornado(mensch.id); zweiter = kern.rufeTornado(mensch.id); standBeimRuf = kern.tornadoSys.kreisStand().wasser; }
+      }
+      kern.schritt(1 / 60);
+      entstanden = kern.tornadoSys.statistik().entstanden.wasser;
+      if (entstanden && nach < 0) { nach = Math.round(i / 60 - 5); break; }
+    }
+    return { lohnteVorher, angenommen, zweiter, entstanden, nach, standBeimRuf, rufDanach: kern.tornadoSys.kreisStand().wasser };
+  };
+  const mit = lauf(true), ohne = lauf(false);
+  pruefe("Tornado-Ruf: angenommen, zweiter Ruf sofort danach abgelehnt, Anzeige-Daten melden den Ruf",
+    mit.angenommen === true && mit.zweiter === false && mit.standBeimRuf.ruf > 20 && mit.standBeimRuf.rufIn > 30, JSON.stringify([mit.angenommen, mit.zweiter, mit.standBeimRuf]));
+  pruefe("Tornado-Ruf: obwohl es sich für die KI nicht lohnt, entsteht der Wassertornado (Mensch kreist nicht)",
+    mit.lohnteVorher === false && mit.entstanden === 1 && mit.nach > 0 && mit.nach < 60, JSON.stringify(mit));
+  pruefe("Gegenprobe ohne Ruf: in derselben Lage entsteht keiner", ohne.lohnteVorher === false && ohne.entstanden === 0, JSON.stringify(ohne));
+  pruefe("solange der gerufene Tornado lebt, ist kein neuer Ruf möglich", mit.rufDanach.ruf === 0 && mit.rufDanach.rufIn > 0, JSON.stringify(mit.rufDanach));
+} else {
+  pruefe("Tornado-Ruf vorhanden (kern.rufeTornado)", false, "fehlt in diesem Stand");
+}
 // Anzeige-Daten: Zahl der Kreisenden und nötige Zahl stehen bereit (Hinweis „1 von 2 kreisen“)
 {
   const kern = erzeugeKern({ szene: new THREE.Scene(), seed: 3 });

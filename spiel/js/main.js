@@ -105,6 +105,7 @@ const zielhilfe = erzeugeZielhilfe({
   const steuerung = erzeugeSteuerung({
     onPause: pausiereOderWeiter,
     aufAbheben: () => katapultAbheben(),   // Gamepad-Knopf B
+    aufTornadoRuf: () => rufeTornado(),     // Taste T / Gamepad-Knopf X
   });
 let kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen });
 const oberflaeche = erzeugeOberflaeche();
@@ -567,12 +568,15 @@ function netzHud(dtRahmen, fps) {
     for (const tr of tornadoSys.tornados()) aktiv[tr.art] = tr.kraft;
     const daten = tl ? {
       wasser: { ladung: tl.w || 0, kraft: aktiv.wasser !== undefined ? aktiv.wasser : null, abklingen: aktiv.wasser !== undefined ? null : (tl.aw || 0),
-        kreiser: tl.kw || 0, noetig: tl.nw || 0 },
+        kreiser: tl.kw || 0, noetig: tl.nw || 0, ruf: tl.rw || 0, rufIn: tl.sw || 0 },
       feuer: { ladung: tl.f || 0, kraft: aktiv.feuer !== undefined ? aktiv.feuer : null, abklingen: aktiv.feuer !== undefined ? null : (tl.af || 0),
-        kreiser: tl.kf || 0, noetig: tl.nf || 0 },
+        kreiser: tl.kf || 0, noetig: tl.nf || 0, ruf: tl.rf || 0, rufIn: tl.sf || 0 },
     } : null;
     oberflaeche.zeigeTornado(r.laeuft && zustand === "netz" ? daten : null, spielerArt);
+    tornadoHinweise(r.laeuft && zustand === "netz" && daten ? daten[spielerArt] : null);
   }
+  oberflaeche.zeigeSchluss(r.laeuft && r.modus === "stadt" && !r.verlaengerung
+    ? { rest: r.zeitRest, prozent: stadt.zustandsUebersicht().zustandProzent } : null);
   const kz = kern.holeKatapultNetz();
   // Claude 10.12.: nur während der Runde und mit Ladezeit (vorher „Katapult lädt: NaN s“ auch auf dem Endbildschirm)
   // Claude 12.12.: im Mehrspieler heißt der Zustand "netz" (vorher "laeuft" → Anzeige kam nie)
@@ -969,9 +973,13 @@ function schleife(zeit) {
       const daten = {};
       for (const art of ["wasser", "feuer"]) {
         daten[art] = { ladung: l[art], kraft: aktiv[art] !== undefined ? aktiv[art] : null, abklingen: ab[art],
-          kreiser: ks[art].k, noetig: ks[art].n };
+          kreiser: ks[art].k, noetig: ks[art].n, ruf: ks[art].ruf, rufIn: ks[art].rufIn };
       }
       oberflaeche.zeigeTornado(modus.laeuft() ? daten : null, spielerArt);
+      tornadoHinweise(modus.laeuft() ? daten[spielerArt] : null);
+      const rr = modus.laeuft() ? modus.holeRunde() : null;
+      oberflaeche.zeigeSchluss(rr && (!rr.modus || rr.modus === "stadt")
+        ? { rest: rr.zeitRest, prozent: stadt.zustandsUebersicht().zustandProzent } : null);
     }
     aktualisiereEiHud();   // Etappe 5f: Runde · Stand · Ei-Ort + Randpfeil
     // Etappe 5a: großer Hinweis „Tippen zum Abheben“ in der Nest-Phase
@@ -1098,6 +1106,32 @@ function setzeFps(an) {
 }
 setzeFps(einstellungen.fps);
 schalterFps?.addEventListener("click", () => setzeFps(!einstellungen.fps));
+
+// ------------------------------------------------------------------
+// Tornado-Ruf (Claude 13.12., Alex: „Den Tornado-Ruf finde ich eine gute Idee“): Knopf in der Tornado-Anzeige, Taste T,
+// Gamepad X. Die KI-Gefährten fliegen dann zur Quelle und kreisen; der Tornado entsteht auch ohne den Rufer, mit ihm
+// schneller. Im Mehrspieler entscheidet der Server (Abstand zwischen zwei Rufen: 40 s je Team).
+function rufeTornado() {
+  if (zustand === "netz") { try { netz.sende({ t: "tornadoRuf" }); } catch { /* Verbindung weg */ } return; }
+  if (zustand !== "laeuft" || !spieler) return;
+  kern.rufeTornado(spieler.id);
+}
+oberflaeche.setzeTornadoRufCb(rufeTornado);
+// Hinweise fürs eigene Team: Ruf angenommen / die Gefährten sammeln sich von selbst (je höchstens alle 30 s)
+let _tornadoVor = { ruf: 0, kreiser: 0 }, _tornadoHinweisBis = 0;
+function tornadoHinweise(d) {
+  if (!d) { _tornadoVor = { ruf: 0, kreiser: 0 }; return; }
+  const name = spielerArt === "wasser" ? "Wassertornado" : "Feuertornado";
+  const jetzt = performance.now();
+  if (d.ruf > 0 && !(_tornadoVor.ruf > 0)) {
+    oberflaeche.zeigeHinweis(`${name} gerufen!`);
+    _tornadoHinweisBis = jetzt + 30000;
+  } else if (d.kraft === null && d.kreiser > 0 && !(_tornadoVor.kreiser > 0) && !(d.ruf > 0) && d.kreiser < d.noetig && jetzt > _tornadoHinweisBis) {
+    oberflaeche.zeigeHinweis(`Dein Team sammelt sich zum ${name}!`);
+    _tornadoHinweisBis = jetzt + 30000;
+  }
+  _tornadoVor = { ruf: d.ruf || 0, kreiser: d.kreiser || 0 };
+}
 
 // ------------------------------------------------------------------
 // Zurück-Taste des Handys (Alex 12.12.): wirkt wie die Pause-Taste – einmal = Pause, noch einmal = weiter.
@@ -1397,6 +1431,7 @@ installiereSpielTest({
   setzeTornadoKraft: (art, k) => tornadoSys.setzeKraft(art, k),
   tornadoStorer: (art) => tornadoSys.storer(art),
   zeigeTornadoTest: (daten, eigen) => oberflaeche.zeigeTornado(daten, eigen),   // Prüfung der Anzeige „1 von 2 dabei“
+  tornadoStand: () => tornadoSys.kreisStand(),
   dracheKreist: (id) => tornadoSys.kreist(id),
   // Etappe 5d: Tornado-Statistik seit Rundenbeginn
   tornadoStatistik: () => tornadoSys.statistik(),

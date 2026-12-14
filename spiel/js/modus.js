@@ -17,6 +17,9 @@
 // wieder bei 50 % oder mehr; bei 20-min-Runden endeten 22–29 von 100 vorzeitig – jede für Feuer.
 // Es zählt nur noch der Stand am Rundenende.
 const SIEG_GRENZE_ENDE = 50;         // am Rundenende: ab hier Wasser, darunter Feuer
+// Claude 13.12. (Alex: „Rundenverlauf finde ich auch interessant“): Stadtzustand alle VERLAUF_SCHRITT s merken – der
+// Endbildschirm zeichnet daraus eine Kurve (30 min = 360 Werte, geht mit den Ende-Daten auch an die Mitspieler).
+const VERLAUF_SCHRITT = 5;
 const TDM_ZIEL_STANDARD = 20;        // Abschüsse fürs Team (Etappe 5e)
 const TDM_DAUER = 600;               // 10 min (eigene Auswahl nicht nötig)
 const TDM_BONUS_PRO_PROZENT = 10;    // je volle 10 % Stadt über/unter 50 % ein Bonuspunkt (Alex 10.12.: halbiert)
@@ -158,6 +161,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       } : null,
     };
     runde.zeitRest = runde.dauer;
+    runde.verlauf = [100]; runde.verlaufRest = VERLAUF_SCHRITT;   // nur Stadtmodus (Kurve am Ende)
     stats = { drachen: new Map() };
     bekannteAbschuesse = kampf.abschuesse().length;
     // Welt/Vorräte/Stadt zurücksetzen und Teams aufstellen (macht main.js:
@@ -360,6 +364,8 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       ei,
       wertung: typeof wertung === "function" ? wertung() : null,
       text,
+      // Rundenverlauf (nur Stadtmodus): Stadt in % alle `schritt` Sekunden, erster Wert = Rundenbeginn
+      verlauf: runde && !runde.tdm && !runde.ei && runde.verlauf ? { schritt: VERLAUF_SCHRITT, werte: runde.verlauf.slice() } : null,
     };
   }
 
@@ -369,7 +375,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
     runde.zeitRest -= dt;
     for (const e of ereignisWarteschlange.splice(0)) verarbeiteEreignis(e, callbacks.holeQuellen);
     verarbeiteAbschuesse();
-    // Etappe 5e: Team-Death-Match – Ziel => sofortiger Sieg, „Unter 20 %“ gilt NICHT
+    // Etappe 5e: Team-Death-Match – Ziel erreicht => sofortiger Sieg
     if (runde.tdm) {
       const t = runde.tdm;
       if (t.teamAbschuesse.wasser >= t.ziel) { beenden("wasser"); return; }
@@ -405,8 +411,11 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
       }
       return;
     }
+    runde.verlaufRest -= dt;
+    if (runde.verlaufRest <= 0) { runde.verlaufRest += VERLAUF_SCHRITT; runde.verlauf.push(Math.round(prozent)); }
     if (runde.zeitRest <= 0) {
       runde.zeitRest = 0;
+      runde.verlauf.push(Math.round(prozent));   // Schlussstand
       beenden(prozent >= SIEG_GRENZE_ENDE ? "wasser" : "feuer");
     }
   }

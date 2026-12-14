@@ -707,5 +707,13 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     holeRundeNetz: () => rundeDaten,
     holeKatapultNetz: () => katapultDaten,
     holeTornadoLadungNetz: () => tornadoLadungNetz,
+    /** Tornado-Ruf (Claude 13.12.): Ein lebender menschlicher Drache ruft sein Team zum Tornado. true = angenommen. */
+    rufeTornado: (dracheId) => {
+      const d = verwaltung.finde(dracheId);
+      if (!d || !d.lebt || !d.spieler) return false;
+      const r = modus.holeRunde();
+      if (!r || !r.laeuft) return false;
+      return tornadoSys.rufe(d.team);
+    },
   };
 }
