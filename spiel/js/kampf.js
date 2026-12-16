@@ -41,13 +41,25 @@ const FLAMMEN_SCHWELLE = 0.5;    // Hausfeuer ab hier „große Flamme"
 // Etappe 5a: Dampf schadet Feuerdrachen (Gegenstück zu den Flammen):
 // im Dampffeld, wo Wasser auf Feuer trifft
 const DAMPF_SCHADEN_RATE = 5;    // Gesundheit/s bei voller Stärke
-const DAMPF_GLUT_VERLUST = 0.1;  // Glut/s bei voller Stärke
+// (Bis 15.12. verlor der Feuerdrache im Dampf zusätzlich Glut, 0,1/s – Alex 15.12.: „Streiche das auf beiden Seiten.
+// Eigentlich Schmarrn.“ Der Dampf kostet seitdem keinen Vorrat mehr, weder Glut noch Wasser.)
+// Alex 14.12. abends: „Eventuell sollte der heiße Wasserdampf für beide Seiten Schaden verursachen. Wäre realistisch
+// und könnte dann zum Ausgleich genutzt werden … Wasserdampf schadet Feuer mehr als Wasser.“ → Wasserdrachen nehmen im
+// Dampf diesen Anteil des Schadens (Stellschraube für den Ausgleich).
+// Gemessen 14./15.12. (Team-Death-Match, KI gegen KI, je 40 Runden): ohne Dampf-Regeln 40 % Wasser-Siege, mit Faktor
+// 0,5 68 %, mit 0,8 55 % (Abschüsse 10,5 : 9,3) → 0,8: Feuer bleibt leicht im Nachteil, der Luftkampf ist ausgeglichen.
+export const DAMPF_WASSER_FAKTOR = 0.8;
+// Alex 14.12. abends: „Wenn ein Wasserdrache über dem Lavafeld fliegt, muss auch dieser Schaden nehmen“ – Gegenstück
+// zum Feuerdrachen dicht über dem See.
+// Alex 14.12. spätabends: „Mach die Lava-Hitze spiegelbildlich zum See“ → dieselben Werte wie SEE_SCHADEN_*.
+const LAVA_SCHADEN_RATE = 5;     // Gesundheit/s (wie Feuerdrache über dem See)
+const LAVA_HITZE_HOEHE = 2.2;    // m über dem Boden des Lavafelds (wie über der Wasserfläche)
 const MELDUNG_DAUER = 5;         // s Anzeige der Abschussmeldungen
 const TREFFER_MARKE_DAUER = 0.35;
 const ZUORDNUNG_SEK = 5;         // Alex 10.12.: Umwelt-Tod zählt für den Gegner, der zuletzt (≤ 5 s) getroffen hat
 
 
-export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahlen }) {
+export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahlen, lavaAbstand = null }) {
   const see = hohen.see;
   const abschussListe = [];
   const meldungen = [];        // {zeit, bis, text}
@@ -196,6 +208,24 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
         }
         if (d.gesundheit <= 0) sterbe(d, zuordnen(d));
       }
+      // Gefahr für Wasserdrachen: Hitze über dem Lavafeld (lavaAbstand < 1 = über dem Feld)
+      if (d.art === "wasser" && lavaAbstand && zeit >= d.schutzBis && lavaAbstand(p.x, p.z) < 1) {
+        const ueberLava = p.y - gh;
+        if (ueberLava < LAVA_HITZE_HOEHE) {
+          d.gesundheit = Math.max(0, d.gesundheit - LAVA_SCHADEN_RATE * dt);
+          d.letzterTrefferZeit = zeit;
+          if (Math.random() < dt * 14) {   // der Drache dampft in der Hitze
+            partikel.dampf.spawn({
+              x: p.x + (Math.random() - 0.5) * 3, y: p.y + 0.5, z: p.z + (Math.random() - 0.5) * 3,
+              vx: 0, vy: 2.2 + Math.random() * 1.6, vz: 0,
+              groesse: 0.9 + Math.random() * 0.7, grow: 2.2, leben: 1.0 + Math.random() * 0.7,
+              r: 0.95, g: 0.96, b: 0.97, r1: 0.8, g1: 0.81, b1: 0.84,
+              deckkraft: 0.5, fadeStart: 0.3, ohneKollision: true,
+            });
+          }
+          if (d.gesundheit <= 0) sterbe(d, zuordnen(d));
+        }
+      }
       // Gefahr für Wasserdrachen: durch große Flammen brennender Häuser
       // (Haus mit feuer > 0,5, innerhalb der Flammen) ~10/s
       if (d.art === "wasser" && zeit >= d.schutzBis && stadt) {
@@ -221,15 +251,15 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
         }
       }
       // Etappe 5a: Gefahr für Feuerdrachen: Dampffeld (Wasser auf Feuer)
-      if (d.art === "feuer" && dampf && zeit >= d.schutzBis) {
-        const s = dampf.wirkungAn(p);
+      if (dampf && zeit >= d.schutzBis && (d.art === "feuer" || DAMPF_WASSER_FAKTOR > 0)) {
+        const dw = dampf.wirkung ? dampf.wirkung(p) : { staerke: dampf.wirkungAn(p), leise: false };
+        const s = dw.staerke;
         if (s > 0) {
-          d.gesundheit = Math.max(0, d.gesundheit - DAMPF_SCHADEN_RATE * s * dt);
-          d.letzterTrefferZeit = zeit;
-          if (strahlen) {
-            const v = strahlen.vorrat(d.id);
-            strahlen.setzeVorrat(d.id, { glut: Math.max(0, v.glut - DAMPF_GLUT_VERLUST * s * dt) });
-          }
+          const anteil = d.art === "feuer" ? 1 : DAMPF_WASSER_FAKTOR;
+          d.gesundheit = Math.max(0, d.gesundheit - DAMPF_SCHADEN_RATE * s * anteil * dt);
+          // „leiser“ Dampf (Strahl gegen Strahl) schadet nur – er gilt nicht als Treffer (kein Ausweichen der KI)
+          if (!dw.leise) d.letzterTrefferZeit = zeit;
+          // Alex 15.12.: Der Dampf kostet KEINEN Vorrat mehr (weder Glut noch Wasser) – er schadet nur.
           if (d.gesundheit <= 0) sterbe(d, zuordnen(d));
         }
       }
@@ -289,7 +319,10 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
     trefferMarkeBis = -1; rotRandBis = -1; wackeln = 0;
   }
 
-  return { aktualisiere, feedback, meldungsTexte, raeume,
+  return { aktualisiere, feedback, meldungsTexte, raeume, melde,   // melde: Prüfhaken (Anzeige der Abschuss-Meldungen)
+    // Claude 15.12.: Beim Rundenbeginn nur die Meldungen leeren (die Abschussliste zählt modus.js selbst weiter) –
+    // sonst stand die letzte Meldung der alten Runde noch bis zu 5 s in der neuen (Fund im Spieler-Durchlauf).
+    raeumeMeldungen: () => { meldungen.length = 0; },
     abschuesse: () => abschussListe.map(a => ({ ...a })),
     konstanten: { GESUNDHEIT_MAX },
   };

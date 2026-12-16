@@ -296,6 +296,7 @@ export function erzeugeOberflaeche() {
   // ---- Etappe 5a: Katapult-HUD (Feuerteam) + Abbrechen-Knopf
   /** Claude 11.12.: Leiste oben in fester Reihenfolge (Uhr → TDM-/Ei-Stand → Katapult → Tornado) –
    *  ein Element rückt unter das unterste sichtbare der genannten, statt sie zu verdecken. */
+  const hochformatSchmal = window.matchMedia("(max-width: 520px) and (orientation: portrait)");   // wie die CSS-Regel in index.html
   function reiheUnter(element, ids) {
     const jetzt = performance.now();
     if (element._reiheZeit && jetzt - element._reiheZeit < 300) return;   // nicht jedes Bild Layout erzwingen
@@ -595,6 +596,10 @@ export function erzeugeOberflaeche() {
         el.abschussMeldungen.appendChild(d);
       }
     }
+    // Claude 15.12.: Im Hochformat stehen die Meldungen links neben der Karte – dort lagen sie über dem Wasser-/Glut- bzw.
+    // Stadt-Balken. Sie rücken deshalb unter alles, was in ihrer Spalte gerade sichtbar ist (Balken, Stand, Katapult, Tornado).
+    if (meldungen.length && hochformatSchmal.matches)
+      reiheUnter(el.abschussMeldungen, ["hud-balken", "tdm-stand", "ei-stand", "katapult-anzeige", "tornado-anzeige"]);
     // Wiedereinstieg-Countdown
     if (einstiegSek !== null && einstiegSek !== undefined) {
       el.einstiegAnzeige.hidden = false;

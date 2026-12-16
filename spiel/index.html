@@ -266,7 +266,8 @@
     #boost-balken, #tank-balken { width: 120px; }
     #runden-zeit { left: auto; right: 10px; top: 62px; transform: none; font-size: 20px; padding: 2px 10px; }
     #schluss-stand { left: auto; right: 10px; top: 96px; transform: none; font-size: 13px; }
-    #abschuss-meldungen, body.touch #abschuss-meldungen { top: 100px; right: 102px; max-width: 58vw; }
+    /* 15.12.: unter die Balken (vorher top 100px – eine zweizeilige Meldung lag über dem Wasser-/Glut-Balken); die genaue Höhe setzt oberflaeche.js (reiheUnter) */
+    #abschuss-meldungen, body.touch #abschuss-meldungen { top: 136px; right: 102px; max-width: 58vw; }
     #radar, body.touch #radar { right: 10px; top: 100px; width: 84px; height: 84px; }
     #tornado-ruf-knopf { right: 10px; top: 190px; width: 84px; padding: 6px 2px; }
     #tdm-stand, #ei-stand { top: 186px; margin-top: 0; font-size: 16px; }
@@ -727,7 +728,8 @@
         <ul>
           <li>Gegnerische Strahlen kosten Gesundheit – mittige Treffer mehr als Streifschüsse. Teamkameraden schaden dir nicht.</li>
           <li><span class="wasser">Wasserdrachen</span> nehmen Schaden <b>in den Flammen</b> stark brennender Häuser.</li>
-          <li><span class="feuer">Feuerdrachen</span> nehmen Schaden <b>im Dampf</b>, wo Wasser auf Feuer trifft (und verlieren Glut), und <b>dicht über dem See</b>.</li>
+          <li><b>Heißer Dampf</b> schadet beiden Seiten – <span class="feuer">Feuerdrachen</span> etwas stärker als <span class="wasser">Wasserdrachen</span>. Dampf entsteht, wo Wasser auf Feuer trifft: über brennenden Häusern, die gelöscht werden, über dem <b>Lavafeld</b>, wenn Wasser darauf fällt, am <b>Katapult</b>, wenn es gelöscht wird, schwach dort, wo <b>Wasser- und Feuerstrahl aufeinandertreffen</b>, und sehr stark, wo sich die beiden <b>Tornados begegnen</b>.</li>
+          <li><span class="feuer">Feuerdrachen</span> nehmen Schaden <b>dicht über dem See</b>, <span class="wasser">Wasserdrachen</span> genauso <b>dicht über dem Lavafeld</b> – und in den Flammen brennender Häuser.</li>
           <li>Heilen geht nur an der eigenen großen Quelle (See bzw. Lava).</li>
           <li>Bei 0 stürzt der Drache ab und steigt <b>5 Sekunden nach dem Aufprall</b> im eigenen Nest wieder ein. Im Nest bist du sicher; nach dem Abheben schützt dich kurz ein schimmernder Schild.</li>
         </ul>
@@ -739,7 +741,7 @@
           <li>Ein brennendes Haus brennt immer stärker und ist nach etwa einer halben Minute eine Ruine.</li>
           <li>Stark brennende Häuser können auf Nachbarhäuser übergreifen.</li>
           <li>Nasse Häuser (vom Wasserstrahl oder Wassertornado) fangen schwerer Feuer und werden nicht angesteckt, bis sie nach 45 Sekunden wieder trocken sind.</li>
-          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit gut 70 s, Bauzeit ~70 s).</li>
+          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit je Haus verschieden, etwa eine halbe bis anderthalb Minuten; Bauzeit ~70 s).</li>
           <li>Der Balken „Stadtzustand“ zeigt, wie viel der Stadt noch steht.</li>
         </ul>
       </details>
@@ -755,6 +757,7 @@
           <li><b>Abheben:</b> Knopf „Abheben ↑“ (am PC <kbd>Umschalt</kbd>) – mit oder ohne Schuss. Nach einem Schuss reicht auch ein Tipp/Tastendruck.</li>
         </ul>
         <p>Am Katapult bist du angreifbar. <span class="wasser">Wasserdrachen</span> können den fliegenden Feuerball <b>abfangen</b>: Wer ihn berührt, löscht ihn (große Dampfwolke) – stürzt dabei aber selbst ab.</p>
+        <p><span class="wasser">Wasser</span> kann das <b>Katapult selbst löschen</b>: Ein Wasserstrahl nimmt ihm die Ladung (eine volle Ladung in etwa 5 Sekunden), es dampft, und das Katapult muss neu laden. Wer gerade am Katapult zielt, kann dann nicht mehr schießen.</p>
       </details>
 
       <details>
@@ -774,6 +777,7 @@
           <li>Der Tornado zieht von der Quelle über den Marktplatz und weiter. Ein <span class="wasser">Wassertornado</span> löscht brennende Häuser in seiner Schneise und macht heile klatschnass, ein <span class="feuer">Feuertornado</span> trocknet und zündet sie an.</li>
           <li>Gegnerische Drachen darunter und dicht daneben nehmen Schaden.</li>
           <li>Seine Kraft sinkt mit der Zeit. Der Strahl des <b>eigenen</b> Teams macht ihn stärker, der des Gegners schwächt ihn und lenkt ihn seitlich ab.</li>
+          <li><b>Tornado trifft Tornado:</b> Begegnen sich Wasser- und Feuertornado (beide brauchen gleich lang bis zum Marktplatz), schwächen sie sich gegenseitig stark, und zwischen ihnen steht eine große Dampfwolke – gefährlich für <span class="feuer">Feuerdrachen</span>.</li>
           <li><b>Belohnung:</b> Stirbt ein Gegner im Tornado, bekommt jeder, der beim Aufladen mitgekreist ist, einen Abschuss (hat ihn kurz vorher ein Gegner getroffen, zählt der Abschuss für diesen).</li>
         </ul>
       </details>

@@ -52,11 +52,21 @@ function tornadoLauf(schuetzeArt, nurZielen = false) {
   kern.starteRunde({ modus: "stadt", art: "wasser", ohneSpieler: true, dauer: 3600 });
   kern.ki.alleEntfernen();
   const haus = kern.stadt.haeuser.find(h => h.brennbar);
-  const bisHeil = () => { let s = 0; while (haus.zustand !== "heil" && s < 400 * 60) { kern.schritt(DT); s++; } return s / 60; };
-  const zeiten = [];
-  for (let i = 0; i < 3; i++) { kern.brennen.setzeHaus(haus.id, { zustand: "zerstoert" }); zeiten.push(bisHeil()); }
-  pruefe("Wiederaufbau dauert nach JEDER Zerstörung gleich lang", Math.max(...zeiten) - Math.min(...zeiten) < 2 && zeiten[0] > 120,
-    zeiten.map(z => z.toFixed(0) + " s").join(", "));
+  // Claude 16.12.: Die Wartezeit bis zum Baubeginn lost jedes Haus beim Zerstören neu aus (58 s × 0,5…1,5); die
+  // BAUZEIT bleibt nach jeder Zerstörung voll (das war der Fehler vom 12.12.: zweites Mal ohne Bauzeit).
+  const { AUFBAU_WARTEZEIT: W, AUFBAU_STREUUNG: S, AUFBAU_DAUER: D } = kern.brennen.aufbauKonstanten;
+  const lauf = () => { let s = 0, warte = 0, bau = 0;
+    while (haus.zustand !== "heil" && s < 400 * 60) { kern.schritt(DT); s++; if (haus.zustand === "zerstoert") warte++; else if (haus.zustand === "aufbau") bau++; }
+    return { warte: warte / 60, bau: bau / 60 }; };
+  const laeufe = [];
+  for (let i = 0; i < 12; i++) { kern.brennen.setzeHaus(haus.id, { zustand: "zerstoert" }); laeufe.push(lauf()); }
+  const bau = laeufe.map(l => l.bau), warte = laeufe.map(l => l.warte);
+  pruefe("Wiederaufbau: die Bauzeit ist nach JEDER Zerstörung voll und gleich lang", Math.max(...bau) - Math.min(...bau) < 1 && Math.abs(bau[0] - D) < 2,
+    "Bauzeiten " + bau.map(z => z.toFixed(0)).join(" ") + ` s (Soll ${D})`);
+  pruefe(`Wiederaufbau: die Wartezeit davor streut je Zerstörung zwischen ${W * (1 - S)} und ${W * (1 + S)} s`,
+    warte.every(z => z >= W * (1 - S) - 0.5 && z <= W * (1 + S) + 0.5) && Math.max(...warte) - Math.min(...warte) > 15,
+    "Wartezeiten " + warte.map(z => z.toFixed(0)).join(" ") + " s");
+  pruefe("Wiederaufbau: im Mittel 58 s Wartezeit, gestreut ±50 %", W === 58 && S === 0.5, `W ${W}, S ${S}`);
 }
 
 // ---------------------------------------------------------------- Endtext Stadtmodus

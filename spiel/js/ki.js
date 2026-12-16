@@ -61,6 +61,10 @@ const TORNADO_MENSCH_NAH = 120;     // m: ein Mensch so nah an der Quelle gilt a
 const TORNADO_ANFLUG_WEIT = 450;    // m: ein Mensch im Anflug auf die Quelle zählt bis zu dieser Entfernung …
 const TORNADO_ANFLUG_COS = 0.906;   // … wenn er höchstens ~25° an der Quelle vorbei zielt
 const TORNADO_RUECKKEHR = 15;       // s nach dem Abbruch: kommt doch noch jemand, kehrt die KI um und kreist mit
+// Zufälliger Auftakt (15.12.): frühestens/spätestens so viele Sekunden nach Rundenbeginn beginnt die KI von selbst
+// ihren ersten Tornado bzw. fliegt zum ersten Mal zum Katapult – je Runde und je Seite neu ausgelost (siehe loseAuftakt)
+export const AUFTAKT_MIN = 20;
+export const AUFTAKT_MAX = 90;
 const TORNADO_TORNADO_SCHUSS = 130; // m: KI beschießt Tornados nur so nah
 
 // ---- Flugphysik-Konstanten (Spiegel von flug.js)
@@ -145,6 +149,27 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   const warteschlange = [];           // geplante Einzelstart-Wellen
   let pausiert = false;
   let laufendeZeit = 0;
+  // Zufälliger Auftakt (Claude 15.12., Alex: „Dass die Drachen erst später einen Tornado bilden? Ja, dann mach das.“):
+  // Bisher begann jede Runde gleich – Feuer kreiste sofort für den ersten Tornado und flog sofort zum (geladenen)
+  // Katapult. Dadurch schwang der Stadtzustand in jeder Runde im selben Takt, und bei 5 Minuten entschied der Zufall
+  // des Abpfiff-Moments über den Sieg. Jetzt lost jede Runde je Seite aus, ab wann die KI VON SELBST ihren ersten
+  // Tornado beginnt und ab wann sie zum ersten Mal zum Katapult fliegt (AUFTAKT_MIN … AUFTAKT_MAX Sekunden nach
+  // Rundenbeginn). Nicht betroffen: der Ruf eines Menschen, ein selbst kreisender Mensch, ein Mensch am Katapult.
+  let auftaktBereich = [AUFTAKT_MIN, AUFTAKT_MAX];
+  let auftakt = null;         // { start, wasser, feuer, katapult } – Zeitpunkte (Spielzeit), ab denen die KI darf
+  let auftaktOffen = true;    // wird beim Rundenbeginn (setzeModus) gesetzt, beim ersten Schritt ausgelost
+  function loseAuftakt(zeit) {
+    const [a, b] = auftaktBereich;
+    // ohne Spanne (0 s, Tests/Vergleichsmessung) wird kein Zufall verbraucht – die Runde läuft dann Zug um Zug wie früher
+    const los = () => zeit + a + (b > a ? Math.random() * (b - a) : 0);
+    auftakt = { start: zeit, wasser: los(), feuer: los(), katapult: los() };
+    auftaktOffen = false;
+  }
+  /** true, solange die KI mit `was` (wasser/feuer = Tornado der Seite, katapult) in dieser Runde noch nicht beginnen darf. */
+  function auftaktLaeuft(was) {
+    if (auftaktOffen || !auftakt) loseAuftakt(laufendeZeit);
+    return laufendeZeit < auftakt[was];
+  }
 
   const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
   // Eigene Scratch-Vektoren für die Kampfrechnung (anvisieren + Manöver
@@ -648,8 +673,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (zeit - (d.letzterTrefferZeit || -1e9) < 0.6) return false;
     const feind = findeFeind(ki, d);
     if (feind && feind.gruppe.position.distanceTo(fz.pos) < KI_SCHWEBE_GEGNER) return false;
-    if (feindArt === "wasser" && dampf && typeof dampf.wirkungAn === "function"
-        && dampf.wirkungAn(fz.pos) > 0.15) return false;
+    // im Dampf nicht stehen bleiben – seit 14.12. schadet er beiden Seiten (Wasserdrachen weniger)
+    if (dampf && typeof dampf.wirkungAn === "function" && dampf.wirkungAn(fz.pos) > 0.15) return false;
     // ---- Schwebe-Position: seitlich/oberhalb, NICHT in den Flammen
     ki.schubWunsch = 0;
     const firstY = h.position.y + h.hoehe;
@@ -1044,6 +1069,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     if (!inf.bereit) return false;
     if (katapult.zielmodusAktiv() && inf.benutzer !== d.id) return false;
     if (ki.zustand === "katapult") return true;              // schon unterwegs: dabei bleiben
+    if (auftaktLaeuft("katapult")) return false;             // zufälliger Auftakt: der erste Schuss erst nach der ausgelosten Zeit
     const p = d.gruppe.position, meine = Math.hypot(inf.x - p.x, inf.z - p.z);
     for (const [id, k] of kis) {
       if (id === d.id) continue;
@@ -1269,6 +1295,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   }
   function kreisWuenschen(art) {
     if (!tornado || !verwaltung) return false;
+    if (auftaktLaeuft(art)) return false;   // zufälliger Auftakt: der erste eigene Tornado erst nach der ausgelosten Zeit
     // Claude 12.12. (Alex: „Es soll im KI-Verhalten keinen Unterschied geben, ob ein Mensch dabei ist oder nicht“):
     // Früher begann die KI nie selbst, solange ein Mensch im Team lebte – das Team des Spielers bekam dann nur
     // Tornados, wenn ER kreiste, während das reine KI-Team sie von selbst startete. Jetzt zählt nur der Nutzen.
@@ -1499,6 +1526,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
 
   function entscheide(dt, zeit, d) {
     laufendeZeit = zeit;
+    if (auftaktOffen) loseAuftakt(zeit);
     const ki = kis.get(d.id);
     const eingabe = { nicken: 0, kurve: 0, rolle: 0, spucken: false, looping: false,
       schub: KI_SCHUB_GRUND };
@@ -1648,6 +1676,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
 
   function aktualisiere(zeit) {
     laufendeZeit = zeit;
+    if (auftaktOffen) loseAuftakt(zeit);
     // Geplante Einzelstart-Wellen abarbeiten
     for (let i = warteschlange.length - 1; i >= 0; i--) {
       if (zeit >= warteschlange[i].zeit) {
@@ -1721,7 +1750,13 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   return {
     aktualisiere, neu, entferne, alleEntfernen, zustand, vorrat, setzeVorrat, debug,
     // Etappe 5e: Modus-Verhalten (ki-modus.js)
-    setzeModus: kiFormat.setzeModus,
+    setzeModus: (o) => { auftaktOffen = true; return kiFormat.setzeModus(o); },   // Rundenbeginn: Auftakt neu auslosen
+    /** Auftakt-Spanne in Sekunden (Tests/Messung; 0, 0 = wie früher sofort). Gilt ab sofort, auch für die laufende Runde. */
+    setzeAuftakt: (min = AUFTAKT_MIN, max = AUFTAKT_MAX) => {
+      auftaktBereich = [Math.max(0, min), Math.max(min, max)];
+      if (!auftaktOffen) loseAuftakt(auftakt ? auftakt.start : laufendeZeit);   // sonst lost der erste Schritt der Runde
+    },
+    auftaktInfo: () => (auftakt ? { ...auftakt, jetzt: laufendeZeit, bereich: [...auftaktBereich] } : null),
     kiFormatDebug: kiFormat.debug,
     // Etappe 5f: Debug der Ei-Rollen
     eiDebug: (id) => { const dd = verwaltung.finde(id);

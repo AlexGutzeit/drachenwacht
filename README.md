@@ -90,8 +90,16 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 - **Katapult (Feuer):** neben der Feuerhöhle, lädt jede Minute nach. Tief und dicht heranfliegen – der Drache setzt
   sich, man verschiebt einen Zielkreis über der Stadt und schießt; der Einschlag setzt im Umkreis alles in Brand.
   „Abheben“ startet sofort wieder, mit oder ohne Schuss. Ein Wasserdrache kann den Feuerball abfangen – er stirbt
-  dabei, aber die Stadt bleibt verschont.
-- **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden, Feuerdrachen im Dampf.
+  dabei, aber die Stadt bleibt verschont. Ein Wasserstrahl aufs Katapult löscht dessen Ladung (es dampft und muss
+  neu laden).
+- **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden und dicht über dem Lavafeld. Heißer Dampf
+  schadet beiden Seiten, Feuerdrachen etwas stärker. Er entsteht überall, wo Wasser auf Feuer trifft: über gelöschten
+  Bränden, über dem Lavafeld, am gelöschten Katapult, wo Wasser- und Feuerstrahl sich kreuzen – und als große Wolke,
+  wenn Wasser- und Feuertornado sich begegnen (beide schwächen sich dann gegenseitig).
+- **Wiederaufbau:** Ruinen werden nach einer Wartezeit ohne Feuer wieder aufgebaut. Die Wartezeit ist je Haus
+  verschieden (etwa eine halbe bis anderthalb Minuten), die Bauzeit beträgt gut eine Minute.
+- **Auftakt:** Die KI beginnt ihren ersten Tornado und ihren ersten Katapultschuss in jeder Runde nach einer zufälligen
+  Wartezeit (20–90 s) – keine Runde beginnt wie die andere.
 - **Nässe:** Wasserstrahl und Wassertornado machen heile Häuser nass (je länger gesprüht, desto nasser; dunkle,
   glänzende Dächer). Nasse Häuser fangen schwerer Feuer, Brände springen nicht auf sie über, und Feuer muss sie erst
   trocknen. Die Nässe trocknet in 45 s ab. So kann Wasser vorarbeiten, statt nur Schäden zu beheben.
@@ -142,7 +150,7 @@ server/
   umgebung.mjs    kleine Browser-Attrappe, damit die Spielmodule in Node laufen
   sim.mjs         eine KI-Runde ohne Browser durchrechnen (Messwerte)
   PROTOKOLL.md    Nachrichten zwischen Browser und Server
-tests/            Prüfungen ohne Browser: server, sicherheit, regeln, bilanz (Balance-Messung)
+tests/            Prüfungen ohne Browser: server, sicherheit, regeln, dampf-treffen, auftakt, bilanz (Balance-Messung)
 dienst/           Beispiele für systemd und Caddy
 ```
 
@@ -218,6 +226,8 @@ cd server && npm install && cd ..
 node tests/server.mjs                                  # Server-Test (startet einen eigenen Server)
 node tests/sicherheit.mjs                              # Namen, Grenzen je Adresse, Herkunft, Schrott-Nachrichten, Geisterraum
 node tests/regeln.mjs                                  # Spielregeln ohne Browser (Tornado, Wiederaufbau, Ei, Katapult)
+node tests/dampf-treffen.mjs                           # Dampf: Tornado gegen Tornado, Strahl gegen Strahl, Lava, Katapult löschen
+node tests/auftakt.mjs                                 # zufälliger Auftakt der KI (erster Tornado/Katapultschuss)
 node tests/bilanz.mjs stadt 30                         # Balance: 30 Runden KI gegen KI, wiederholbar (auch tdm, ei)
 node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten
 ```

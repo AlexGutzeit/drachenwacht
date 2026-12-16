@@ -18,6 +18,7 @@ function runde(art, seed, maxSek, bisEnde = false) {
   Math.random = () => { z |= 0; z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const kern = erzeugeKern({ szene: new THREE.Scene(), seed });
   kern.starteRunde({ modus: "stadt", art, schwierigkeit: "normal", dauer: 900 });
+  if (kern.ki.setzeAuftakt) kern.ki.setzeAuftakt(0, 0);   // hier geht es um die Mensch-Regel, nicht um den zufälligen Auftakt (15.12., eigener Test auftakt.mjs)
   const v = kern.verwaltung;
   const mensch = v.drachen.find(d => d.spieler && d.team === art);
   const m = kern.stadt.markt;
@@ -84,6 +85,7 @@ for (const art of ["wasser", "feuer"]) {
   Math.random = () => { z |= 0; z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const kern = erzeugeKern({ szene: new THREE.Scene(), seed: 1 });
   kern.starteRunde({ modus: "stadt", art: "wasser", schwierigkeit: "normal", dauer: 900 });
+  if (kern.ki.setzeAuftakt) kern.ki.setzeAuftakt(0, 0);   // hier geht es um die Mensch-Regel, nicht um den zufälligen Auftakt (15.12., eigener Test auftakt.mjs)
   const v = kern.verwaltung, mensch = v.drachen.find(d => d.spieler && d.team === "wasser"), m = kern.stadt.markt;
   const [g1, g2] = v.drachen.filter(d => d.team === "wasser" && !d.spieler);
   const see = kern.hohen ? kern.hohen.see : { x: -230, z: 170 };
@@ -126,6 +128,7 @@ if (typeof (await (async () => { const k = erzeugeKern({ szene: new THREE.Scene(
   const lauf = (rufen) => {
     const kern = erzeugeKern({ szene: new THREE.Scene(), seed: 7 });
     kern.starteRunde({ modus: "stadt", art: "wasser", schwierigkeit: "normal", dauer: 900 });
+    if (kern.ki.setzeAuftakt) kern.ki.setzeAuftakt(0, 0);   // hier geht es um die Mensch-Regel, nicht um den zufälligen Auftakt (15.12., eigener Test auftakt.mjs)
     const v = kern.verwaltung, mensch = v.drachen.find(d => d.spieler && d.team === "wasser"), m = kern.stadt.markt;
     // Feuer-KI still halten (sonst brennt es bald und Wasser startet ohnehin): alle Feuerdrachen bleiben im Nest
     const feuer = v.drachen.filter(d => d.team === "feuer");
@@ -158,6 +161,7 @@ if (typeof (await (async () => { const k = erzeugeKern({ szene: new THREE.Scene(
 {
   const kern = erzeugeKern({ szene: new THREE.Scene(), seed: 3 });
   kern.starteRunde({ modus: "stadt", art: "wasser", schwierigkeit: "normal", dauer: 300 });
+  if (kern.ki.setzeAuftakt) kern.ki.setzeAuftakt(0, 0);   // hier geht es um die Mensch-Regel, nicht um den zufälligen Auftakt (15.12., eigener Test auftakt.mjs)
   for (let i = 0; i < 120; i++) kern.schritt(1 / 60);
   const ks = kern.tornadoSys.kreisStand ? kern.tornadoSys.kreisStand() : null;
   pruefe("kreisStand liefert je Team Kreisende und nötige Zahl (Dreier-Team: 2 nötig)", !!ks && ks.wasser.n === 2 && ks.feuer.n === 2 && ks.wasser.k === 0, JSON.stringify(ks));

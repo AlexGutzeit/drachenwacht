@@ -18,6 +18,12 @@ import * as THREE from "three";
 import { baueKatapult, baueFeuerball } from "./katapult-modell.js";
 
 const KATAPULT_LADEZEIT = 60;     // s Nachladen (Claude 10.12.: 90 → 60 → 45; abends nach Strahl-Angleichung wieder 60 – länger als Hin- + Rückflug ~35 s)
+// Alex 14.12. abends: „Kann man einen geladenen Katapult vielleicht mit Wasser löschen? → Dampf“ und „Wenn der Katapult
+// gelöscht ist, muss sich dieser wieder regenerieren“: Wasserstrahl auf das Katapult nimmt ihm Ladung (voller Strahl
+// ≈ 1 Wirkmenge/s → eine volle Ladung ist nach rund 5 s Dauerstrahl gelöscht); danach lädt es normal wieder auf.
+const KATAPULT_LOESCH_PRO_MENGE = 0.2;   // Ladung je Wirkmengeneinheit Wasser
+const KATAPULT_TREFFER_RADIUS = 5;       // m um die Mitte des Katapults (KATAPULT_TREFFER_HOEHE über dem Boden)
+const KATAPULT_TREFFER_HOEHE = 3;
 const KATAPULT_RADIUS = 55;       // (08.12.: 30 → 45; Claude 10.12.: 55 ≈ 8 Häuser bei voller Stadt) m Brandradius
 const KATAPULT_NAHE = 25;         // m: Drache kommt so nah heran -> Zielmodus
 const KATAPULT_HOEHE = 30;        // m über Grund: darunter darf er anfliegen
@@ -254,6 +260,29 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     if (einschlagCb) { try { einschlagCb([p.x, p.y, p.z]); } catch { /* Anzeige darf nicht brechen */ } }
   }
 
+  // ---- Löschen mit Wasser (14.12.)
+  let geloeschtCb = null;   // (x, y, z) → kern.js legt dort ein Dampffeld an
+  let geloeschtZahl = 0;    // wie oft ein schussbereites Katapult gelöscht wurde (Messung/Tests)
+  /** Liegt der Punkt am Katapult? (für den Wasserstrahl – auch auf dem Mehrspieler-Client, dort nur für die Wolke) */
+  function trifftKatapult(x, y, z) {
+    const dx = x - pos.x, dy = y - (pos.y + KATAPULT_TREFFER_HOEHE), dz = z - pos.z;
+    return dx * dx + dy * dy + dz * dz < KATAPULT_TREFFER_RADIUS * KATAPULT_TREFFER_RADIUS;
+  }
+  /** Wasser trifft das Katapult: Ladung sinkt; ein schussbereites ist dann nicht mehr bereit und lädt neu.
+   *  Rückgabe: true, wenn es etwas zu löschen gab (dann dampft es). */
+  function loesche(menge, x, y, z) {
+    if (!(ladung > 0)) return false;
+    const warBereit = bereit;
+    ladung = Math.max(0, ladung - KATAPULT_LOESCH_PRO_MENGE * (menge || 0));
+    if (warBereit && ladung < 1) {
+      bereit = false; geloeschtZahl++;
+      if (benutzer) verlasseZielmodus();   // wer gerade zielt, kann nicht mehr schießen
+    }
+    kat.setzeBereit(bereit, ladung);
+    if (geloeschtCb) geloeschtCb(x, y, z);
+    return true;
+  }
+
   // ---- Zielmodus
   function zielmodusAktiv() { return !!benutzer; }
 
@@ -485,7 +514,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   }
 
   function reset() {
-    bereit = true; ladung = 1; schuesse = 0;
+    bereit = true; ladung = 1; schuesse = 0; geloeschtZahl = 0;
     ladezeit = KATAPULT_LADEZEIT;
     kat.setzeBereit(true, 1);
     if (benutzer) { const d = benutzer; benutzer = null; kreis.visible = false;
@@ -502,6 +531,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     // Etappe 6b3: Netz (Server: Ereignisse; Client: Übernahme)
     setzeEinschlagCb, setzeAbfangCb, fluegeInfo, uebernehmeNetz, aktualisiereNetz, einschlagNetz,
     dampfWolke,
+    trifftKatapult, loesche, setzeGeloeschtCb: (fn) => { geloeschtCb = fn; }, geloeschtZahl: () => geloeschtZahl,
     netzFeuerballAnzahl: () => netzBaelle.size,
     abfangNetz,
     info: () => ({

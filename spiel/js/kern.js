@@ -28,7 +28,8 @@ import { erzeugePartikelSystem } from "./partikel.js";
 import { erzeugeStrahlen } from "./strahlen.js";
 import { erzeugeFeuerSystem } from "./feuer.js";
 import { erzeugeBrennSystem } from "./brennen.js";
-import { erzeugeDampfSystem } from "./dampf.js";
+import { erzeugeDampfSystem, STRAHL_DAMPF_STAERKE, STRAHL_DAMPF_MAX, STRAHL_DAMPF_RADIUS, TORNADO_DAMPF_STAERKE,
+  LAVA_DAMPF_STAERKE, LAVA_DAMPF_MAX, LAVA_DAMPF_RADIUS, LAVA_DAMPF_HOEHE } from "./dampf.js";
 import { erzeugeKatapult } from "./katapult.js";
 import { erzeugeQuellen } from "./quellen.js";
 import { erzeugeModus } from "./modus.js";
@@ -96,7 +97,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
 
   // Drachenverwaltung + Kampfsystem
   const verwaltung = erzeugeDrachenVerwaltung({ szene, hohen: welt.hohen, stadt, hoehlen: hoehlenSys, partikel });
-  const kampf = erzeugeKampf({ verwaltung, hohen: welt.hohen, partikel, stadt, dampf: dampfSys, strahlen });
+  const kampf = erzeugeKampf({ verwaltung, hohen: welt.hohen, partikel, stadt, dampf: dampfSys, strahlen,
+    lavaAbstand: (x, z) => quellenSys.feldAbstand(x, z) });
 
   // Etappe 5b: Tornado
   const tornadoSys = erzeugeTornadoSystem({ szene, hohen: welt.hohen, stadt,
@@ -108,6 +110,24 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     // Netz-Client: nur der Server verändert Tornados
     if (!netzModus) tornadoSys.trefferAuf(tornadoArt, strahlArt, menge, [x, y, z]);
   });
+  // Claude 14.12. (Alex): Dampf schadet Feuerdrachen (kampf.js) – jetzt auch, wo Wasser- auf Feuerstrahl trifft
+  // (kleines, schwaches Feld) und wo sich die beiden Tornados begegnen (großes Feld, wandert mit).
+  if (!netzModus) {
+    strahlen.setzeStrahlDampfCb((x, y, z) => dampfSys.erzeuge(x, y, z, STRAHL_DAMPF_STAERKE, { max: STRAHL_DAMPF_MAX, radius: STRAHL_DAMPF_RADIUS, leise: true }));
+    tornadoSys.setzeTreffenCb((x, y, z, radius) => dampfSys.erzeuge(x, y, z, TORNADO_DAMPF_STAERKE, { radius, bewegt: true, max: TORNADO_DAMPF_STAERKE }));
+  }
+  // Wasser auf das Lavafeld (Alex 14.12.): Dampf steigt über der Lava auf – dort tanken, heilen und kreisen die
+  // Feuerdrachen. Der Rückruf meldet „hier ist Lava“ (dann zeichnet strahlen.js die Wolke, auch beim Mehrspieler-Client);
+  // das Dampffeld selbst legt nur der rechnende Kern an.
+  {
+    const lavaY = quellenSys.info().lavaspalte.y;
+    strahlen.setzeBodenWasserCb((x, y, z) => {
+      if (quellenSys.feldAbstand(x, z) >= 1) return false;
+      // (das Lavafeld liegt nicht eben: der Dampf steigt von der AUFSCHLAGSTELLE auf, nicht von der Höhe der Feldmitte)
+      if (!netzModus) dampfSys.erzeuge(x, Math.max(y, lavaY - 3) + LAVA_DAMPF_HOEHE, z, LAVA_DAMPF_STAERKE, { max: LAVA_DAMPF_MAX, radius: LAVA_DAMPF_RADIUS });
+      return true;
+    });
+  }
 
   // Etappe 5a: Katapult der Feuerseite
   const katapultSys = erzeugeKatapult({ szene, hohen: welt.hohen, stadt, brennen,
@@ -115,6 +135,14 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   // Etappe 6b3: Einschlag als Ereignis melden (der Server worker reicht es
   // an die Clients weiter; der Client selbst feuert nicht lokal)
   katapultSys.setzeEinschlagCb((pos) => emit({ typ: "katapultEinschlag", pos }));
+  // Alex 14.12.: Wasserstrahl auf das Katapult löscht seine Ladung (es lädt danach neu) – mit Dampf. Am Mehrspieler-
+  // Client entscheidet der Server über die Ladung; dort gibt es nur die Wolke.
+  strahlen.setzeKatapultWasserCb((x, y, z, menge) => {
+    if (!katapultSys.trifftKatapult(x, y, z)) return false;
+    if (netzModus) return !!(katapultDaten && (katapultDaten.b || katapultDaten.l > 0));
+    return katapultSys.loesche(menge, x, y, z);
+  });
+  katapultSys.setzeGeloeschtCb((x, y, z) => dampfSys.erzeuge(x, y, z, 0.6));
   // Etappe 5g: Feuerball abgefangen – der Wasserdrache stirbt ÜBER das
   // Kampfsystem (Schaden 0 + Tod im nächsten kampf.aktualisiere; die
   // Schützen-Zuordnung läuft über d.gegnerTreffer = der Feuerdrache, der
@@ -302,6 +330,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     }
     if (!(runde.ei && runde.ei.stadtBleibt)) brennen.reset();
     dampfSys.reset();
+    kampf.raeumeMeldungen();   // keine Abschuss-Meldung der alten Runde in die neue mitnehmen
     katapultSys.reset();
     quellenSys.reset();
     tornadoSys.reset();

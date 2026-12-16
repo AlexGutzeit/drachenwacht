@@ -50,9 +50,16 @@ function anwendenPixelRatio() {
     const deckel = Math.sqrt(8.3e6 / Math.max(1, window.innerWidth * window.innerHeight));
     pr = Math.max(basisPixelRatio, Math.min(basisPixelRatio * 1.5, 3, deckel));
   }
+  // nur anfassen, wenn sich etwas ändert – jedes setSize leert die Zeichenfläche (bis zum nächsten Zeichnen schwarz)
+  const b = window.innerWidth, h = window.innerHeight;
+  if (Math.abs(renderer.getPixelRatio() - pr) < 1e-4 && _letzteGroesse.b === b && _letzteGroesse.h === h) return;
+  _letzteGroesse = { b, h };
   renderer.setPixelRatio(pr);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(b, h);
+  zeichenflaecheGeleert = true;
 }
+let _letzteGroesse = { b: 0, h: 0 };
+let zeichenflaecheGeleert = false;   // seit dem letzten Zeichnen geleert → in diesem Bild auf jeden Fall noch zeichnen
 
 const szene = new THREE.Scene();
 const kamera = new THREE.PerspectiveCamera(60, 1, 0.5, 4000);
@@ -994,11 +1001,17 @@ function schleife(zeit) {
   // Zeichnen drosseln, damit Simulation/Netz-Timer nicht verhungern.
   const netzSparZeichne = zustand === "netz" && letzteFps > 0 && letzteFps < 20
     && zeit - letzteNetzZeichnung < 150;
+  // Alex 14.12.: „nach ca. 30 Sekunden für einen kurzen Moment ein schwarzes Bild“ – die Automatik schaltete NACH dem
+  // Zeichnen um; das Ändern der Auflösung leert aber die Zeichenfläche, und genau dieses leere Bild wurde gezeigt
+  // (gemessen: Bildfolge „zeichnen, leeren“). Jetzt wird VOR dem Zeichnen umgeschaltet.
+  automatischeQualitaet(zeit, fps);
   if (performance.now() > renderSperreBis && !netzSparZeichne) {
     zeichne(0);
     letzteNetzZeichnung = zeit;
+  } else if (zeichenflaecheGeleert) {
+    zeichneAktuell();   // wird in diesem Bild sonst nicht gezeichnet (Netz-Sparmodus/Sperre): nie ein leeres Bild zeigen
   }
-  automatischeQualitaet(zeit, fps);
+  zeichenflaecheGeleert = false;
 }
 
 // ------------------------------------------------------------------
@@ -1438,6 +1451,7 @@ installiereSpielTest({
   wertung: () => modus.wertung(),
   // Kampfrückmeldung (HUD-Regler: Treffer-Markierung, roter Rand, Wackeln)
   kampfFeedback: () => kampf.feedback(),
+  meldeTest: (text) => kampf.melde(text),   // Prüfung: Abschuss-Meldung anzeigen (Lage im Hochformat)
   // Kampf-HUD sofort rechnen (für Tests/Bilder, auch im eingefrorenen Zustand)
   kampfHudJetzt: () => aktualisiereKampfHud(),
   // ---- Etappe 3b: KI-Drachen

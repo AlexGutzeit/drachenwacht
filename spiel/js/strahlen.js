@@ -91,6 +91,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   let holeDrachen = () => [];   // main setzt: [{pos, radius, id, art}]
   // Etappe 5b: Tornado-Treffer (art, pos, menge=Wirkmenge, richtung)
   let tornadoTrefferCb = null;
+  let strahlDampfCb = null;   // Claude 14.12.: Wasser- trifft Feuerstrahl → kleines Dampffeld (kern.js)
+  let bodenWasserCb = null;   // Claude 14.12.: Wasser trifft den Boden – liefert true, wenn dort Lava ist (→ Dampf)
+  let katapultWasserCb = null;   // Claude 14.12.: Wasser trifft das Katapult – liefert true, wenn es dort etwas löscht
   let holeTornados = () => [];
   // Drachentreffer dieses Schritts: id -> {wasser:{n,z,m}, feuer:{n,z,m}}
   // (n = Trefferzahl, z = Summe der Zentralität, m = Summe der Wirkmenge).
@@ -270,6 +273,8 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     const x = wasser.posX(i), y = wasser.posY(i), z = wasser.posZ(i);
     // Claude 10.12.: fern schwächer wie beim Feuer (strahl-werte.js) – beide Strahlen wirken je Entfernung gleich
     const wm = wasser.menge(i) * strahlAbkuehlen(wasser.alterAnteil(i));
+    // Katapult (14.12.): Wasser löscht die Ladung – das Teilchen ist dann verbraucht, es dampft
+    if (katapultWasserCb && katapultWasserCb(x, y, z, wm)) { dampfWolke(x, y, z, 1.3); return true; }
     let ziel = kollisionAllgemein(x, y, z, "wasser", wm);
     const vx = wasser.velX(i), vy = wasser.velY(i), vz = wasser.velZ(i);
     // Tunnel-Prüfung: keine Punktkollision, aber die Strecke zum Drachen?
@@ -305,7 +310,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         zaehleDrachentreffer(ziel, "wasser", x, y, z, wm);
       }
       spritzer(x, Math.max(y, hohen.hill(x, z)), z, vx, vy, vz, ziel.imWasser);
-      if (ziel.typ === "haus" || ziel.typ === "boden") {
+      if (ziel.typ === "boden" && bodenWasserCb && bodenWasserCb(x, y, z, wm)) {
+        dampfWolke(x, Math.max(y, hohen.hill(x, z)) + 0.5, z, 1.3);   // Wasser auf Lava: es zischt und dampft
+      } else if (ziel.typ === "haus" || ziel.typ === "boden") {
         grosserSpritzer(x, Math.max(y, hohen.hill(x, z)), z, false);
       } else if (ziel.typ === "wasser") {
         grosserSpritzer(x, y, z, true);
@@ -408,6 +415,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       }
       if (getroffen >= 0) {
         dampfWolke(x, y, z, 1.2);
+        if (strahlDampfCb) strahlDampfCb(x, y, z);
         feuerP.loesche(i);
         verbraucht.add(getroffen);
       }
@@ -817,6 +825,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Etappe 5b: Tornado-Treffer-Weitergabe – Strahlen meldet every
     // Partikeltreffer gegen einen Tornado; tornado.js prüft.
     setzeTornadoTrefferCb: (fn) => { tornadoTrefferCb = fn; },
+    setzeStrahlDampfCb: (fn) => { strahlDampfCb = fn; },
+    setzeBodenWasserCb: (fn) => { bodenWasserCb = fn; },
+    setzeKatapultWasserCb: (fn) => { katapultWasserCb = fn; },
     setzeDrachenKugeln: (fn) => { holeDrachen = fn; },
     // Drachentreffer dieses Schritts abholen und zurücksetzen (für kampf.js)
     holeDrachentreffer: () => {

@@ -55,6 +55,13 @@ const SOG = 1.8;                    // × Radius: Häuser bis dahin werden (abne
 const KRAFT_PRO_MENGE = 0.08;      // Kraft je Wirkmengeneinheit Strahl (±). Claude 12.12.: 0,35 → 0,08 – seit die echte Wirkmenge
                                    // zählt (voller Strahl ≈ 1/s), braucht EIN Gegner ~12 s Dauerstrahl für einen vollen Tornado
 const KRAFT_MAX = 1;
+// Claude 14.12. (Alex: „Was passiert, wenn Feuer- auf Wassertornado trifft? Extremer Wasserdampf und gegenseitig
+// schwächen. Wasserdampf schädigt die Feuerdrachen als kleiner Nachteil für Feuer“): bis dahin zogen die beiden
+// einfach durcheinander hindurch. Beide brauchen gleich lang bis zum Markt – starten sie etwa gleichzeitig, treffen
+// sie sich dort.
+const TREFF_REICHWEITE_FAKTOR = 1.6;   // × Summe der Boden-Radien: so nah müssen sich die Achsen kommen …
+const TREFF_REICHWEITE_MIN = 30;       // … mindestens aber so viele Meter
+const TREFF_SCHWAECHUNG = 0.14;        // Kraft/s in der Mitte der Begegnung (am Rand 40 % davon) × Kraft des jeweils ANDEREN
 const LEBEN_MIN = 15;              // s: bleibt auch bei Kraft 0 klein
 const LEBEN_MAX = 180;             // s: Zerfall danach immer
 const LENKUNG_PRO_MENGE = 1.2;     // m Seitverschub je Wirkmengeneinheit
@@ -101,7 +108,53 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     entstanden: { wasser: 0, feuer: 0 },
     ladungMax: { wasser: 0, feuer: 0 },
     abbrueche: {},   // grund -> anzahl (verlassen / getroffen)
+    treffen: 0,      // Sekunden, in denen sich Wasser- und Feuertornado berührt haben
+    treffenZahl: 0,  // Zahl der Begegnungen
   };
+  let treffenCb = null;        // (x, y, z, radius) → kern.js legt dort das Dampffeld an
+  let treffenLief = false, treffenDampfAkk = 0;
+  /** Begegnen sich die beiden Tornados gerade? → { x, z, reich, naehe 0..1, boden } oder null */
+  function begegnung() {
+    const tw = aktive.get("wasser"), tf = aktive.get("feuer");
+    if (!tw || !tf) return null;
+    const d = Math.hypot(tw.x - tf.x, tw.z - tf.z);
+    const reich = Math.max(TREFF_REICHWEITE_MIN, (tw.modell.radiusBoden() + tf.modell.radiusBoden()) * TREFF_REICHWEITE_FAKTOR);
+    if (d >= reich) return null;
+    const x = (tw.x + tf.x) / 2, z = (tw.z + tf.z) / 2;
+    return { tw, tf, x, z, reich, naehe: 1 - d / reich, boden: Math.max(hohen.hill(x, z), 0) };
+  }
+  /** Sichtbarer Dampf der Begegnung (auch auf Mehrspieler-Clients): dichte Wolken zwischen den beiden */
+  function treffenDampf(b, dt) {
+    if (!partikel || !partikel.dampf) return;
+    treffenDampfAkk += dt * (10 + 22 * b.naehe);
+    while (treffenDampfAkk >= 1) {
+      treffenDampfAkk -= 1;
+      const a = Math.random() * Math.PI * 2, r = Math.random() * b.reich * 0.55;
+      partikel.dampf.spawn({
+        x: b.x + Math.cos(a) * r, y: b.boden + 1 + Math.random() * 26, z: b.z + Math.sin(a) * r,
+        vx: (Math.random() - 0.5) * 5, vy: 3 + Math.random() * 5, vz: (Math.random() - 0.5) * 5,
+        groesse: 5 + Math.random() * 5, grow: 5, leben: 2.6 + Math.random() * 2,
+        r: 0.96, g: 0.97, b: 0.99, r1: 0.8, g1: 0.82, b1: 0.86,
+        deckkraft: 0.55, fadeStart: 0.3, ohneKollision: true,
+      });
+    }
+  }
+  /** Tornado gegen Tornado (nur im rechnenden Kern): beide verlieren Kraft, dazwischen entsteht ein großes Dampffeld. */
+  function treffenDerTornados(dt) {
+    const b = begegnung();
+    if (!b) { treffenLief = false; return; }
+    if (!treffenLief) { treffenLief = true; statistik.treffenZahl++; }
+    statistik.treffen += dt;
+    // Jeder schwächt den anderen nach SEINER eigenen Kraft: zwei frische Tornados verlieren gleich viel, ein fast
+    // erloschener Rest kann einem frischen aber kaum noch etwas anhaben. (Der Feuertornado zieht nach der Stadt Richtung
+    // See weiter und läuft dort oft dem frischen Wassertornado entgegen – „beide gleich viel“ träfe dann fast nur Wasser.)
+    const verlust = TREFF_SCHWAECHUNG * (0.4 + 0.6 * b.naehe) * dt;
+    const kw = b.tw.kraft, kf = b.tf.kraft;
+    b.tw.kraft = Math.max(0, kw - verlust * kf);
+    b.tf.kraft = Math.max(0, kf - verlust * kw);
+    if (treffenCb) treffenCb(b.x, b.boden + 14, b.z, b.reich);
+    treffenDampf(b, dt);
+  }
 
   /** Kreist-Region je Art – Bereich wie der Heilbereich der großen Quelle. */
   function region(art) {
@@ -503,6 +556,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (t.alter > LEBEN_MAX) { entfern(t, "max"); continue; }
       if (t.alter > LEBEN_MIN && t.kraft <= 0) { entfern(t, "kraft"); }
     }
+    treffenDerTornados(dt);
   }
 
   // ---- Prüfschnitt
@@ -535,7 +589,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       team[a].auflader.clear();
       statistik.entstanden[a] = 0; statistik.ladungMax[a] = 0;
     }
-    statistik.abbrueche = {};
+    statistik.abbrueche = {}; statistik.treffen = 0; statistik.treffenZahl = 0; treffenLief = false;
     kursHistorie.clear();
   }
 
@@ -585,6 +639,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       t.modell.gruppe.position.set(t.x, gelaendeHoehe, t.z);
       t.modell.aktualisiere(dt);
     }
+    // Dampf der Begegnung auch hier zeigen (gerechnet wird sie am Server)
+    { const b = begegnung(); if (b) treffenDampf(b, dt); }
   }
 
   return {
@@ -608,6 +664,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       return true;
     },
     trefferAuf,
+    setzeTreffenCb: (fn) => { treffenCb = fn; },
+    begegnung: () => { const b = begegnung(); return b ? { x: b.x, z: b.z, reich: b.reich, naehe: b.naehe } : null; },
     storer: (art) => (team[art].storer || []).map(d => d.id),
     /** Claude 12.12.: wie viele machen gerade mit (k: kreisen schon ODER fliegen als KI zum Kreisen) und wie viele
      *  braucht es (n) – für den Hinweis „1 von 2 dabei“ */

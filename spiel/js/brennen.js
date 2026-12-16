@@ -47,7 +47,14 @@ const TROCKNEN_STRAHL = 0.6;       // Nässe runter je Feuermenge (Feuer trockne
 const NAESSE_UEBERGRIEF = 0.2;     // ab dieser Nässe springt Feuer nicht über
 // ---- Zerstörung / Wiederaufbau
 const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
-const AUFBAU_WARTEZEIT = 71;       // s ohne Feuer bis der Aufbau beginnt (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
+// Claude 16.12. (Alex: „So wirklich ausgewogen liest sich das noch nicht“ → „Dann mach das so“): Die Wartezeit war fest
+// (71 s) – mit 70 s Bauzeit schwang die Stadt dadurch in ALLEN Runden im selben Takt (Hoch bei 3:30–4:00, Tal genau bei
+// 5:00), und der Abpfiff-Moment entschied. Jetzt lost jedes Haus beim Zerstören seine eigene Wartezeit aus:
+// AUFBAU_WARTEZEIT × (1 ± AUFBAU_STREUUNG), also 29–87 s, im Mittel 58 s. Gemessen 15./16.12. (Stadt 5 min, KI gegen KI,
+// je 200 Runden): fest 71 s → 38 % Wasser; gestreut um 71 s → 41 %; um 64 s → 44 %; um 58 s → 50 % (Stadt am Ende Ø 51,0);
+// Stadt 20 min mit 58 s: 46 % (vorher 45 %). Ein schwächeres Katapult (Nachladen 80 s, Radius 47 m) änderte nichts.
+const AUFBAU_STREUUNG = 0.5;       // Anteil: Wartezeit je Haus = AUFBAU_WARTEZEIT × (0,5 … 1,5)
+const AUFBAU_WARTEZEIT = 58;       // s (Mittel) ohne Feuer bis der Aufbau beginnt – bis 15.12. fest 71 s (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
                                    // Claude 12.12. nach den Korrekturen an Tornado (gegnerischer Strahl schwächt jetzt wirklich) und Wiederaufbau
                                    // (jedes Mal volle Bauzeit), je 36 Runden mit festem Zufall (test/bilanz.mjs): 73 → 39 % Wasser/Ø 47;
                                    // 70 → 56 %/Ø 52; gewählt 71
@@ -142,6 +149,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     haus.aufbau = 0;                  // Claude 12.12.: neu zerstört = Aufbau von vorn (vorher stand ein schon einmal
                                       // wiederaufgebautes Haus nach 73 s ohne Bauzeit wieder)
     haus.zeitZerstoert = letzterZeit;
+    haus.aufbauFaktor = 1 - AUFBAU_STREUUNG + Math.random() * 2 * AUFBAU_STREUUNG;   // eigene Wartezeit dieses Hauses (16.12.)
     syncHerde(haus);
     melde("zerstoert", haus);
     stadt.setzeHausBild(haus);
@@ -290,8 +298,8 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
             haus.position.y + haus.hoehe * 0.3,
             haus.position.z + (Math.random() - 0.5) * haus.halbmesser));
         }
-        // Nach 25 s ohne Feuer: Wiederaufbau
-        if (zeit - (haus.zeitZerstoert || 0) > AUFBAU_WARTEZEIT) beginneAufbau(haus);
+        // Nach der (je Haus ausgelosten) Wartezeit ohne Feuer: Wiederaufbau
+        if (zeit - (haus.zeitZerstoert || 0) > AUFBAU_WARTEZEIT * (haus.aufbauFaktor || 1)) beginneAufbau(haus);
 
       } else if (haus.zustand === "aufbau") {
         // Gerüst sichtbar, Gesundheit steigt mit dem Fortschritt
@@ -374,6 +382,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       haus.vollZeit = 0;
       haus.zeitOhneFeuer = 0;
       haus.zeitZerstoert = -100;
+      haus.aufbauFaktor = 1;
     }
     feuer.liste.length = 0;   // auch Testfeuer raus (Rundenstart)
     stadt.zuruecksetzen();
@@ -383,6 +392,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     aktualisiere, reaktionHaus, feuerNaehe, saugeGlut, entzuende, loesche,
     benetze, trockne, schutzFaktor,
     naesseKonstanten: { NAESSE_DAUER, NAESSE_STRAHL, NAESSE_SCHUTZ, TROCKNEN_STRAHL, NAESSE_UEBERGRIEF },
+    aufbauKonstanten: { AUFBAU_WARTEZEIT, AUFBAU_STREUUNG, AUFBAU_DAUER },
     haeuserDaten, setzeHaus, reset,
     setzeEreignisCb: (cb) => { ereignisCb = cb; },
   };

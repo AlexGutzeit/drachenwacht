@@ -1,3 +1,3 @@
 // version.js – Kennung des Spielstands. Client und Spielserver müssen dieselbe haben (der Server rechnet mit
 // derselben Kopie von spiel/js). einspielen.sh trägt hier beim Einspielen eine Prüfsumme des Stands ein.
-export const VERSION = "65733b4a3b54";
+export const VERSION = "940de3b6a36f";
