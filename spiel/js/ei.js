@@ -16,6 +16,10 @@ const ZURUECK_SEK = 20;         // s unbenutzt liegen gelassen -> zurück zum Ma
 const TRAGE_HOEHE = 5.2;        // m unter dem Träger (Claude 10.12.: 3 → 5,2 – bei 3 m verschwand es zwischen den Beinen)
 const TRAGE_SEITIG = 2.5;       // m hinter dem Träger (Hangage)
 const EI_ABSTAND_KIRCHE = 14;    // m: so weit liegt das Ei von der Marktmitte weg (weg von der Kirche)
+// Claude 17.12. (Alex: „Ja, messe 8 m zum Wassernest“): Zusätzlich liegt das Ei so viele Meter auf der Linie Nest–Nest zum
+// WASSERnest hin. Gemessen 16./17.12. (KI gegen KI, je 200 Spiele): ohne Verschiebung kam Feuer in rund zwei Dritteln der
+// Runden zuerst ans Ei, Wasser gewann nur 36 %; 7 m → 44 %, 10 m → 56 %, 20 m → 62 %. An den Abschüssen lag es nicht.
+const EI_ZUM_WASSERNEST = 8;
 const FALL_BESCHLEUNIGUNG = 22; // m/s² (etwas schneller als 9,8 – fällt zügig)
 
 export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
@@ -45,7 +49,7 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
       let px = -az / l, pz = ax / l;                                     // quer zur Linie Nest–Nest
       const m = stadt.markt;
       if ((kirche.position.x - m.x) * px + (kirche.position.z - m.z) * pz > 0) { px = -px; pz = -pz; }   // von der Kirche weg
-      eiVersatz = [px * EI_ABSTAND_KIRCHE, pz * EI_ABSTAND_KIRCHE];
+      eiVersatz = [px * EI_ABSTAND_KIRCHE - ax / l * EI_ZUM_WASSERNEST, pz * EI_ABSTAND_KIRCHE - az / l * EI_ZUM_WASSERNEST];
     }
     return eiVersatz;
   }
@@ -226,7 +230,7 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
   return {
     aktualisiere, aufstellen, setzeSichtbar, info, setze, zeichne,
     setzeModell: (m) => { modell = m; if (m) m.gruppe.visible = sichtbar; },
-    konstanten: { AUFHEMEN_DIST, ABLIEFERN_DIST, ZURUECK_SEK, TRAGE_HOEHE },
+    konstanten: { AUFHEMEN_DIST, ABLIEFERN_DIST, ZURUECK_SEK, TRAGE_HOEHE, EI_ABSTAND_KIRCHE, EI_ZUM_WASSERNEST },
     nestPos: (team) => { const n = nestPos(team); return n ? [n.x, n.y, n.z] : null; },
     marktPos: () => { const p = marktPos(); return [p.x, p.y, p.z]; },
   };

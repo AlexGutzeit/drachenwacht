@@ -123,6 +123,25 @@ for (const [art, kaputt] of [["feuer", true], ["feuer", false], ["wasser", true]
   pruefe("Regeltext nennt nur noch das Rundenende; sofortGrenze gibt es nicht mehr", /Rundenende/.test(a.regel) && !/sofort/i.test(a.regel) && m.sofortGrenze === undefined, a.regel);
 }
 
+// ---------------------------------------------------------------- Ei: Lage am Markt (Alex 17.12.: 8 m zum Wassernest)
+for (const seed of [3, 11]) {
+  const kern = erzeugeKern({ szene: new THREE.Scene(), seed });
+  kern.starteRunde({ modus: "ei", art: "wasser", ohneSpieler: true, dauer: 300, ziel: 2 });
+  const [ex, , ez] = kern.eiSys.marktPos(), e = { x: ex, z: ez };   // marktPos liefert [x, y, z]
+  const m = kern.stadt.markt, h = kern.hoehlenSys.hoehlen, K = kern.eiSys.konstanten;
+  const w = h.wasser.nest, f = h.feuer.nest, l = Math.hypot(f.x - w.x, f.z - w.z);
+  // Anteil der Verschiebung entlang der Linie Wassernest → Feuernest (negativ = zum Wassernest) und quer dazu
+  const laengs = ((e.x - m.x) * (f.x - w.x) + (e.z - m.z) * (f.z - w.z)) / l;
+  const quer = Math.abs(((e.x - m.x) * -(f.z - w.z) + (e.z - m.z) * (f.x - w.x)) / l);
+  pruefe(`Ei liegt ${K.EI_ZUM_WASSERNEST} m auf der Linie Nest–Nest zum Wassernest hin und ${K.EI_ABSTAND_KIRCHE} m quer dazu (Startwert ${seed})`,
+    K.EI_ZUM_WASSERNEST === 8 && Math.abs(laengs + 8) < 0.01 && Math.abs(quer - K.EI_ABSTAND_KIRCHE) < 0.01,
+    `längs ${laengs.toFixed(2)} m, quer ${quer.toFixed(2)} m; zum Wassernest ${Math.hypot(e.x - w.x, e.z - w.z).toFixed(0)} m, zum Feuernest ${Math.hypot(e.x - f.x, e.z - f.z).toFixed(0)} m`);
+  // frei auf dem Platz: kein Gebäude überdeckt die Stelle
+  let naechstes = Infinity, name = "";
+  for (const haus of kern.stadt.haeuser) { const a = Math.hypot(haus.position.x - e.x, haus.position.z - e.z) - (haus.halbmesser || 0); if (a < naechstes) { naechstes = a; name = haus.art || "haus"; } }
+  pruefe(`… und frei auf dem Platz: das nächste Gebäude ist mehr als 2 m entfernt (Startwert ${seed})`, naechstes > 2, `${name} in ${naechstes.toFixed(1)} m`);
+}
+
 // ---------------------------------------------------------------- Ei: Match endet, Verlängerung endet
 {
   const kern = neu();
