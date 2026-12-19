@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { erzeugeZufall } from "./zufall.js";
 import { erzeugeVegetation } from "./vegetation.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
-import { erzeugeUferTextur, erzeugeUferzier, erzeugeSpiegelung, UFER_WEITE, UFER_TIEFE_MAX } from "./landschaft.js";
+import { erzeugeUferTextur, erzeugeUferzier, erzeugeSpiegelung, bodenTexturen, UFER_WEITE, UFER_TIEFE_MAX } from "./landschaft.js";
 
 export const WELT_RADIUS = 650;          // Halbmesser ~650 m -> ca. 1,3 km Durchmesser
 export const WASSER_HOEHE = 0;
@@ -193,9 +193,14 @@ export function erzeugeHohenfunktion(zufall) {
     // jenseits des Weltrands (dorthin kommt kein Drache) geht das gezeichnete Gelände in das Umland-Gebirge über,
     // statt hinter dem Bergkranz wieder abzufallen
     const r = Math.hypot(x, z);
-    if (r > 648) {
-      const w = THREE.MathUtils.smoothstep(r, 648, 770);
-      d += (umland(x, z) - (h + d)) * w;
+    if (r > WELT_RADIUS) {
+      // Hinter dem Grat fällt hill() mit einem Knick ab – das Raster zeichnete diese Messerkante als Sägezahn. Gezeichnet
+      // läuft der Hang stattdessen mit seiner Steigung am Grat weich aus (Kuppe) und geht dann ins Umland über.
+      const ux = x / r, uz = z / r, hK = hill(ux * WELT_RADIUS, uz * WELT_RADIUS);
+      const steigung = Math.max(0, (hK - hill(ux * (WELT_RADIUS - 4), uz * (WELT_RADIUS - 4))) / 4), L = 24;
+      const kuppe = hK + d + steigung * L * (1 - Math.exp(-(r - WELT_RADIUS) / L));
+      const w = THREE.MathUtils.smoothstep(r, WELT_RADIUS, 790);
+      d = kuppe + (Math.max(umland(x, z), kuppe) - kuppe) * w - h;
     }
     return d;
   }
@@ -414,8 +419,10 @@ export function erzeugeWelt({ szene, seed }) {
   geoOptik.computeVertexNormals();
   const geländeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   // Struktur im Shader: Flecken auf drei Größenskalen (Wiesenflecken, Büschel, Körnung) – ortsfest, keine Textur nötig
+  const bodenU = nurOptik(() => bodenTexturen());   // Gras-/Fels-/Sandtextur (landschaft.js), von allen Welten geteilt
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
+    Object.assign(shader.uniforms, bodenU);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFarbH;\nvarying float vFarbH;\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWeltNormalY = normalize(mat3(modelMatrix) * objectNormal).y;\nvFarbH = aFarbH;");
@@ -424,6 +431,8 @@ export function erzeugeWelt({ szene, seed }) {
         varying vec3 vWeltPos;
         varying float vFarbH;
         varying float vWeltNormalY;${SPUR_GLSL}
+        uniform sampler2D uTexGras, uTexFels, uTexSand;
+        uniform vec3 uMittelGras, uMittelFels, uMittelSand;
         float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
@@ -437,6 +446,11 @@ export function erzeugeWelt({ szene, seed }) {
           // Claude 19.12.: die feine Körnung flimmerte auf fernen Hängen als Punktmuster – mit der Entfernung ausblenden
           float nahAnteil = 1.0 - smoothstep(70.0, 280.0, distance(cameraPosition, vWeltPos));
           fein = mix(0.5, fein, nahAnteil);
+          // Claude 19.12. (Stufe 2): echte Texturen als FEINSTRUKTUR – nah fein gekachelt, fern grob (verdeckt die Kachelung);
+          // geteilt durch ihre Mittelfarbe, damit die Farbgebung des Geländes unverändert bleibt
+          float texNah = 1.0 - smoothstep(45.0, 240.0, distance(cameraPosition, vWeltPos));
+          vec3 tGras = mix(texture2D(uTexGras, q / 41.0).rgb, mix(texture2D(uTexGras, q / 4.3).rgb, texture2D(uTexGras, vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799) / 6.9 + 0.41).rgb, smoothstep(0.35, 0.65, mittel)), texNah) / uMittelGras;
+          float sandAnteil = 0.0;
           float gruen = smoothstep(0.05, 0.25, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // nur Wiese
           vec3 farbe = diffuseColor.rgb;
           farbe *= 0.88 + 0.24 * gross;                                        // große Hell-Dunkel-Flecken
@@ -450,8 +464,10 @@ export function erzeugeWelt({ szene, seed }) {
             float sand = 1.0 - smoothstep(0.45, 1.15, sandH);
             vec3 sandFarbe = vec3(0.69, 0.57, 0.28) * (0.9 + 0.2 * mittel) * (0.95 + 0.1 * fein);
             sandFarbe = mix(sandFarbe * vec3(0.55, 0.54, 0.5), sandFarbe, smoothstep(0.0, 0.5, vWeltPos.y));
+            if (sand > 0.01) sandFarbe *= mix(vec3(1.0), mix(texture2D(uTexSand, q / 23.0).rgb, texture2D(uTexSand, q / 3.1).rgb, texNah) / uMittelSand, 0.85);
             diffuseColor.rgb = mix(diffuseColor.rgb, sandFarbe, sand);
             gruen *= 1.0 - sand;
+            sandAnteil = sand;
           }
           // Claude 12.12.: Berge – statt einer einheitlich braunen Fläche Felsbänder (Schichtung entlang der Höhe),
           // Grasflecken auf flachen Stellen im unteren Teil (bricht die Farbkante zur Wiese auf) und Schnee auf
@@ -472,6 +488,17 @@ export function erzeugeWelt({ szene, seed }) {
           // Rinnen laufen hangabwärts: Rauschen in Polarkoordinaten, in Fallrichtung (zur Talmitte) langgezogen
           float rinne = gRausch(vec2(atan(q.y, q.x) * 70.0, length(q) / 60.0)) * 0.65 + gRausch(vec2(atan(q.y, q.x) * 190.0 + 5.0, length(q) / 28.0)) * 0.35;
           fels *= 0.80 + 0.36 * rinne;
+          {
+            float seite = 1.0 - smoothstep(0.55, 0.86, vWeltNormalY);                  // steile Wand: Textur von der Seite
+            vec2 uvS = vec2(dot(q, vec2(0.7071)), vWeltPos.y);
+            vec3 nahT = mix(texture2D(uTexFels, q / 9.0).rgb, texture2D(uTexFels, uvS / 9.0).rgb, seite);
+            vec3 fernT = mix(texture2D(uTexFels, q / 57.0).rgb, texture2D(uTexFels, uvS / 57.0).rgb, seite);
+            // zweite Lage, gedreht und in anderem Maßstab, fleckig eingemischt – verdeckt das regelmäßige Kachelmuster
+            vec2 qd = vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799), ud = vec2(uvS.x * 0.799 - uvS.y * 0.602, uvS.x * 0.602 + uvS.y * 0.799);
+            vec3 zweitT = mix(texture2D(uTexFels, qd / 15.7 + 0.37).rgb, texture2D(uTexFels, ud / 15.7 + 0.37).rgb, seite);
+            vec3 felsT = mix(mix(fernT, nahT, texNah), zweitT, smoothstep(0.3, 0.7, n2) * 0.75);
+            fels *= mix(vec3(1.0), felsT / uMittelFels, 0.9);
+          }
           fels *= 0.80 + 0.32 * smoothstep(0.35, 0.9, vWeltNormalY);
           diffuseColor.rgb = mix(diffuseColor.rgb, fels, berg);
           bergFuell = berg;
@@ -482,6 +509,7 @@ export function erzeugeWelt({ szene, seed }) {
           // Schnee nicht reinweiß: leicht bläulich, in Mulden dunkler – sonst verschwimmen die Schneeberge zu einer Fläche
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.76, 0.86) * (0.84 + 0.22 * n1) * (0.92 + 0.12 * fein), schnee * 0.92);
           }
+          diffuseColor.rgb *= mix(vec3(1.0), tGras, (0.35 + 0.5 * gruen) * (1.0 - bergFuell) * (1.0 - sandAnteil));
         }
         // Tornado-Spuren (spur.js): verkohlt mit Glutnestern bzw. nass mit Pfützen; ausgefranster Rand
         float spurGlut = 0.0, spurNass = 0.0, spurPfuetze = 0.0;

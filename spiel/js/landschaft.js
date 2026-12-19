@@ -14,6 +14,33 @@ function eigenerZufall(start) {
   return () => { z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+/** Bodentexturen (Poly Haven, CC0: „Leafy Grass“, „Rock Face 03“, „Sand 01“; je 1024 px, zusammen ~730 KB). Sie werden je
+ *  Seite EINMAL geladen und von allen Welten geteilt (nie freigeben). Bis sie da sind – und ohne Browser (Server,
+ *  Messungen) – steht an ihrer Stelle ein einfarbiger Punkt in der Mittelfarbe: der Shader teilt durch die Mittelfarbe,
+ *  das ergibt genau 1, also keine Wirkung. So bleibt die Farbgebung des Geländes unsere eigene; die Textur bringt nur
+ *  die Feinstruktur (Halme, Risse, Körner). */
+const TEX_MITTEL = { gras: [150, 131, 88], fels: [131, 105, 80], sand: [164, 149, 110] };   // sRGB-Mittel der Bilder
+let bodenTex = null;
+export function bodenTexturen() {
+  if (bodenTex) return bodenTex;
+  const lin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  bodenTex = {};
+  for (const [name, m] of Object.entries(TEX_MITTEL)) {
+    const punkt = new THREE.DataTexture(new Uint8Array([m[0], m[1], m[2], 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    punkt.colorSpace = THREE.SRGBColorSpace; punkt.needsUpdate = true;
+    const u = { value: punkt };
+    bodenTex["uTex" + name[0].toUpperCase() + name.slice(1)] = u;
+    bodenTex["uMittel" + name[0].toUpperCase() + name.slice(1)] = { value: new THREE.Vector3(lin(m[0]), lin(m[1]), lin(m[2])) };
+    if (typeof document !== "undefined") {
+      new THREE.TextureLoader().load(`texturen/${name}.jpg`, (t) => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+        u.value = t; punkt.dispose();
+      }, undefined, () => { /* nicht geladen: der Punkt bleibt, das Gelände sieht aus wie ohne Texturen */ });
+    }
+  }
+  return bodenTex;
+}
+
 export const UFER_WEITE = 200;      // m: die Ufer-Textur deckt den See ± diese Strecke ab
 export const UFER_TIEFE_MAX = 14;   // m: so viel Tiefe passt in die Textur
 

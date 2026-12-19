@@ -160,7 +160,7 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   const optik = hohen.optik || (() => 0);
   // jenseits des Weltrands steht gezeichnet das Umland-Gebirge: was dort auf Schneehängen landen würde, wird nicht
   // gezeichnet (weit nach unten versetzt) – Standort und Kollision bleiben, dorthin kommt ohnehin kein Drache
-  const optikLage = (x, z, h) => { const d = optik(x, z, h); return Math.hypot(x, z) > 652 && h + d > 85 ? -900 : d; };
+  const optikLage = (x, z, h) => { const d = optik(x, z, h); return Math.hypot(x, z) > 651 ? -900 : d; };
   // ---------------------------------------------------------------- Felsen (alle detailliert, günstig)
   const felsArten = ["Rock_Medium_1", "Rock_Medium_2", "Rock_Medium_3"].map(n => modellTeile(n, 1)).filter(Boolean);
   const FELSEN = 170;
