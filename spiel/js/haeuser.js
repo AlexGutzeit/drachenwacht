@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
+import { texturiereBau } from "./landschaft.js";
 
 export const RASTER = 3.0;              // Meter je Bauteil-Zelle
 const DACH_STEIL = 0.75;                // Dachhöhe gegenüber dem Original (breite Häuser sonst zu hoch)
@@ -74,7 +75,10 @@ function umgefaerbt(dach) {
   return t;
 }
 export function hausMaterial(dach = "rot") {
-  if (!materialien[dach]) materialien[dach] = new THREE.MeshStandardMaterial({ map: umgefaerbt(dach), roughness: 0.85, metalness: 0 });
+  if (!materialien[dach]) {
+    materialien[dach] = new THREE.MeshStandardMaterial({ map: umgefaerbt(dach), roughness: 0.85, metalness: 0 });
+    texturiereBau(materialien[dach], "haus");   // Claude 19.12.: Dachziegel, Putz, Mauerwerk als Feinstruktur (landschaft.js)
+  }
   return materialien[dach];
 }
 

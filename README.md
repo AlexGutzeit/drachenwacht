@@ -146,7 +146,7 @@ spiel/            das Spiel (statisch: index.html + ES-Module, keine Bauschritte
   js/version.js   Kennung des Stands; Seite und Server vergleichen sie beim Beitritt
   vendor/         three.js
   modelle/        glTF-Modelle (mit Lizenzdateien)
-  texturen/       Bodentexturen (Gras, Fels, Sand; Poly Haven, CC0)
+  texturen/       Texturen für Gelände und Bauten (Poly Haven, CC0)
 server/
   spielserver.mjs Räume, Anfragen, Chat, Wiederverbinden (WebSocket über das Paket ws)
   raum-worker.mjs ein Worker je Raum: rechnet denselben Spielkern mit 60 Hz, sendet 20× pro Sekunde den Zustand
@@ -244,7 +244,8 @@ Code: [MIT](LICENSE).
 - **Drachenmodell:** „Dragon Flying Cycle“ (https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710)
   von RedCoreTimber (https://sketchfab.com/RedCoreTimber), lizenziert unter
   [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Der Feuerdrache ist umgefärbt.
-- **Bodentexturen** (`spiel/texturen/`): „Leafy Grass“, „Rock Face 03“ und „Sand 01“ von
+- **Texturen** (`spiel/texturen/`): „Leafy Grass“, „Rock Face 03“, „Sand 01“, „Clay Roof Tiles 02“,
+  „White Rough Plaster“ und „Medieval Blocks 03“ von
   [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (verkleinert auf 1024 px).
 - **Häuser:** Kenney (www.kenney.nl), CC0 · **Mauer und Türme:** KayKit Medieval Builder Pack von Kay Lousberg
   (www.kaylousberg.com), CC0 · **Natur:** Quaternius (quaternius.com), CC0 – Lizenzdateien in `spiel/modelle/`.

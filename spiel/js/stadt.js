@@ -9,6 +9,7 @@
 import * as THREE from "three";
 import { baueHaus, baueKirche, hausMaterial } from "./haeuser.js";
 import { baueRuine } from "./ruine.js";
+import { texturiereBau } from "./landschaft.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
 // Tor und Wachturm aus „KayKit Medieval Builder Pack“ (CC0, modelle/kaykit/LICENSE-kaykit.txt)
@@ -509,6 +510,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     const TOR_HALBWINKEL = (TOR_SKAL - 0.9) / MAUER_RADIUS;   // Lücke etwas schmaler als das Tor → verdeckt die Mauerenden
     const HOEHE = 8.5, DICKE = 3.2;
     const mauerMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+    texturiereBau(mauerMat, "mauer");   // Claude 19.12.: Quadermauerwerk als Feinstruktur
     const torWinkel = GASSEN_WINKEL;
     const winkelAbstand = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     const punkt = w => ({ x: markt.x + Math.cos(w) * MAUER_RADIUS, z: markt.z + Math.sin(w) * MAUER_RADIUS });
@@ -696,6 +698,9 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     if (!haus.klonMat) {
       haus.originalMat = haus.mesh.material;
       haus.klonMat = haus.mesh.material.clone();
+      // clone() übernimmt die Shader-Erweiterung nicht: Feinstruktur der Oberflächen (landschaft.js texturiereBau) mitgeben
+      haus.klonMat.onBeforeCompile = haus.originalMat.onBeforeCompile;
+      haus.klonMat.customProgramCacheKey = haus.originalMat.customProgramCacheKey;
       haus.mesh.material = haus.klonMat;
       haus.schnitt = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
       haus.klonMat.clipShadows = true;

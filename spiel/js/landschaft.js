@@ -20,12 +20,22 @@ function eigenerZufall(start) {
  *  das ergibt genau 1, also keine Wirkung. So bleibt die Farbgebung des Geländes unsere eigene; die Textur bringt nur
  *  die Feinstruktur (Halme, Risse, Körner). */
 const TEX_MITTEL = { gras: [150, 131, 88], fels: [131, 105, 80], sand: [164, 149, 110] };   // sRGB-Mittel der Bilder
-let bodenTex = null;
-export function bodenTexturen() {
-  if (bodenTex) return bodenTex;
+// Stufe 3 (19.12.): Oberflächen der Bauten – „Clay Roof Tiles 02“, „White Rough Plaster“, „Medieval Blocks 03“ (Poly Haven, CC0)
+const BAU_MITTEL = { ziegel: [145, 79, 42], putz: [183, 182, 174], stein: [118, 105, 87] };
+/** Zeichen-Objekte anlegen, ohne Zufallszahlen des Spiels zu verbrauchen (wie welt.js nurOptik – hier eigene Fassung,
+ *  weil welt.js dieses Modul einbindet und nicht umgekehrt). */
+function ohneSpielZufall(fn) {
+  const alt = Math.random; let z = 918273;
+  Math.random = () => (z = (Math.imul(z, 1664525) + 1013904223) >>> 0) / 4294967296;
+  try { return fn(); } finally { Math.random = alt; }
+}
+let bodenTex = null, bauTex = null;
+export function bodenTexturen() { return bodenTex || (bodenTex = ohneSpielZufall(() => ladeTexturen(TEX_MITTEL))); }
+export function bauTexturen() { return bauTex || (bauTex = ohneSpielZufall(() => ladeTexturen(BAU_MITTEL))); }
+function ladeTexturen(mittel) {
   const lin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-  bodenTex = {};
-  for (const [name, m] of Object.entries(TEX_MITTEL)) {
+  const bodenTex = {};
+  for (const [name, m] of Object.entries(mittel)) {
     const punkt = new THREE.DataTexture(new Uint8Array([m[0], m[1], m[2], 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
     punkt.colorSpace = THREE.SRGBColorSpace; punkt.needsUpdate = true;
     const u = { value: punkt };
@@ -39,6 +49,45 @@ export function bodenTexturen() {
     }
   }
   return bodenTex;
+}
+
+/** Oberfläche eines Bau-Materials mit echter Struktur versehen (nur Zeichnung): Dachziegel, Putz, Mauerwerk.
+ *  Die Textur wird je Fläche in Weltmaßen aufgelegt (waagerecht entlang der Wand bzw. des Firsts, senkrecht bzw. die
+ *  Dachschräge hinunter) und – wie beim Gelände – durch ihre Mittelfarbe geteilt: Farben, Ruß und Nässe des Materials
+ *  bleiben, es kommt nur die Feinstruktur dazu.
+ *  art "haus": Material mit dem Kenney-Farbatlas (Dach- und Steinfelder werden an den Atlas-Koordinaten erkannt);
+ *  art "mauer": alles Mauerwerk. Kopien des Materials brauchen dieselbe onBeforeCompile-Funktion (stadt.js). */
+export function texturiereBau(material, art = "haus") {
+  const u = bauTexturen();
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vBauPos;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvBauPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vBauPos;
+        uniform sampler2D uTexZiegel, uTexPutz, uTexStein;
+        uniform vec3 uMittelZiegel, uMittelPutz, uMittelStein;`)
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        {
+          vec3 nW = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix));
+          vec3 tW = normalize(cross(nW, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));     // waagerecht in der Fläche
+          float schraeg = smoothstep(0.18, 0.45, abs(nW.y));                                // Dachschräge statt Wand
+          vec2 uvW = vec2(dot(vBauPos, tW), mix(vBauPos.y, dot(vBauPos, cross(nW, tW)), schraeg));
+          ${art === "haus" ? `
+          float dachF = step(0.75, vMapUv.y) * step(vMapUv.x, 0.25);
+          float steinF = step(0.5, vMapUv.y) * step(vMapUv.y, 0.75) * step(0.125, vMapUv.x) * step(vMapUv.x, 0.25);` : `
+          float dachF = 0.0, steinF = 1.0;`}
+          vec3 det = mix(texture2D(uTexPutz, uvW / 3.1).rgb / uMittelPutz, texture2D(uTexStein, uvW / 3.6).rgb / uMittelStein, steinF);
+          det = mix(det, texture2D(uTexZiegel, uvW / 2.4).rgb / uMittelZiegel, dachF);
+          float nahB = 1.0 - smoothstep(160.0, 420.0, distance(cameraPosition, vBauPos));   // in der Ferne flimmerfrei
+          diffuseColor.rgb *= mix(vec3(1.0), det, mix(0.42, 0.9, max(steinF, dachF)) * (0.35 + 0.65 * nahB));
+        }`);
+  };
+  material.customProgramCacheKey = () => "bau-" + art;
+  material.needsUpdate = true;
+  return material;
 }
 
 export const UFER_WEITE = 200;      // m: die Ufer-Textur deckt den See ± diese Strecke ab
