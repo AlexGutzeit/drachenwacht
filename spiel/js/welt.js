@@ -438,6 +438,7 @@ export function erzeugeWelt({ szene, seed }) {
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
     Object.assign(shader.uniforms, bodenU);
+    shader.uniforms.uHoehlenOrte = { value: new THREE.Vector4(HÖHLEN_ORTE.wasser.x, HÖHLEN_ORTE.wasser.z, HÖHLEN_ORTE.feuer.x, HÖHLEN_ORTE.feuer.z) };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFarbH;\nvarying float vFarbH;\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWeltNormalY = normalize(mat3(modelMatrix) * objectNormal).y;\nvFarbH = aFarbH;");
@@ -447,6 +448,7 @@ export function erzeugeWelt({ szene, seed }) {
         varying float vFarbH;
         varying float vWeltNormalY;${SPUR_GLSL}
         uniform sampler2D uTexGras, uTexFels, uTexSand;
+        uniform vec4 uHoehlenOrte;
         uniform vec3 uMittelGras, uMittelFels, uMittelSand;
         float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -466,6 +468,13 @@ export function erzeugeWelt({ szene, seed }) {
           float texNah = 1.0 - smoothstep(45.0, 240.0, distance(cameraPosition, vWeltPos));
           vec3 tGras = mix(texture2D(uTexGras, q / 41.0).rgb, mix(texture2D(uTexGras, q / 4.3).rgb, texture2D(uTexGras, vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799) / 6.9 + 0.41).rgb, smoothstep(0.35, 0.65, mittel)), texNah) / uMittelGras;
           float sandAnteil = 0.0;
+          // Claude 19.12.: Geröllfeld rund um die Höhlen – die Wiese reichte bis an die Felsbrocken, die Höhle stand wie
+          // hingestellt auf dem Rasen. Jetzt läuft der Fels fleckig in die Wiese aus (nur Farbe, das Gelände bleibt).
+          {
+            float dh = min(distance(q, uHoehlenOrte.xy), distance(q, uHoehlenOrte.zw));
+            float geroell = (1.0 - smoothstep(28.0, 88.0, dh + (gross - 0.5) * 56.0 + (mittel - 0.5) * 24.0)) * 0.88;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.246, 0.223, 0.195) * (0.88 + 0.26 * mittel), geroell);
+          }
           float gruen = smoothstep(0.05, 0.25, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // nur Wiese
           // Claude 19.12.: graue Flächen sind Fels – auch tief unten (Höhlen-Ausläufer, Steilhänge). Sie bekamen dort bisher
           // die Gras-Textur und wirkten wie Lehmhügel.

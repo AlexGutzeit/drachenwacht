@@ -78,7 +78,7 @@ function pflanzenMaterial(material, uRing, uLod, art) {
     spurUniformsEinhaengen(shader);
     shader.vertexShader = shader.vertexShader
       .replace("void main() {", `uniform vec3 uRing;\nuniform vec4 uLod;\nuniform vec3 uKamera;\nvarying vec2 vLod;
-varying vec3 vSpur;\nvarying vec3 vLokal;${SPUR_GLSL}\nvoid main() {`)
+varying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;${SPUR_GLSL}\nvoid main() {`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
   vLokal = position;
 #ifdef USE_INSTANCING
@@ -92,6 +92,13 @@ varying vec3 vSpur;\nvarying vec3 vLokal;${SPUR_GLSL}\nvoid main() {`)
     vec4 sp = spurBei(ip.xz);
     float zufall = fract(sin(dot(ip.xz, vec2(12.9898, 78.233))) * 43758.5453);
     vSpur = vec3(smoothstep(0.12, 0.4, sp.r + (zufall - 0.5) * 0.15), sp.g, sp.b);
+    vTon = zufall;
+    // Claude 19.12. (Stufe 4): Wind – Bäume und Bewuchs wiegen sich leicht, oben stärker, jede Pflanze versetzt. Stamm und
+    // Krone bekommen DIESELBE Auslenkung (sonst löst sich das Laub vom Stamm), begrenzt auf wenige Zentimeter.
+    {
+      float wind = sin(uSpurZeit * 1.15 + ip.x * 0.11 + ip.z * 0.07 + zufall * 6.28) + 0.5 * sin(uSpurZeit * 2.6 + ip.z * 0.23);
+      transformed.xz += vec2(0.6, 0.35) * wind * ${art === "bewuchs" ? "0.02 * clamp(position.y, 0.0, 2.0)" : "0.004 * clamp(position.y, 0.0, 12.0)"};
+    }
 #if ${art === "bewuchs" ? 1 : 0}
     transformed *= 1.0 - vSpur.x;
     transformed.y *= 1.0 - 0.45 * smoothstep(0.1, 0.4, sp.g);
@@ -100,9 +107,10 @@ varying vec3 vSpur;\nvarying vec3 vLokal;${SPUR_GLSL}\nvoid main() {`)
 #else
   vLod = vec2(1.0);
   vSpur = vec3(0.0);
+  vTon = 0.5;
 #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", `varying vec2 vLod;\nvarying vec3 vSpur;\nvarying vec3 vLokal;\nuniform float uSpurZeit;
+      .replace("void main() {", `varying vec2 vLod;\nvarying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;\nuniform float uSpurZeit;
 float spurHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main() {`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
@@ -114,11 +122,24 @@ void main() {`)
   if (vSpur.x > 0.001 && spurHash(floor(vLokal * 2.5)) < vSpur.x * 1.05) discard;
 #endif`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+#if ${art === "laub" ? 1 : 0}
+  // Claude 19.12. (Stufe 4): natürlichere Kronen – je Baum ein etwas anderer Ton, nach oben heller und gelblicher,
+  // einzelne Bäume leicht herbstlich
+  {
+    float hoch = clamp(vLokal.y * 0.14, 0.0, 1.0);
+    diffuseColor.rgb *= mix(vec3(0.80, 0.86, 0.84), vec3(1.22, 1.20, 0.90), hoch * 0.7 + vTon * 0.3);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 0.98, 0.70), smoothstep(0.78, 1.0, vTon) * 0.5);
+  }
+#endif
 #if ${art === "stamm" || art === "laub" ? 1 : 0}
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.35, 0.18), smoothstep(0.0, 0.25, vSpur.x));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.009), smoothstep(0.25, 0.8, vSpur.x));
 #endif`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+#if ${art !== "stamm" ? 1 : 0}
+  // Durchlicht: Laub ist nicht deckend – die Schattenseite war fast schwarz, sie bekommt einen Teil der Blattfarbe
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.85, 1.0, 0.5) * 0.2;
+#endif
 #if ${art === "stamm" ? 1 : 0}
   totalEmissiveRadiance += vec3(1.0, 0.28, 0.03) * vSpur.z * vSpur.x * step(0.7, spurHash(floor(vLokal * 6.0)))
     * (0.7 + 0.3 * sin(uSpurZeit * 4.0 + vLokal.y * 3.0)) * 1.5;
