@@ -249,7 +249,7 @@ export function erzeugeUferzier(szene, hohen, hv) {
  *  Zeichenliste an; die zeigte nach einem Weltwechsel weiter auf die Lichter der alten Welt und hielt über sie die ganze
  *  alte Welt im Speicher (19.12.: +45 MB, gefunden mit test/netz-runden.mjs DIAG=1). */
 export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, ausblenden = [] }) {
-  let ziel = null, groesse = 0, durchgaenge = 0;
+  let ziel = null, groesse = 0, durchgaenge = 0, frisch = false, ausgelassen = 0;   // frisch: im vorigen Bild neu gezeichnet
   const sichtfeld = new THREE.Frustum(), pv = new THREE.Matrix4(), seeKugel = new THREE.Sphere(new THREE.Vector3(see.x, hoehe, see.z), see.radius * 0.6);
   const kam = new THREE.PerspectiveCamera(), texMatrix = new THREE.Matrix4(), rot = new THREE.Matrix4();
   const normal = new THREE.Vector3(0, 1, 0), mitte = new THREE.Vector3(0, hoehe, 0);
@@ -260,13 +260,18 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
   uniforms.uSpiegelAn = { value: 0 };
   uniforms.uSpiegelProbe = { value: 0 };   // Prüfhilfe: Spiegelbild unverrechnet anzeigen
   function vorZeichnen(renderer, szene, kamera) {
-    if (!groesse) { uniforms.uSpiegelAn.value = 0; return; }
+    if (!groesse) { uniforms.uSpiegelAn.value = 0; frisch = false; return; }
     kamera.updateMatrixWorld();
     kPos.setFromMatrixPosition(kamera.matrixWorld);
     const nah = Math.hypot(kPos.x - see.x, kPos.z - see.z) < 420 && kPos.y > hoehe + 0.4 && kPos.y < 260;
-    if (!nah) { uniforms.uSpiegelAn.value = 0; return; }
+    if (!nah) { uniforms.uSpiegelAn.value = 0; frisch = false; return; }
     sichtfeld.setFromProjectionMatrix(pv.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
-    if (!sichtfeld.intersectsSphere(seeKugel)) return;        // See nicht im Bild: letztes Spiegelbild behalten, nichts zeichnen
+    if (!sichtfeld.intersectsSphere(seeKugel)) { frisch = false; return; }        // See nicht im Bild: letztes Spiegelbild behalten, nichts zeichnen
+    // Claude 19.12. (Alex: „dann ruckelt es kurz und dann sind die Reflektionen weg“ – die Automatik stufte am See
+    // herunter): Das Spiegelbild wird nur in jedem zweiten Bild neu gezeichnet. Bild und Zuordnung (texMatrix) stammen
+    // dann beide aus dem vorigen Bild und passen zueinander – die Landschaft steht still, man sieht es nicht; die
+    // Mehrarbeit am See halbiert sich.
+    if (ziel && ziel.width === groesse && uniforms.uSpiegelAn.value === 1 && frisch) { frisch = false; ausgelassen++; return; }
     if (!ziel || ziel.width !== groesse) {
       if (ziel) ziel.dispose();
       ziel = new THREE.WebGLRenderTarget(groesse, groesse, { type: THREE.HalfFloatType, depthBuffer: true });
@@ -301,7 +306,7 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
       renderer.setRenderTarget(zielAlt); renderer.setClearColor(farbeAlt, alphaAlt); renderer.shadowMap.autoUpdate = schattenAlt;
       wasser.visible = true; himmel.visible = true; ausblenden.forEach((o, i) => { o.visible = sichtbar[i]; });
     }
-    uniforms.uSpiegelAn.value = 1;
+    uniforms.uSpiegelAn.value = 1; frisch = true;
   }
   return {
     /** 0 = aus, sonst Kantenlänge der Spiegel-Textur */
@@ -310,7 +315,7 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
     vorZeichnen,
     /** Weltwechsel: Spiegel-Textur freigeben. */
     freigeben() { groesse = 0; uniforms.uSpiegelAn.value = 0; if (ziel) { ziel.dispose(); ziel = null; uniforms.uSpiegel.value = null; } },
-    info: () => ({ groesse, an: uniforms.uSpiegelAn.value, ziel: !!ziel, durchgaenge }),
+    info: () => ({ groesse, an: uniforms.uSpiegelAn.value, ziel: !!ziel, durchgaenge, ausgelassen }),
     probe: (an) => { uniforms.uSpiegelProbe.value = an ? 1 : 0; },
   };
 }

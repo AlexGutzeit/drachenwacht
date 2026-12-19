@@ -9,6 +9,7 @@
 import * as THREE from "three";
 import { baueHaus, baueKirche, hausMaterial } from "./haeuser.js";
 import { baueRuine } from "./ruine.js";
+import { setzeBauwerke } from "./bauwerke.js";
 import { texturiereBau } from "./landschaft.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
@@ -711,14 +712,17 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
       // clone() übernimmt die Shader-Erweiterung nicht: Feinstruktur der Oberflächen (landschaft.js texturiereBau) mitgeben
       haus.klonMat.onBeforeCompile = haus.originalMat.onBeforeCompile;
       haus.klonMat.customProgramCacheKey = haus.originalMat.customProgramCacheKey;
-      haus.mesh.material = haus.klonMat;
       haus.schnitt = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
       haus.klonMat.clipShadows = true;
       // Schnittebene jedes Bild nachführen (weiches Wachsen statt Stufen); lokale Schnitte im Renderer einschalten
-      haus.mesh.onBeforeRender = (renderer) => {
-        renderer.localClippingEnabled = true;
-        if (haus.zustand === "aufbau") haus.schnitt.constant = haus.objekt.position.y + Math.max(0.3, haus.aufbau) * (haus.hoehe + 0.6);
-      };
+      // (haus.teile: Bauwerke aus bauwerke.js haben eine Nah- und eine Fernfassung – beide bekommen dasselbe Material)
+      for (const netz of haus.teile || [haus.mesh]) {
+        netz.material = haus.klonMat;
+        netz.onBeforeRender = (renderer) => {
+          renderer.localClippingEnabled = true;
+          if (haus.zustand === "aufbau") haus.schnitt.constant = haus.objekt.position.y + Math.max(0.3, haus.aufbau) * (haus.hoehe + 0.6);
+        };
+      }
     }
     const mat = haus.klonMat;
     const rußig = haus.zustand === "zerstoert" ? 1 : Math.min(1, haus.russ + (1 - haus.gesundheit) * 0.35);
@@ -733,7 +737,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     // Ruine
     const zerstoert = haus.zustand === "zerstoert";
     if (zerstoert && !haus.ruine) {
-      haus.ruine = baueRuine(haus.mesh.geometry, haus.originalMat, {
+      haus.ruine = baueRuine(haus.ruinenGeo ? haus.ruinenGeo() : haus.mesh.geometry, haus.originalMat, {
         breite: haus.kasten ? haus.kasten.hb * 2 : haus.groesse, tiefe: haus.kasten ? haus.kasten.ht * 2 : haus.groesse * 0.8,
         hoehe: haus.hoehe, zufall: () => zufall.naechste() });
       haus.objekt.add(haus.ruine.gruppe);
@@ -741,7 +745,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
       haus.ruine.gruppe.children[0].onBeforeRender = () => haus.ruine.setzeGlut(haus.glimmst ?? 0, (performance.now() - ZEIT0) / 1000);
     }
     if (haus.ruine) haus.ruine.gruppe.visible = zerstoert;
-    haus.mesh.visible = !zerstoert;
+    (haus.sicht || haus.mesh).visible = !zerstoert;
 
     // Wiederaufbau: Gerüst + nachwachsendes Haus
     const aufbau = haus.zustand === "aufbau";
@@ -784,9 +788,13 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     }
   }
 
+  // Claude 19.12.: Wohnhäuser, Kirche und Rathaus von McUles (bauwerke.js) – nur die Zeichnung; Standort, Grundriss,
+  // Höhe und alle Regeln bleiben die oben gebauten. Ohne Browser (Server, Messungen) geschieht hier nichts.
+  const bauwerke = setzeBauwerke({ haeuser, markt, hohen });
+
   // Claude 12.12.: Zierwerk (Marktstände, Gärten, Fässer, Karren) – nur Optik, eigener Zufall
   baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRadius: MAUER_RADIUS });
 
   return { haeuser, gruppe, kollidiert, zustandsUebersicht, markt, brunnen,
-    setzeHausBild, zuruecksetzen };
+    setzeHausBild, zuruecksetzen, bauwerke };
 }

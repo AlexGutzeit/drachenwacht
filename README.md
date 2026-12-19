@@ -9,7 +9,7 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 - **Läuft auch ohne Server.** Der Einzelspieler braucht nur einen statischen Webserver
 - **Ausgeglichen.** Beide Strahlen wirken gleich (nur die Flugbahn ist gespiegelt), je Modus über viele Runden KI gegen KI abgestimmt
 
-> Lizenz: [MIT](LICENSE). Modelle und Bibliothek siehe [Danksagung](#-lizenz-und-danksagung).
+> Lizenz des Codes: [MIT](LICENSE). Modelle (Häuser von McUles: nicht frei) und Bibliothek siehe [Danksagung](#-lizenz-und-danksagung).
 
 ![Wasserdrache löscht über der brennenden Stadt](bilder/flug.png)
 
@@ -244,9 +244,14 @@ Code: [MIT](LICENSE).
 - **Drachenmodell:** „Dragon Flying Cycle“ (https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710)
   von RedCoreTimber (https://sketchfab.com/RedCoreTimber), lizenziert unter
   [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Der Feuerdrache ist umgefärbt.
+- **Wohnhäuser, Kirche und Rathaus** (`spiel/modelle/bauwerke/`): Modelle von **McUles** aus seiner eigenen
+  Drachenwacht-Fassung, hier mit seiner freundlichen Erlaubnis verwendet. **Nicht unter der MIT-Lizenz und nicht
+  frei** – wer sie anderswo verwenden möchte, fragt bitte ihn (siehe `LIZENZ-mcules.txt` im selben Ordner).
 - **Texturen** (`spiel/texturen/`): „Leafy Grass“, „Rock Face 03“, „Sand 01“, „Clay Roof Tiles 02“,
-  „White Rough Plaster“ und „Medieval Blocks 03“ von
-  [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (verkleinert auf 1024 px).
-- **Häuser:** Kenney (www.kenney.nl), CC0 · **Mauer und Türme:** KayKit Medieval Builder Pack von Kay Lousberg
-  (www.kaylousberg.com), CC0 · **Natur:** Quaternius (quaternius.com), CC0 – Lizenzdateien in `spiel/modelle/`.
+  „White Rough Plaster“, „Medieval Blocks 03“, „Weathered Brown Planks“, „Roof Slates 02“, „Thatch Roof Angled“
+  und „Medieval Red Brick“ von
+  [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (verkleinert auf 1024 bzw. 512 px).
+- **Bauteile der einfachen Häuser** (ohne Browser und als Rückfall): Kenney (www.kenney.nl), CC0 · **Mauer und
+  Türme:** KayKit Medieval Builder Pack von Kay Lousberg (www.kaylousberg.com), CC0 · **Natur:** Quaternius
+  (quaternius.com), CC0 – Lizenzdateien in `spiel/modelle/`.
 - **three.js:** © three.js authors, MIT.

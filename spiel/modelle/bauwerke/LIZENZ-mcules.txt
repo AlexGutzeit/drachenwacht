@@ -1,0 +1,12 @@
+Wohnhäuser, Kirche und Rathaus (bauwerke.glb.gz – mit gzip gepackte glTF-Datei)
+================================================================================
+
+Die Formen dieser Bauwerke stammen von McUles, aus seiner eigenen Fassung von „Drachenwacht“
+(https://spiele.denniseisold.de/drachenwacht/). Sie werden hier mit seiner freundlichen Erlaubnis verwendet.
+
+Das ist KEINE freie Lizenz: Die Erlaubnis gilt für dieses Spiel. Wer die Modelle anderswo verwenden möchte,
+fragt bitte ihn. Die Lizenz des übrigen Projekts (siehe LICENSE im Hauptordner) gilt für diese Datei nicht.
+
+Aufbereitung für dieses Spiel: nur Wohnhäuser, Kirche und Rathaus, je eine Nah- und eine Fernfassung, jedes
+Bauwerk als ein Netz. Die Oberflächen (Putz, Holz, Stein, Ziegel, Schiefer, Stroh, Backstein) sind nicht Teil
+der Datei – sie kommen von Poly Haven (CC0), die Fensterscheiben zeichnet das Spiel selbst.

@@ -1062,6 +1062,8 @@ function setzeStufe(n) {
   welt.setzeSchattenQualitaet(qualitätsStufe >= 2 ? 1024 : qualitätsStufe < 0 ? 4096 : 2048);
   partikel.setzeQualitaet(Math.max(0, qualitätsStufe));
   welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
+  // Bauwerke (bauwerke.js): ab dieser Entfernung die einfache Fernfassung der Häuser
+  if (stadt.bauwerke) stadt.bauwerke.setzeFernAbstand(qualitätsStufe < 0 ? 420 : qualitätsStufe === 0 ? 260 : qualitätsStufe === 1 ? 180 : 120);
   anwendenPixelRatio();
   oberflaeche.setzeFpsZusatz(STUFEN_NAME[qualitätsStufe] + (einstellungen.qualitaet === "auto" ? " (auto)" : ""));
 }
