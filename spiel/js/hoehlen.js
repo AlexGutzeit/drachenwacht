@@ -18,7 +18,7 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
-import { HÖHLEN_ORTE } from "./welt.js";
+import { HÖHLEN_ORTE, nurOptik } from "./welt.js";
 import { texturiereFels } from "./landschaft.js";
 // weitere Nestplätze vor dem Eingang: [seitlich u, vorwärts f, Höhe des Felsvorsprungs] (Platz 0 = (11, 14), 6 m)
 const NEST_PLAETZE = [[-10, 18, 5], [-30, 24, 7], [2, 34, 4.5], [-20, 42, 4], [22, 34, 5.5]];
@@ -296,6 +296,60 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     );
     felsMesh.castShadow = true; felsMesh.receiveShadow = true;
     gruppe.add(felsMesh);
+    // Claude 19.12. (Alex: „Integriere den Felsen besser in die Landschaft“) – NUR ZEICHNUNG, keine Kollision, eigener
+    // Zufall: kantige Felsplatten am Steilhang hinter und neben dem Portal (es sitzt dadurch in einer Felswand statt als
+    // Haufen davor) und Geröll am Fuß der Flanken. Alles liegt dicht am Hang, wo ohnehin das Gelände im Weg ist.
+    nurOptik(() => {
+      let hz = feuer ? 77123 : 40961;
+      const hzf = () => { hz = (hz + 0x6D2B79F5) | 0; let t = Math.imul(hz ^ (hz >>> 15), 1 | hz); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      const boden = (x, z) => { const h = hohen.hill(x, z); return h + (hohen.optik ? hohen.optik(x, z, h) : 0); };
+      const zier = [];
+      const brocken = (g, x, y, z) => {
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i++) {       // kantig verbeulen (gleiche Ecken bekommen denselben Versatz)
+          const k = Math.sin(pos.getX(i) * 12.9 + pos.getY(i) * 78.2 + pos.getZ(i) * 37.7) * 43758.5;
+          const f = 0.82 + 0.36 * (k - Math.floor(k));
+          pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
+        }
+        g.translate(x, y, z);
+        const ng = g.toNonIndexed(); ng.computeVertexNormals();
+        const p2 = ng.attributes.position, n2 = ng.attributes.normal, farben = new Float32Array(p2.count * 3);
+        for (let i = 0; i < p2.count; i += 3) {
+          const c = felsFarbe(p2.getY(i) - y0, (n2.getY(i) + n2.getY(i + 1) + n2.getY(i + 2)) / 3, hzf());
+          for (let j = 0; j < 3; j++) { farben[(i + j) * 3] = c.r; farben[(i + j) * 3 + 1] = c.g; farben[(i + j) * 3 + 2] = c.b; }
+        }
+        ng.setAttribute("color", new THREE.BufferAttribute(farben, 3));
+        ng.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(p2.count * 2), 2));
+        zier.push(ng);
+      };
+      // Felsplatten: hochkant, leicht nach hinten gelehnt, quer zur Blickrichtung aus dem Tal
+      for (let i = 0; i < 34; i++) {
+        const u = (hzf() - 0.5) * 150, f = -16 - hzf() * 46;
+        if (Math.abs(u) < 34 && f > -34) continue;                       // das Portal selbst bleibt frei
+        const b = P(u, 0, f), bh = boden(b.x, b.z);
+        if (bh < y0 + 6) continue;                                        // nur am Hang, nicht auf der Talsohle
+        const br = 6 + hzf() * 9, ho2 = 7 + hzf() * 12, ti = 3.5 + hzf() * 4.5;
+        const g = new THREE.IcosahedronGeometry(1, 1);
+        g.scale(br, ho2, ti);
+        g.rotateX(-0.12 - hzf() * 0.22); g.rotateZ((hzf() - 0.5) * 0.3); g.rotateY(yaw + (hzf() - 0.5) * 0.8);
+        brocken(g, b.x, bh + ho2 * 0.2, b.z);
+      }
+      // Geröll am Fuß der Flanken (kleine Brocken, halb im Boden)
+      for (let i = 0; i < 70; i++) {
+        const seite = hzf() < 0.5 ? -1 : 1, u = seite * (26 + hzf() * 62), f = 16 - hzf() * 52;
+        if (NEST_PLAETZE.some(([nu, nf]) => Math.hypot(nu - u, nf - f) < 8)) continue;
+        if (feuer && u > 20 && u < 70 && f > 0) continue;                 // Platz des Katapults frei lassen
+        const b = P(u, 0, f), gr = 0.5 + hzf() * hzf() * 2.6;
+        const g = new THREE.IcosahedronGeometry(gr, 0);
+        g.scale(1, 0.65, 1); g.rotateY(hzf() * 6.28);
+        brocken(g, b.x, boden(b.x, b.z) + gr * 0.18, b.z);
+      }
+      if (zier.length) {
+        const zierMesh = new THREE.Mesh(mergeGeometries(zier), felsMesh.material);
+        zierMesh.castShadow = true; zierMesh.receiveShadow = true; zierMesh.name = "hoehlen-zier";
+        gruppe.add(zierMesh);
+      }
+    });
 
     // ---- Höhleninneres: tiefe Mulde (Halbellipsoid), innen von dämmrig am Rand zu schwarz in der Tiefe
     {

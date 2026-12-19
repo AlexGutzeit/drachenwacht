@@ -192,6 +192,21 @@ export function erzeugeHohenfunktion(zufall) {
     // Claude 19.12. (Alex: „als ob außenherum ein komplettes Gebirge wäre – eine Zivilisation mitten im Gebirge“):
     // jenseits des Weltrands (dorthin kommt kein Drache) geht das gezeichnete Gelände in das Umland-Gebirge über,
     // statt hinter dem Bergkranz wieder abzufallen
+    // Claude 19.12. (Alex: „Integriere den Felsen besser in die Landschaft“): Hinter dem Höhlenmaul ist der Ausläufer
+    // gespielt ein glatter, buckliger Hügel mit Senken bis zum Bergkranz. Gezeichnet wird daraus ein durchgehender,
+    // schroffer Felsrücken, der vom Portal zum Bergkranz ansteigt: Senken werden um höchstens 16 m aufgefüllt, dazu
+    // Zacken von ±4,5 m. Vor dem Maul (Nester, Landeplatz) bleibt alles, wie es gespielt wird.
+    for (const ho of HÖHLEN_LISTE) {
+      const sRad = x * Math.cos(ho.rad) + z * Math.sin(ho.rad);
+      if (sRad < 455 || sRad > 660) continue;
+      const l = -x * Math.sin(ho.rad) + z * Math.cos(ho.rad);
+      if (Math.abs(l) > 200) continue;
+      const ein = THREE.MathUtils.smoothstep(sRad, 455, 485), breit = Math.exp(-(l * l) / (2 * 78 * 78));
+      const ruecken = (56 + (sRad - 470) * 0.4) * breit;
+      const fuell = THREE.MathUtils.clamp(ruecken - (h + d), 0, 16);
+      const zacken = (kamm(oRausch(x / 26 + 7, z / 26 + 3)) - 0.5) * 9 * breit;
+      d += (fuell + zacken) * ein;
+    }
     const r = Math.hypot(x, z);
     if (r > WELT_RADIUS) {
       // Hinter dem Grat fällt hill() mit einem Knick ab – das Raster zeichnete diese Messerkante als Sägezahn. Gezeichnet
