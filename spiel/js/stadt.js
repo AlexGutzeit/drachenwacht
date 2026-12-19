@@ -18,6 +18,16 @@ const kaykitLader = new GLTFLoader();
 const [TOR_VORLAGE, TURM_VORLAGE] = await Promise.all(["wall_gate", "watchtower"].map(n =>
   kaykitLader.loadAsync(new URL(`../modelle/kaykit/${n}.gltf.glb`, import.meta.url).href)));
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
+// Claude 19.12.: Türme und Tor bekommen dieselbe Feinstruktur wie Häuser und Mauer (die Kopien je Standort teilen sich
+// die Materialien der Vorlage, deshalb genügt es einmal hier)
+for (const vorlage of [TOR_VORLAGE, TURM_VORLAGE]) {
+  const erledigt = new Set();
+  vorlage.scene.traverse(o => {
+    for (const m of (Array.isArray(o.material) ? o.material : o.material ? [o.material] : [])) {
+      if (m.isMeshStandardMaterial && !erledigt.has(m)) { erledigt.add(m); texturiereBau(m, "farbe"); }
+    }
+  });
+}
 
 const PUTZ_FARBEN = [0xf2e8d8, 0xe8d9bc, 0xdcc9a8, 0xf5efe0, 0xe4d4b4];
 const STEIN_FARBEN = [0xb9b4a6, 0xa8a49a, 0x9a9a94];

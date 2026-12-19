@@ -19,6 +19,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
 import { HÖHLEN_ORTE } from "./welt.js";
+import { texturiereFels } from "./landschaft.js";
 // weitere Nestplätze vor dem Eingang: [seitlich u, vorwärts f, Höhe des Felsvorsprungs] (Platz 0 = (11, 14), 6 m)
 const NEST_PLAETZE = [[-10, 18, 5], [-30, 24, 7], [2, 34, 4.5], [-20, 42, 4], [22, 34, 5.5]];
 
@@ -185,11 +186,13 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     const felsFarbe = (hoehe, ny, rnd) => {
       // Grundton je Höhle, oben heller; Oberseiten bei Wasser moosig, bei Feuer verkohlt mit Glutstich
       if (feuer) {
-        const l = 0.10 + rnd * 0.06 + Math.min(0.08, hoehe * 0.002);
-        return new THREE.Color().setHSL(0.04, 0.18, ny > 0.55 ? l * 0.8 : l);
+        // Claude 19.12. (Alex: „sieht wie ein komischer Haufen einfach reingesetzt aus“): Grauton wie der Fels des
+        // Gebirges statt Rotbraun; die Oberseiten bleiben dunkler (verkohlt)
+        const l = 0.27 + rnd * 0.10 + Math.min(0.1, hoehe * 0.003);
+        return new THREE.Color().setHSL(0.065, 0.085, ny > 0.55 ? l * 0.7 : l);
       }
       if (ny > 0.6 && rnd > 0.25) return new THREE.Color().setHSL(0.24 + rnd * 0.04, 0.32, 0.22 + rnd * 0.08);
-      return new THREE.Color().setHSL(0.08, 0.08 + rnd * 0.05, 0.30 + rnd * 0.12 + Math.min(0.1, hoehe * 0.003));
+      return new THREE.Color().setHSL(0.085, 0.055 + rnd * 0.04, 0.33 + rnd * 0.12 + Math.min(0.1, hoehe * 0.003));
     };
     const felsmasse = (u, v, f, rx, ry, rz, beulen = 0.22, kollision = true) => {
       const g = new THREE.IcosahedronGeometry(1, 2);
@@ -289,7 +292,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     }
     const felsMesh = new THREE.Mesh(
       mergeGeometries(teile),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, flatShading: true })
+      texturiereFels(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, flatShading: true }))   // Gesteinsstruktur wie am Berg
     );
     felsMesh.castShadow = true; felsMesh.receiveShadow = true;
     gruppe.add(felsMesh);

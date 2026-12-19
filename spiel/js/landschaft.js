@@ -56,7 +56,8 @@ function ladeTexturen(mittel) {
  *  Dachschräge hinunter) und – wie beim Gelände – durch ihre Mittelfarbe geteilt: Farben, Ruß und Nässe des Materials
  *  bleiben, es kommt nur die Feinstruktur dazu.
  *  art "haus": Material mit dem Kenney-Farbatlas (Dach- und Steinfelder werden an den Atlas-Koordinaten erkannt);
- *  art "mauer": alles Mauerwerk. Kopien des Materials brauchen dieselbe onBeforeCompile-Funktion (stadt.js). */
+ *  art "mauer": alles Mauerwerk; art "farbe": nach der Farbe (graue Flächen = Mauerwerk, farbige Schrägen = Dach) für
+ *  die KayKit-Modelle. Kopien des Materials brauchen dieselbe onBeforeCompile-Funktion (stadt.js). */
 export function texturiereBau(material, art = "haus") {
   const u = bauTexturen();
   material.onBeforeCompile = (shader) => {
@@ -77,15 +78,48 @@ export function texturiereBau(material, art = "haus") {
           vec2 uvW = vec2(dot(vBauPos, tW), mix(vBauPos.y, dot(vBauPos, cross(nW, tW)), schraeg));
           ${art === "haus" ? `
           float dachF = step(0.75, vMapUv.y) * step(vMapUv.x, 0.25);
-          float steinF = step(0.5, vMapUv.y) * step(vMapUv.y, 0.75) * step(0.125, vMapUv.x) * step(vMapUv.x, 0.25);` : `
-          float dachF = 0.0, steinF = 1.0;`}
+          float steinF = step(0.5, vMapUv.y) * step(vMapUv.y, 0.75) * step(0.125, vMapUv.x) * step(vMapUv.x, 0.25);
+          float sonstF = 0.42;` : art === "farbe" ? `
+          // fremde Modelle ohne bekannten Atlas (Türme, Tor): Grau = Mauerwerk, farbige Schrägen = Dach, übrige Farbflächen
+          // (Holz, Fahnen) bleiben fast unberührt
+          float bunt = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+          float steinF = 1.0 - smoothstep(0.035, 0.12, bunt);
+          float dachF = (1.0 - steinF) * schraeg;
+          float sonstF = 0.15;` : `
+          float dachF = 0.0, steinF = 1.0, sonstF = 0.42;`}
           vec3 det = mix(texture2D(uTexPutz, uvW / 3.1).rgb / uMittelPutz, texture2D(uTexStein, uvW / 3.6).rgb / uMittelStein, steinF);
           det = mix(det, texture2D(uTexZiegel, uvW / 2.4).rgb / uMittelZiegel, dachF);
           float nahB = 1.0 - smoothstep(160.0, 420.0, distance(cameraPosition, vBauPos));   // in der Ferne flimmerfrei
-          diffuseColor.rgb *= mix(vec3(1.0), det, mix(0.42, 0.9, max(steinF, dachF)) * (0.35 + 0.65 * nahB));
+          diffuseColor.rgb *= mix(vec3(1.0), det, mix(sonstF, 0.9, max(steinF, dachF)) * (0.35 + 0.65 * nahB));
         }`);
   };
   material.customProgramCacheKey = () => "bau-" + art;
+  material.needsUpdate = true;
+  return material;
+}
+
+/** Felsbrocken (Höhlen) mit derselben Gesteinsstruktur wie das Gebirge versehen – nur Zeichnung. Für Materialien mit
+ *  Eckpunktfarben; die Textur wird von drei Seiten in Weltmaßen aufgelegt und durch ihre Mittelfarbe geteilt. */
+export function texturiereFels(material) {
+  const u = bodenTexturen();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexFels = u.uTexFels; shader.uniforms.uMittelFels = u.uMittelFels;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFelsPos;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvFelsPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFelsPos;\nuniform sampler2D uTexFels;\nuniform vec3 uMittelFels;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          vec3 nF = abs(normalize(cross(dFdx(vFelsPos), dFdy(vFelsPos))));   // Flächennormale (auch bei flacher Schattierung)
+          nF /= (nF.x + nF.y + nF.z);
+          vec3 nahT = texture2D(uTexFels, vFelsPos.zy / 7.5).rgb * nF.x + texture2D(uTexFels, vFelsPos.xz / 7.5).rgb * nF.y + texture2D(uTexFels, vFelsPos.xy / 7.5).rgb * nF.z;
+          vec3 fernT = texture2D(uTexFels, vFelsPos.zy / 31.0 + 0.3).rgb * nF.x + texture2D(uTexFels, vFelsPos.xz / 31.0 + 0.3).rgb * nF.y + texture2D(uTexFels, vFelsPos.xy / 31.0 + 0.3).rgb * nF.z;
+          float nahF = 1.0 - smoothstep(50.0, 280.0, distance(cameraPosition, vFelsPos));
+          diffuseColor.rgb *= mix(vec3(1.0), mix(fernT, nahT, nahF) / uMittelFels, 0.9);
+        }`);
+  };
+  material.customProgramCacheKey = () => "fels-textur";
   material.needsUpdate = true;
   return material;
 }

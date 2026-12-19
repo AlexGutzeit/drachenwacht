@@ -452,6 +452,9 @@ export function erzeugeWelt({ szene, seed }) {
           vec3 tGras = mix(texture2D(uTexGras, q / 41.0).rgb, mix(texture2D(uTexGras, q / 4.3).rgb, texture2D(uTexGras, vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799) / 6.9 + 0.41).rgb, smoothstep(0.35, 0.65, mittel)), texNah) / uMittelGras;
           float sandAnteil = 0.0;
           float gruen = smoothstep(0.05, 0.25, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // nur Wiese
+          // Claude 19.12.: graue Flächen sind Fels – auch tief unten (Höhlen-Ausläufer, Steilhänge). Sie bekamen dort bisher
+          // die Gras-Textur und wirkten wie Lehmhügel.
+          float felsV = 1.0 - smoothstep(0.04, 0.11, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
           vec3 farbe = diffuseColor.rgb;
           farbe *= 0.88 + 0.24 * gross;                                        // große Hell-Dunkel-Flecken
           farbe = mix(farbe, farbe * vec3(1.12, 1.06, 0.78), gruen * smoothstep(0.62, 0.85, gross) * 0.6);   // trockene, gelbliche Stellen
@@ -473,8 +476,8 @@ export function erzeugeWelt({ szene, seed }) {
           // Grasflecken auf flachen Stellen im unteren Teil (bricht die Farbkante zur Wiese auf) und Schnee auf
           // flachen Stellen ganz oben
           float hoehe = vFarbH;                                 // Farbhöhe (im Umland gestaucht, siehe farbHoehe)
-          if (hoehe > 28.0) {                                   // im Tal entfällt die ganze Rechnung
-          float berg = smoothstep(34.0, 62.0, hoehe) * (1.0 - gruen);
+          if (hoehe > 28.0 || felsV > 0.05) {                   // im Tal entfällt die ganze Rechnung (außer auf Fels)
+          float berg = max(smoothstep(34.0, 62.0, hoehe), felsV) * (1.0 - gruen);
           float n1 = gross, n2 = mittel;                        // vorhandenes Rauschen wiederverwenden
           // unregelmäßige Schichtung: breite, verbogene Bänder + feine Lagen, nur dezent (sonst wirkt es wie Höhenlinien)
           float n0 = gRausch(q / 90.0 + 5.0);
