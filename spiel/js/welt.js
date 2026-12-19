@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { erzeugeZufall } from "./zufall.js";
 import { erzeugeVegetation } from "./vegetation.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
+import { erzeugeUferTextur, erzeugeUferzier, erzeugeSpiegelung, UFER_WEITE, UFER_TIEFE_MAX } from "./landschaft.js";
 
 export const WELT_RADIUS = 650;          // Halbmesser ~650 m -> ca. 1,3 km Durchmesser
 export const WASSER_HOEHE = 0;
@@ -152,17 +153,95 @@ export function erzeugeHohenfunktion(zufall) {
     return 0;
   }
 
-  return { hill, grund, see, wald, masse };
+  // ---- NUR OPTIK (Claude 19.12.2026, Alex: „der See ist unnatürlich rund“, „die Berge“ – „nichts ändern, was die
+  // Balance ändern würde“). hill() bleibt die Wahrheit für Kollision, KI, Tanken und Pflanzen-Standorte; optik() gibt an,
+  // um wie viel das GEZEICHNETE Gelände davon abweicht:
+  //   * am Seeufer bis etwa ±1,4 m: bei gut 10 % Gefälle wandert die Uferlinie dadurch um bis zu ±14 m – aus dem Kreis
+  //     wird ein See mit Buchten und Landzungen (die spielrelevante Fläche bleibt der Kreis; der Unterschied liegt im
+  //     flachen Uferwasser)
+  //   * im Gebirge (ab 38 m Höhe, nicht am Höhlenmassiv) schroffe Kämme und Rinnen (bis ±11 m) und höhere Gipfel
+  //     (bis +16 m) – dort oben fliegt man nur am Weltrand entlang
+  // Eigenes Hash-Rauschen – verbraucht keine Zufallszahlen des Welt-Zufalls (sonst stünden Bäume und Felsen anders).
+  const oHash = (ix, iz) => { let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  function oRausch(x, z) {
+    const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
+    const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
+    const a = oHash(ix, iz), b = oHash(ix + 1, iz), c = oHash(ix, iz + 1), d = oHash(ix + 1, iz + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  const kamm = (v) => 1 - Math.abs(2 * v - 1);
+  function optik(x, z, h = hill(x, z)) {
+    let d = 0;
+    const R = see.radius, dSee = Math.hypot(x - see.x, z - see.z);
+    if (dSee > R * 0.2 && dSee < R * 0.82) {
+      const fenster = THREE.MathUtils.smoothstep(dSee, R * 0.2, R * 0.32) * (1 - THREE.MathUtils.smoothstep(dSee, R * 0.58, R * 0.82));
+      const th = Math.atan2(z - see.z, x - see.x);
+      const form = 0.55 * Math.sin(th * 2 + 1.3) + 0.45 * Math.sin(th * 3 - 0.6) + 0.3 * Math.sin(th * 5 + 2.2);   // Buchten, Landzungen
+      const n = (oRausch(x / 34 + 11, z / 34 + 7) - 0.5) * 1.4 + (oRausch(x / 13, z / 13 + 40) - 0.5) * 0.6;
+      d += fenster * (0.75 * form + 0.75 * n);
+    }
+    if (h > 38) {
+      const m = masse(x, z);
+      if (m < 0.2) {
+        // nur Wellenlängen, die das 5-m-Netz sauber zeichnet (eine dritte, 15-m-Lage ergab einen Sägezahn-Grat)
+        const k = kamm(oRausch(x / 85 + 3, z / 85 + 9)) * 0.62 + kamm(oRausch(x / 38 + 21, z / 38 + 5)) * 0.38;
+        const frei = 1 - THREE.MathUtils.smoothstep(m, 0.02, 0.2);
+        d += ((k - 0.5) * 22 * THREE.MathUtils.smoothstep(h, 42, 115) + 16 * THREE.MathUtils.smoothstep(h, 78, 150)) * frei;   // Kämme/Rinnen ±11 m, Gipfel bis 16 m höher
+      }
+    }
+    // Claude 19.12. (Alex: „als ob außenherum ein komplettes Gebirge wäre – eine Zivilisation mitten im Gebirge“):
+    // jenseits des Weltrands (dorthin kommt kein Drache) geht das gezeichnete Gelände in das Umland-Gebirge über,
+    // statt hinter dem Bergkranz wieder abzufallen
+    const r = Math.hypot(x, z);
+    if (r > 648) {
+      const w = THREE.MathUtils.smoothstep(r, 648, 770);
+      d += (umland(x, z) - (h + d)) * w;
+    }
+    return d;
+  }
+  /** Höhe des Umland-Gebirges (nur Zeichnung): gratige Kämme und Täler, nach außen immer höher. */
+  function umland(x, z) {
+    const r = Math.hypot(x, z);
+    const k = kamm(oRausch(x / 620 + 1.7, z / 620 + 4.1)) * 0.5 + kamm(oRausch(x / 270 + 9.3, z / 270 + 2.2)) * 0.28 + kamm(oRausch(x / 115 + 5.5, z / 115 + 7.7)) * 0.15 + kamm(oRausch(x / 52 + 3.3, z / 52 + 8.8)) * 0.07;
+    const weit = THREE.MathUtils.smoothstep(r, 700, 1900);
+    // hoch 2,6: breite Täler, steile, spitze Gipfel (statt runder Kuppen)
+    return 55 + Math.pow(k, 2.6) * (430 + 420 * weit) + 40 * weit;
+  }
+  /** „Farbhöhe“: Höhe, nach der Wiese, Fels und Schnee gefärbt werden. Im Tal und am Bergkranz die echte Höhe; im Umland
+   *  gestaucht – dort sind die Berge mehrfach so hoch, Wiese und Wald sollen aber bis weit hinauf reichen und der Schnee
+   *  nur auf den Gipfeln liegen. */
+  function farbHoehe(x, z, y) {
+    const r = Math.hypot(x, z);
+    if (r <= 648) return y;
+    const w = THREE.MathUtils.smoothstep(r, 648, 770);
+    // bis 180 m Wiese/Wald (Farbhöhe ≤ 42), dann Fels, Schnee ab etwa 420 m (Farbhöhe 118)
+    const gestaucht = y < 180 ? 22 + (y - 55) * 0.16 : 42 + (y - 180) * 0.317;
+    return y + (gestaucht - y) * w;
+  }
+
+  return { hill, grund, see, wald, masse, optik, oRausch, umland, farbHoehe };
 }
 
 // ------------------------------------------------------------------
+/** Zusätzliche ZEICHEN-Objekte anlegen, ohne Zufallszahlen des Spiels zu verbrauchen (Claude 19.12.2026). three.js vergibt
+ *  jedem Objekt (Geometrie, Material, Netz, Textur) eine Kennung per Math.random. Die Balance-Messungen laufen mit
+ *  festem Zufall – jedes zusätzliche Objekt verschöbe dort die Zahlenfolge und damit jede Runde. Hier bekommt three für
+ *  die Dauer des Anlegens einen eigenen Zähler; die Folge des Spiels bleibt unberührt (am 19.12. gegengeprüft: gleiche
+ *  Startwerte → Runden Zug um Zug gleich wie vor den Grafik-Änderungen). */
+let optikZaehler = 20261219;
+export function nurOptik(fn) {
+  const alt = Math.random;
+  Math.random = () => (optikZaehler = (Math.imul(optikZaehler, 1664525) + 1013904223) >>> 0) / 4294967296;
+  try { return fn(); } finally { Math.random = alt; }
+}
+
 export function erzeugeWelt({ szene, seed }) {
   const zufall = erzeugeZufall(seed ^ 0x9e3779b9);
   const hohen = erzeugeHohenfunktion(zufall);
 
   // ---- Himmel (Verlaufskuppel) + Nebel
   const HIMMEL_ZENNIT = new THREE.Color(0x3a6db4);
-  const HIMMEL_HORIZONT = new THREE.Color(0xdfe7ee);
+  const HIMMEL_HORIZONT = new THREE.Color(0xd3deea);
   const himmel = new THREE.Mesh(
     new THREE.SphereGeometry(3200, 24, 12),
     new THREE.ShaderMaterial({
@@ -221,10 +300,12 @@ export function erzeugeWelt({ szene, seed }) {
     })
   );
   szene.add(himmel);
-  szene.fog = new THREE.Fog(0xdfe7ee, 380, 2300);
+  // Claude 19.12. (Alex: natürlichere Optik): Dunst, der mit der Entfernung stetig dichter wird (vorher linear ab 380 m) –
+  // nahe Dinge bleiben klar, ferne Berge werden blass und bläulich (Luftperspektive)
+  szene.fog = new THREE.FogExp2(0xc6d4e3, 0.00047);
 
   // ---- Sonne (warm) mit weichen Schatten + Hemisphärenlicht
-  const sonne = new THREE.DirectionalLight(0xffdfb0, 2.8);
+  const sonne = new THREE.DirectionalLight(0xffe6c4, 2.65);
   sonne.position.set(320, 520, 180);
   sonne.castShadow = true;
   sonne.shadow.mapSize.set(2048, 2048);
@@ -238,7 +319,7 @@ export function erzeugeWelt({ szene, seed }) {
   sonne.shadow.bias = -0.0006;
   szene.add(sonne);
   // Himmel bläulich, Boden grünlich -> räumlicheres Licht
-  szene.add(new THREE.HemisphereLight(0xbdd8ff, 0x6d8a52, 0.95));
+  szene.add(new THREE.HemisphereLight(0xc6daf5, 0x7b8662, 1.0));
 
   // ---- Gelände (Mesh + Höhen-/Flächenfarben)
   const GROESSE = WELT_RADIUS * 2 + 200;
@@ -248,26 +329,24 @@ export function erzeugeWelt({ szene, seed }) {
   const pos = geo.attributes.position;
   const farben = new Float32Array(pos.count * 3);
   const cSand = new THREE.Color(0xd9c690);
-  const cWieseHell = new THREE.Color(0x7fae56);
-  const cWieseDunkel = new THREE.Color(0x5c8c44);
-  const cWald = new THREE.Color(0x44683a);
-  const cFeld1 = new THREE.Color(0xc9b45e);
-  const cFeld2 = new THREE.Color(0x8aa04e);
-  const cFeld3 = new THREE.Color(0xb08e50);
-  const cFels = new THREE.Color(0x8a7d6b);      // grau-braun
-  const cFelsHell = new THREE.Color(0xa2917a);
+  const cWieseHell = new THREE.Color(0x92a35f);   // Claude 19.12.: Wiesen olivgrün statt knallgrün
+  const cWieseDunkel = new THREE.Color(0x6c8347);
+  const cWald = new THREE.Color(0x4f683d);
+  const cFeld1 = new THREE.Color(0xbcab68);
+  const cFeld2 = new THREE.Color(0x8e9858);
+  const cFeld3 = new THREE.Color(0xa68b5a);
+  const cFels = new THREE.Color(0x88827a);      // grau
+  const cFelsHell = new THREE.Color(0xa39c92);
   const cSchnee = new THREE.Color(0xe9edf2);
   const tmp = new THREE.Color();
   const feldWinkel = 0.6; // Feldstreifen laufen unter diesem Winkel
   const fx = Math.cos(feldWinkel), fz = Math.sin(feldWinkel);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const h = hohen.hill(x, z);
-    pos.setY(i, h);
+  // Claude 19.12.: Die Farbe je Punkt als Funktion. Sie läuft ZWEIMAL: einmal wie bisher über das alte Raster mit dem
+  // Welt-Zufall (nur damit dessen Zahlenfolge unverändert bleibt – danach stehen Felsen und Bäume wie immer), einmal
+  // über das feinere Zeichen-Netz mit eigenem Hash. h = gezeichnete Höhe (mit optik), hSpiel = Spielhöhe.
+  const hv = (x, z) => { const h = hohen.hill(x, z); return h + hohen.optik(x, z, h); };
+  function gelaendeFarbe(x, z, h, steil, streuung) {
     const r = Math.hypot(x, z);
-    // Steilheit -> Felsfarbe (die steilen Höhlenwände im Bergkranz-
-    // Ausläufer sollen Fels sein, keine Wiese)
-    const steil = Math.hypot(hohen.hill(x + 4, z) - h, hohen.hill(x, z + 4) - h) / 4;
     const waldV = hohen.wald(x, z);
     if (h < 0.8) {
       tmp.copy(cSand);
@@ -285,15 +364,15 @@ export function erzeugeWelt({ szene, seed }) {
       }
       // Waldflächen dunkler
       tmp.lerp(cWald, THREE.MathUtils.smoothstep(waldV, 0.55, 0.8) * 0.75);
-      tmp.offsetHSL(0, 0, (zufall.naechste() - 0.5) * 0.03);
-    } else if (h < 105) {
+      tmp.offsetHSL(0, 0, (streuung() - 0.5) * 0.03);
+    } else if (h < 128) {
       // felsiger Übergang: Gras -> Fels, je steiler/höher desto mehr Fels
-      const t = (h - 42) / 63;
+      const t = Math.min(1, (h - 42) / 63);
       tmp.lerpColors(cWieseDunkel, cFels, THREE.MathUtils.smoothstep(t + wdr(x, z, 8.2) * 0.12, 0.15, 0.95));
       tmp.lerp(cFelsHell, Math.max(0, wdr(x * 1.3, z * 1.3, 2.9)) * 0.4);
     } else {
       // Schnee nur auf den höchsten Gipfeln (weich, über Rauschen variieren)
-      const t = (h - 105) / 45 + wdr(x, z, 4.4) * 0.15;
+      const t = (h - 128) / 45 + wdr(x, z, 4.4) * 0.15;   // 19.12.: Schnee erst weiter oben (der Kranz trug ein weißes Band)
       tmp.lerpColors(cFels, cSchnee, THREE.MathUtils.smoothstep(t, 0.35, 0.9));
     }
     // steile Flächen und das Höhlen-Felsmassiv: zu Fels mischen
@@ -301,20 +380,49 @@ export function erzeugeWelt({ szene, seed }) {
       const felsig = Math.max(THREE.MathUtils.smoothstep(steil, 0.45, 1.1), hohen.masse(x, z));
       tmp.lerp(cFels, felsig * 0.92);
     }
-    farben[i * 3] = tmp.r; farben[i * 3 + 1] = tmp.g; farben[i * 3 + 2] = tmp.b;
   }
-  geo.setAttribute("color", new THREE.BufferAttribute(farben, 3));
-  geo.computeVertexNormals();
+  // (die Streu-Funktionen einmal anlegen, nicht je Eckpunkt – sonst entstehen 130 000 Wegwerf-Funktionen je Welt)
+  const streuWelt = () => zufall.naechste();
+  let streuX = 0, streuZ = 0;
+  const streuHash = () => hohen.oRausch(streuX * 7.3 + 5, streuZ * 7.3 + 9);
+  // 1. Durchgang – altes Raster, Welt-Zufall (Ergebnis wird nicht gezeichnet)
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const h = hohen.hill(x, z);
+    const steil = Math.hypot(hohen.hill(x + 4, z) - h, hohen.hill(x, z + 4) - h) / 4;
+    gelaendeFarbe(x, z, h, steil, streuWelt);
+  }
+  geo.dispose();
+  // 2. Durchgang – Zeichen-Netz: feiner (5 m statt 7,5 m) und mit dem optischen Höhenversatz
+  const SEGMENTE_OPTIK = 300;
+  const geoOptik = nurOptik(() => new THREE.PlaneGeometry(GROESSE, GROESSE, SEGMENTE_OPTIK, SEGMENTE_OPTIK));
+  geoOptik.rotateX(-Math.PI / 2);
+  const posO = geoOptik.attributes.position, farbenO = new Float32Array(posO.count * 3), farbHO = new Float32Array(posO.count);
+  for (let i = 0; i < posO.count; i++) {
+    const x = posO.getX(i), z = posO.getZ(i);
+    const h = hv(x, z);
+    posO.setY(i, h);
+    const steil = Math.hypot(hv(x + 4, z) - h, hv(x, z + 4) - h) / 4;
+    streuX = x; streuZ = z;
+    const fh = hohen.farbHoehe(x, z, h);
+    farbHO[i] = fh;
+    gelaendeFarbe(x, z, Math.max(fh, 0.85), steil, streuHash);   // Strand macht der Shader je Bildpunkt
+    farbenO[i * 3] = tmp.r; farbenO[i * 3 + 1] = tmp.g; farbenO[i * 3 + 2] = tmp.b;
+  }
+  geoOptik.setAttribute("color", new THREE.BufferAttribute(farbenO, 3));
+  geoOptik.setAttribute("aFarbH", new THREE.BufferAttribute(farbHO, 1));
+  geoOptik.computeVertexNormals();
   const geländeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   // Struktur im Shader: Flecken auf drei Größenskalen (Wiesenflecken, Büschel, Körnung) – ortsfest, keine Textur nötig
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
-      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWeltNormalY = normalize(mat3(modelMatrix) * objectNormal).y;");
+      .replace("#include <common>", "#include <common>\nattribute float aFarbH;\nvarying float vFarbH;\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWeltNormalY = normalize(mat3(modelMatrix) * objectNormal).y;\nvFarbH = aFarbH;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
         varying vec3 vWeltPos;
+        varying float vFarbH;
         varying float vWeltNormalY;${SPUR_GLSL}
         float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -326,6 +434,9 @@ export function erzeugeWelt({ szene, seed }) {
           float gross = gRausch(q / 60.0) * 0.6 + gRausch(q / 27.0) * 0.4;
           float mittel = gRausch(q / 11.0 + 7.3);
           float fein = gRausch(q / 1.6 + 3.1) * 0.6 + gRausch(q / 0.7) * 0.4;
+          // Claude 19.12.: die feine Körnung flimmerte auf fernen Hängen als Punktmuster – mit der Entfernung ausblenden
+          float nahAnteil = 1.0 - smoothstep(70.0, 280.0, distance(cameraPosition, vWeltPos));
+          fein = mix(0.5, fein, nahAnteil);
           float gruen = smoothstep(0.05, 0.25, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // nur Wiese
           vec3 farbe = diffuseColor.rgb;
           farbe *= 0.88 + 0.24 * gross;                                        // große Hell-Dunkel-Flecken
@@ -333,10 +444,19 @@ export function erzeugeWelt({ szene, seed }) {
           farbe *= 0.93 + 0.14 * mittel;
           farbe *= 0.94 + 0.12 * fein;                                         // Körnung (Gras, Geröll)
           diffuseColor.rgb = farbe;
+          // Claude 19.12.: Strand je Bildpunkt aus der Höhe (vorher je Eckpunkt → gezackte Kante), am Wasser nass und dunkel
+          {
+            float sandH = vWeltPos.y + (gross - 0.5) * 0.7 + (mittel - 0.5) * 0.35;
+            float sand = 1.0 - smoothstep(0.45, 1.15, sandH);
+            vec3 sandFarbe = vec3(0.69, 0.57, 0.28) * (0.9 + 0.2 * mittel) * (0.95 + 0.1 * fein);
+            sandFarbe = mix(sandFarbe * vec3(0.55, 0.54, 0.5), sandFarbe, smoothstep(0.0, 0.5, vWeltPos.y));
+            diffuseColor.rgb = mix(diffuseColor.rgb, sandFarbe, sand);
+            gruen *= 1.0 - sand;
+          }
           // Claude 12.12.: Berge – statt einer einheitlich braunen Fläche Felsbänder (Schichtung entlang der Höhe),
           // Grasflecken auf flachen Stellen im unteren Teil (bricht die Farbkante zur Wiese auf) und Schnee auf
           // flachen Stellen ganz oben
-          float hoehe = vWeltPos.y;
+          float hoehe = vFarbH;                                 // Farbhöhe (im Umland gestaucht, siehe farbHoehe)
           if (hoehe > 28.0) {                                   // im Tal entfällt die ganze Rechnung
           float berg = smoothstep(34.0, 62.0, hoehe) * (1.0 - gruen);
           float n1 = gross, n2 = mittel;                        // vorhandenes Rauschen wiederverwenden
@@ -347,13 +467,20 @@ export function erzeugeWelt({ szene, seed }) {
           vec3 fels = farbe * (0.90 + 0.20 * band) * mix(vec3(1.10, 0.99, 0.86), vec3(0.86, 0.94, 1.08), n1);
           fels *= 0.93 + 0.14 * mittel;
           fels *= 0.90 + 0.14 * smoothstep(0.55, 0.95, vWeltNormalY);                    // steile Wände etwas dunkler
+          // Claude 19.12.: grauer Fels statt Lehmbraun, dunkle Rinnen und Klüfte, helle Absätze – die Berge wirkten wie Hügel
+          fels = mix(fels, vec3(dot(fels, vec3(0.333))) * vec3(0.96, 0.98, 1.06), 0.5);
+          // Rinnen laufen hangabwärts: Rauschen in Polarkoordinaten, in Fallrichtung (zur Talmitte) langgezogen
+          float rinne = gRausch(vec2(atan(q.y, q.x) * 70.0, length(q) / 60.0)) * 0.65 + gRausch(vec2(atan(q.y, q.x) * 190.0 + 5.0, length(q) / 28.0)) * 0.35;
+          fels *= 0.80 + 0.36 * rinne;
+          fels *= 0.80 + 0.32 * smoothstep(0.35, 0.9, vWeltNormalY);
           diffuseColor.rgb = mix(diffuseColor.rgb, fels, berg);
           bergFuell = berg;
           float flachStelle = smoothstep(0.86, 0.975, vWeltNormalY + (n2 - 0.5) * 0.06);
           float grasfleck = flachStelle * smoothstep(0.42, 0.66, n2 * 0.55 + n1 * 0.45) * smoothstep(30.0, 46.0, hoehe) * (1.0 - smoothstep(62.0, 98.0, hoehe));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.215, 0.062) * (0.8 + 0.5 * fein), grasfleck * 0.8);
-          float schnee = smoothstep(88.0, 112.0, hoehe + (n1 - 0.5) * 22.0) * smoothstep(0.60, 0.84, vWeltNormalY + (n2 - 0.5) * 0.12);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90) * (0.92 + 0.12 * fein), schnee * 0.92);
+          float schnee = smoothstep(116.0, 158.0, hoehe + (n1 - 0.5) * 34.0) * smoothstep(0.52, 0.84, vWeltNormalY + (n2 - 0.5) * 0.16);
+          // Schnee nicht reinweiß: leicht bläulich, in Mulden dunkler – sonst verschwimmen die Schneeberge zu einer Fläche
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.76, 0.86) * (0.84 + 0.22 * n1) * (0.92 + 0.12 * fein), schnee * 0.92);
           }
         }
         // Tornado-Spuren (spur.js): verkohlt mit Glutnestern bzw. nass mit Pfützen; ausgefranster Rand
@@ -376,6 +503,21 @@ export function erzeugeWelt({ szene, seed }) {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * diffuseColor.rgb * 1.3, spurNass * 0.6);  // satter, dunkler
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.028, 0.035), spurPfuetze * 0.9);
         }`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        // Claude 19.12.: Felsrelief je Bildpunkt – grob (immer) und fein (nur nah), damit Licht und Schatten Struktur zeigen
+        if (bergFuell > 0.01) {
+          vec2 bq = vWeltPos.xz;
+          float bNah = 1.0 - smoothstep(120.0, 520.0, distance(cameraPosition, vWeltPos));
+          float c0 = gRausch(bq / 24.0 + 4.0), cx = gRausch((bq + vec2(2.5, 0.0)) / 24.0 + 4.0), cz = gRausch((bq + vec2(0.0, 2.5)) / 24.0 + 4.0);
+          vec3 dW = vec3(c0 - cx, 0.0, c0 - cz) * 4.5;
+          if (bNah > 0.0) {
+            float f0 = gRausch(bq / 7.0) + 0.5 * gRausch(bq / 2.6 + 9.0);
+            float fx = gRausch((bq + vec2(0.7, 0.0)) / 7.0) + 0.5 * gRausch((bq + vec2(0.7, 0.0)) / 2.6 + 9.0);
+            float fz = gRausch((bq + vec2(0.0, 0.7)) / 7.0) + 0.5 * gRausch((bq + vec2(0.0, 0.7)) / 2.6 + 9.0);
+            dW += vec3(f0 - fx, 0.0, f0 - fz) * 2.4 * bNah;
+          }
+          normal = normalize(normal + (viewMatrix * vec4(dW * bergFuell, 0.0)).xyz);
+        }`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.5, spurNass);
         roughnessFactor = mix(roughnessFactor, 0.06, spurPfuetze);`)
@@ -388,9 +530,41 @@ export function erzeugeWelt({ szene, seed }) {
           totalEmissiveRadiance += vec3(0.42, 0.55, 0.7) * fres * spurPfuetze * 0.55;
         }`);
   };
-  const gelände = new THREE.Mesh(geo, geländeMat);
+  const gelände = new THREE.Mesh(geoOptik, geländeMat);
   gelände.receiveShadow = true;
   szene.add(gelände);
+  // Umland-Gebirge (nur Zeichnung): grobes Netz (50 m) rund um das Spielgelände bis in den Dunst, gleiche Farben und
+  // derselbe Shader. Es beginnt etwas unter dem Rand des feinen Netzes (Schürze), damit an der Naht keine Lücken klaffen.
+  nurOptik(() => {
+    const AUSSEN = 6500, TEILE = 260, innen = GROESSE / 2;      // 25-m-Raster, trifft die Kante des feinen Netzes (±750 m)
+    const g = new THREE.PlaneGeometry(AUSSEN, AUSSEN, TEILE, TEILE);
+    g.rotateX(-Math.PI / 2);
+    const p = g.attributes.position, f = new Float32Array(p.count * 3), fhA = new Float32Array(p.count);
+    const hoehe = (x, z) => hv(x, z) - 7 * (1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(x), Math.abs(z)), innen, innen + 60));
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i), h = hoehe(x, z);
+      p.setY(i, h);
+      const steil = Math.hypot(hoehe(x + 12, z) - h, hoehe(x, z + 12) - h) / 12;
+      streuX = x; streuZ = z;
+      fhA[i] = hohen.farbHoehe(x, z, h);
+      gelaendeFarbe(x, z, Math.max(fhA[i], 0.85), steil, streuHash);
+      f[i * 3] = tmp.r; f[i * 3 + 1] = tmp.g; f[i * 3 + 2] = tmp.b;
+    }
+    // Felder ganz unter dem feinen Netz weglassen (eine Reihe Überlappung bleibt als Schürze)
+    const alt = g.index.array, neu = [];
+    for (let i = 0; i < alt.length; i += 3) {
+      let drin = true;
+      for (let k = 0; k < 3; k++) { const v = alt[i + k]; if (Math.max(Math.abs(p.getX(v)), Math.abs(p.getZ(v))) > innen - 24) { drin = false; break; } }
+      if (!drin) neu.push(alt[i], alt[i + 1], alt[i + 2]);
+    }
+    g.setIndex(neu);
+    g.setAttribute("color", new THREE.BufferAttribute(f, 3));
+    g.setAttribute("aFarbH", new THREE.BufferAttribute(fhA, 1));
+    g.computeVertexNormals();
+    const umlandNetz = new THREE.Mesh(g, geländeMat);
+    umlandNetz.name = "umland";
+    szene.add(umlandNetz);
+  });
 
   // ---- Felsen, Bäume, Büsche, Gras, Blumen: vegetation.js (Quaternius-Naturpaket, Detail nur nah an der Kamera)
   const pflanzen = erzeugeVegetation({ szene, hohen, zufall, sperrOrte: HÖHLEN_LISTE, weltRadius: WELT_RADIUS });
@@ -412,7 +586,10 @@ export function erzeugeWelt({ szene, seed }) {
   })();
   const wasserUniforms = { uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() },
     // Claude 12.12.: See-Mitte/-Radius/-Tiefe für Tiefenfarbe und Uferschaum
-    uSee: { value: new THREE.Vector4(hohen.see.x, hohen.see.z, hohen.see.radius, hohen.see.tiefe + 3.5) } };
+    uSee: { value: new THREE.Vector4(hohen.see.x, hohen.see.z, hohen.see.radius, hohen.see.tiefe + 3.5) },
+    // Claude 19.12.: gezeichnete Wassertiefe rund um den See (das Ufer ist kein Kreis mehr) + Spiegelung (landschaft.js)
+    uUferTex: { value: nurOptik(() => erzeugeUferTextur(hohen, hv)) },
+    uUferOrt: { value: new THREE.Vector3(hohen.see.x, hohen.see.z, UFER_WEITE) } };
   const wasser = new THREE.Mesh(
     new THREE.PlaneGeometry(1500, 1500, 1, 1),
     new THREE.ShaderMaterial({
@@ -440,6 +617,12 @@ export function erzeugeWelt({ szene, seed }) {
         uniform float uZeit;
         uniform vec4 uSee;
         uniform float uUfer;
+        uniform sampler2D uUferTex;
+        uniform vec3 uUferOrt;
+        uniform sampler2D uSpiegel;
+        uniform mat4 uSpiegelMatrix;
+        uniform float uSpiegelAn;
+        uniform float uSpiegelProbe;
         varying vec3 vWelt;
         varying vec3 vNormal;
         vec3 aces(vec3 x) {
@@ -473,13 +656,27 @@ export function erzeugeWelt({ szene, seed }) {
           float d = distance(p, uSee.xy) / uSee.z;
           float f = max(0.0, 1.0 - d);
           float tiefe = max(0.0, f * f * uSee.w - uUfer);
+          // rund um den See die GEZEICHNETE Tiefe (Buchten, Landzungen) statt der Kreisformel
+          vec2 uu = (p - uUferOrt.xy) / uUferOrt.z * 0.5 + 0.5;
+          if (uu.x > 0.0 && uu.x < 1.0 && uu.y > 0.0 && uu.y < 1.0) tiefe = texture2D(uUferTex, uu).r * ${UFER_TIEFE_MAX.toFixed(1)};
           float t = 1.0 - exp(-tiefe * 0.38);
           vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.008, 0.07, 0.16), t);
           // Himmel spiegelt sich: flach gesehen stark, von oben kaum
-          float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(viewDir, normal), 0.0), 4.0);
+          // Claude 19.12.: flach gesehen spiegelt ein See fast vollständig (vorher höchstens 70 % und hoch 4 – die Spiegelung
+          // der Landschaft war kaum zu sehen)
+          float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(viewDir, normal), 0.0), 3.2);
           vec3 r = reflect(-viewDir, normal);
           vec3 himmel = mix(vec3(0.75, 0.80, 0.86), vec3(0.19, 0.38, 0.70), pow(clamp(r.y, 0.0, 1.0), 0.6));
-          vec3 c = mix(wasser, himmel, fresnel * 0.7);
+          // Claude 19.12.: Berge, Bäume, Drachen spiegeln sich (zweiter Zeichendurchgang, nur bei hoher Grafikstufe am See);
+          // die Wellen verzerren das Spiegelbild
+          if (uSpiegelAn > 0.5) {
+            vec4 sk = uSpiegelMatrix * vec4(vWelt.x, 0.0, vWelt.z, 1.0);
+            vec2 suv = clamp(sk.xy / sk.w + normal.xz * 0.045, 0.002, 0.998);
+            vec4 sp = texture2D(uSpiegel, suv);
+            himmel = mix(himmel, sp.rgb, clamp(sp.a, 0.0, 1.0) * 0.92);
+            if (uSpiegelProbe > 0.5) { gl_FragColor = vec4(mix(vec3(1.0, 0.0, 1.0), pow(sp.rgb, vec3(0.4545)), clamp(sp.a, 0.0, 1.0)), 1.0); return; }
+          }
+          vec3 c = mix(wasser, himmel, clamp(fresnel * 0.92, 0.0, 1.0));
           c *= 0.9 + 0.2 * h0;                                       // Wellenberge etwas heller
           // Sonne: scharfer Glanz + breites Glitzern auf den Wellenkämmen
           vec3 halbe = normalize(uSonne + viewDir);
@@ -491,7 +688,7 @@ export function erzeugeWelt({ szene, seed }) {
           c = mix(c, vec3(0.92, 0.96, 0.98), clamp(schaum, 0.0, 1.0) * 0.75);
           c = pow(aces(c), vec3(0.4545));
           // am Ufer durchscheinend (Sandgrund), in der Mitte deckend
-          gl_FragColor = vec4(c, mix(0.55, 0.97, smoothstep(0.0, 1.6, tiefe)) );
+          gl_FragColor = vec4(c, max(mix(0.55, 0.97, smoothstep(0.0, 1.6, tiefe)), min(0.97, fresnel * 0.95)));   // wo es spiegelt, scheint der Grund nicht durch
         }`,
     })
   );
@@ -499,6 +696,15 @@ export function erzeugeWelt({ szene, seed }) {
   wasser.position.y = WASSER_HOEHE;
   wasser.receiveShadow = true;
   szene.add(wasser);
+
+  // ---- Zierde ohne Wirkung aufs Spiel (landschaft.js): ferne Gipfel, Schilf/Ufersteine, Spiegelung im See
+  const zier = nurOptik(() => {
+    const ufer = erzeugeUferzier(szene, hohen, hv);
+    const spiegel = erzeugeSpiegelung({ wasser, uniforms: wasserUniforms, himmel, see: hohen.see, hoehe: WASSER_HOEHE });
+    return { ufer, spiegel };
+  });
+  // Weltwechsel (Mehrspieler-Runde): main.js gibt alle Geometrien frei – dabei auch Spiegel- und Ufer-Textur freigeben
+  wasser.geometry.addEventListener("dispose", () => { zier.spiegel.freigeben(); wasserUniforms.uUferTex.value.dispose(); });
 
   // Schattenkamera an den Spieler koppeln
   function aktualisiere(dt, zielPos) {
@@ -521,7 +727,11 @@ export function erzeugeWelt({ szene, seed }) {
     hohen,        // {hill, grund, see, wald}
     aktualisiere,
     setzeSchattenQualitaet,
-    setzePflanzenQualitaet: (stufe) => pflanzen.setzeQualitaet(stufe),   // 0 niedrig … 2 hoch, 3 sehr hoch
+    // 0 niedrig … 2 hoch, 3 sehr hoch; die Spiegelung im See gibt es ab „hoch“ (512 px) bzw. „sehr hoch“ (1024 px)
+    setzePflanzenQualitaet: (stufe) => { pflanzen.setzeQualitaet(stufe); zier.spiegel.setzeGroesse(stufe >= 3 ? 1024 : stufe >= 2 ? 512 : 0); },
+    zier,         // für Tests (Anzahl Halme, Spiegelgröße)
+    /** vor jedem Hauptbild aufrufen (main.js): zeichnet bei Bedarf das Spiegelbild für den See */
+    vorZeichnen: (renderer, szeneJetzt, kamera) => zier.spiegel.vorZeichnen(renderer, szeneJetzt, kamera),
     pflanzen,     // für Tests (erzwingeStufe, info)
     wasserHoehe: WASSER_HOEHE,
   };

@@ -204,6 +204,7 @@ function kernEreignisse(e) {
         ? det.wertung.zeilen.find(z => spieler && z.id === spieler.id) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg });
       setzeZustand("ende");
     }
       break;
@@ -481,6 +482,7 @@ function netzEreignis(e) {
         ? det.wertung.zeilen.find(z => z.id === netzLos.dracheId) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg });
       setzeZustand("ende");
       // Etappe 6c: Endbildschirm im Mehrspieler – „Zurück in den Raum“ + Chat,
       // kein „Nochmal“/Hauptmenü, kein Zeitablauf. Schlüssel ist tot.
@@ -807,6 +809,7 @@ function simulationsschritt(dt) {
 // Partikel bei kleinen Viewports/dPR falsche Größen.
 function zeichneAktuell() {
   partikel.setzeViewport(renderer.domElement.height, kamera.fov);
+  if (welt.vorZeichnen) welt.vorZeichnen(renderer, szene, kamera);   // Spiegelbild für den See (eigener Durchgang, landschaft.js)
   renderer.render(szene, kamera);
 }
 
@@ -863,6 +866,26 @@ function eiDracheName(d) {
     .sort((a, b) => a.id - b.id);
   const n = kIs.findIndex(x => x.id === d.id) + 1;
   return `${art === "wasser" ? "Wasser" : "Feuer"}-KI ${n}`;
+}
+
+/** Zusätzlicher Zustand für den Ton (ton.js): alles nur gelesen. */
+let tonOrte = null, tonOrteWelt = null;
+function tonLage() {
+  if (zustand !== "laeuft" && zustand !== "netz") return {};
+  const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde();
+  if (tonOrteWelt !== welt) {   // Orte der Umgebungsgeräusche je Welt einmal bestimmen
+    tonOrteWelt = welt;
+    const wf = hoehlenSys.hoehlen.wasser && hoehlenSys.hoehlen.wasser.fallPos, lv = quellenSys.lavaspaltePos;
+    tonOrte = { see: welt.hohen.see, wasserfall: wf ? { x: wf.x, y: wf.y + 12, z: wf.z } : null,
+      lava: lv ? { x: lv.x, y: welt.hohen.hill(lv.x, lv.z) + 3, z: lv.z } : null };
+  }
+  const ks = tornadoSys.kreisStand ? tornadoSys.kreisStand() : null;
+  return {
+    tornados: tornadoSys.tornados(), katapult: katapultSys.info(), dampf: dampfSys.info(),
+    ei: r && r.modus === "ei" && r.laeuft ? eiSys.info() : null,
+    runde: { rest: r && r.laeuft ? r.zeitRest : null },
+    feedback: kampf.feedback(), ruf: !!(ks && spieler && ks[spieler.team] && ks[spieler.team].ruf > 0), orte: tonOrte,
+  };
 }
 
 function aktualisiereEiHud() {
@@ -995,8 +1018,10 @@ function schleife(zeit) {
     }
   }
   // Ton (Claude): läuft nur im Spiel, sonst blendet er aus
+  // Claude 19.12.: der Ton liest nur den sichtbaren Zustand (Tornados, Katapult, Ei, Dampf, Uhr …) – er ändert nichts
   ton.aktualisiere(dtRahmen, { laeuft: (zustand === "laeuft" || zustand === "netz") && !eingefroren, spieler, drachen: verwaltung.drachen, kamera,
-    haeuser: stadt.haeuser, flug: letzterFlugZustand, erschuetterung: letzterFlugZustand ? letzterFlugZustand.erschuetterung || 0 : 0 });
+    haeuser: stadt.haeuser, flug: letzterFlugZustand, erschuetterung: letzterFlugZustand ? letzterFlugZustand.erschuetterung || 0 : 0,
+    ...tonLage() });
   // Etappe 6b2: im Netz-Modus auf langsamen Renderern (Software-GPU) das
   // Zeichnen drosseln, damit Simulation/Netz-Timer nicht verhungern.
   const netzSparZeichne = zustand === "netz" && letzteFps > 0 && letzteFps < 20
@@ -1451,6 +1476,7 @@ installiereSpielTest({
   wertung: () => modus.wertung(),
   // Kampfrückmeldung (HUD-Regler: Treffer-Markierung, roter Rand, Wackeln)
   kampfFeedback: () => kampf.feedback(),
+  tonMessung: () => ton.messung(),
   meldeTest: (text) => kampf.melde(text),   // Prüfung: Abschuss-Meldung anzeigen (Lage im Hochformat)
   // Kampf-HUD sofort rechnen (für Tests/Bilder, auch im eingefrorenen Zustand)
   kampfHudJetzt: () => aktualisiereKampfHud(),

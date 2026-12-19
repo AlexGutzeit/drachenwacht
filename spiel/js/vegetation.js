@@ -156,6 +156,11 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   const leicht = typeof location !== "undefined" && new URLSearchParams(location.search).has("leicht");
   // Hindernisse für die Flugkollision (Felsen, Bäume; Gras nicht) – Raster für schnelle Suche, siehe kollidiert()
   const hindernisse = [];
+  // Claude 19.12.: optischer Höhenversatz des gezeichneten Geländes (welt.js) – nur für die Lage der Modelle
+  const optik = hohen.optik || (() => 0);
+  // jenseits des Weltrands steht gezeichnet das Umland-Gebirge: was dort auf Schneehängen landen würde, wird nicht
+  // gezeichnet (weit nach unten versetzt) – Standort und Kollision bleiben, dorthin kommt ohnehin kein Drache
+  const optikLage = (x, z, h) => { const d = optik(x, z, h); return Math.hypot(x, z) > 652 && h + d > 85 ? -900 : d; };
   // ---------------------------------------------------------------- Felsen (alle detailliert, günstig)
   const felsArten = ["Rock_Medium_1", "Rock_Medium_2", "Rock_Medium_3"].map(n => modellTeile(n, 1)).filter(Boolean);
   const FELSEN = 170;
@@ -177,9 +182,10 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
       q.setFromEuler(e);
       p.set(x, h - g * 0.25, z);
       s.set(g * zufall.zwischen(0.9, 1.5), g * zufall.zwischen(0.7, 1.1), g * zufall.zwischen(0.9, 1.5));
-      m.compose(p, q, s);
       // Kollision: flach gedrückte Kugel (Modell ist 1 m hoch, Fuß im Ursprung, etwa so breit wie hoch)
       hindernisse.push({ art: "fels", x, z, y: p.y + s.y * 0.5, rx: s.x * 0.55, ry: s.y * 0.5, rz: s.z * 0.55 });
+      p.y += optikLage(x, z, h);      // gezeichnet wird auf dem sichtbaren Gelände (welt.js optik), die Kollision bleibt
+      m.compose(p, q, s);
       const a = n % felsen.length;
       felsen[a].setze(zaehler[a]++, m);
       n++;
@@ -202,8 +208,8 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
       if (zufall.naechste() > 0.25 + waldV * 0.95) continue;
       const groesse = zufall.zwischen(0.75, 1.5) * (waldV > 0.6 ? zufall.zwischen(1.0, 1.3) : 1);
       const nadel = h > 40 || zufall.naechste() < 0.25 + (waldV > 0.7 ? 0.2 : 0);
-      baeume.push({ x, y: h - 0.2, z, groesse, drehung: zufall.zwischen(0, 6.28), nadel, variante: zufall.ganz(0, 2),
-        farbe: new THREE.Color().setHSL(0.28 + zufall.zwischen(-0.04, 0.04), 0.42 + waldV * 0.2, zufall.zwischen(0.2, 0.32) - waldV * 0.05) });
+      baeume.push({ x, y: h - 0.2, yOptik: h - 0.2 + optikLage(x, z, h), z, groesse, drehung: zufall.zwischen(0, 6.28), nadel, variante: zufall.ganz(0, 2),
+        farbe: new THREE.Color().setHSL(0.255 + zufall.zwischen(-0.04, 0.04), 0.33 + waldV * 0.14, zufall.zwischen(0.26, 0.37) - waldV * 0.05) });   // 19.12.: heller, weniger satt
     }
   }
   // Bäume: Stamm (schmaler Zylinder) + Krone (Ellipsoid im oberen Teil)
@@ -256,9 +262,9 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   }
   // je Baum: Matrix (als Float32Array zum schnellen Kopieren), Mittelpunkt und Radius der Krone, aktuelle Stufe
   const baumDaten = baeume.map(b => {
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.y, b.z),
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(b.x, b.yOptik, b.z),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.drehung), new THREE.Vector3(b.groesse, b.groesse, b.groesse));
-    return { matrix: Float32Array.from(m.elements), mitte: new THREE.Vector3(b.x, b.y + b.groesse * 6, b.z),
+    return { matrix: Float32Array.from(m.elements), mitte: new THREE.Vector3(b.x, b.yOptik + b.groesse * 6, b.z),
       radius: b.groesse * 7, art: arten[artName(b)], stufe: 2 };
   });
 
@@ -388,7 +394,7 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
       for (; k < ring.liste.length - 1; k++) { wahl -= ring.liste[k].anteil; if (wahl < 0) break; }
       const g = (0.75 + hash(gx, gz, k0 + 5) * 0.6) * ring.groesse;
       c = { k, auswahl: hash(gx, gz, k0 + 9),
-        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.05, z),
+        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.05 + optik(x, z, h), z),
           new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(gx, gz, k0 + 6) * 6.28), new THREE.Vector3(g, g, g)) };
     }
     if (zellCache.size > 120000) zellCache.clear();

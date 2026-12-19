@@ -1,0 +1,206 @@
+// landschaft.js – reine Zierde der Landschaft (Claude 19.12.2026, Alex: „mehr Grafik-Details, Reflektionen“ – und:
+// „nichts ändern, was die Balance ändern würde“). Nichts hier hat eine Kollision oder wirkt auf das Spiel:
+//   * Ufer-Textur: gezeichnete Wassertiefe rund um den See (für Farbe, Schaum und Durchsicht des Wassers)
+//   * ferne Gipfel im Dunst hinter dem Bergkranz
+//   * Schilf und Ufersteine entlang der gezeichneten Uferlinie
+//   * Spiegelung der Landschaft im See (nur bei hoher Grafikstufe und in Seenähe)
+// Alles wird in welt.js innerhalb von nurOptik() angelegt (verbraucht keine Zufallszahlen des Spiels).
+
+import * as THREE from "three";
+
+/** Eigener kleiner Zufall (unabhängig vom Welt-Zufall). */
+function eigenerZufall(start) {
+  let z = start >>> 0;
+  return () => { z = (z + 0x6D2B79F5) | 0; let t = Math.imul(z ^ (z >>> 15), 1 | z); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+export const UFER_WEITE = 200;      // m: die Ufer-Textur deckt den See ± diese Strecke ab
+export const UFER_TIEFE_MAX = 14;   // m: so viel Tiefe passt in die Textur
+
+/** Gezeichnete Geländehöhe rund um den See als Textur: R = Wassertiefe (0 = Land/Ufer … 1 = UFER_TIEFE_MAX),
+ *  G = Höhe des Lands über dem Wasser (0 … 1 = 3 m) – daraus entstehen nasser Sand und der Schaumsaum. */
+export function erzeugeUferTextur(hohen, hv) {
+  const N = 256, daten = new Uint8Array(N * N * 4), s = hohen.see;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = s.x + ((i + 0.5) / N * 2 - 1) * UFER_WEITE, z = s.z + ((j + 0.5) / N * 2 - 1) * UFER_WEITE;
+    const h = hv(x, z), k = (j * N + i) * 4;
+    daten[k] = Math.round(THREE.MathUtils.clamp(-h / UFER_TIEFE_MAX, 0, 1) * 255);
+    daten[k + 1] = Math.round(THREE.MathUtils.clamp(h / 3, 0, 1) * 255);
+    daten[k + 2] = 0; daten[k + 3] = 255;
+  }
+  const t = new THREE.DataTexture(daten, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Ferne Gipfel: zwei gestaffelte Zackenkränze weit hinter dem Bergkranz, vom Nebel der Szene in Dunst getaucht. */
+export function erzeugeFernberge(szene) {
+  const gruppe = new THREE.Group();
+  const reihen = [
+    { r0: 1050, r1: 1450, hoch: 330, n: 220, start: 7, farbe: new THREE.Color(0x5a6f86), schnee: 262, dunst: 0.30 },
+    { r0: 1500, r1: 2100, hoch: 560, n: 180, start: 23, farbe: new THREE.Color(0x6f859c), schnee: 430, dunst: 0.48 },
+  ];
+  for (const R of reihen) {
+    const zuf = eigenerZufall(R.start);
+    // Gipfelprofil: Summe weniger Wellen + Zacken
+    const ph = [zuf() * 6.28, zuf() * 6.28, zuf() * 6.28, zuf() * 6.28];
+    const zack = Array.from({ length: R.n }, () => zuf());
+    const hoehe = (k) => {
+      const a = k / R.n * Math.PI * 2;
+      const welle = 0.5 + 0.22 * Math.sin(a * 3 + ph[0]) + 0.16 * Math.sin(a * 7 + ph[1]) + 0.1 * Math.sin(a * 13 + ph[2]) + 0.07 * Math.sin(a * 29 + ph[3]);
+      return R.hoch * THREE.MathUtils.clamp(welle + (zack[k % R.n] - 0.5) * 0.34, 0.18, 1.1);
+    };
+    const pos = [], farbe = [], index = [];
+    const cFuss = R.farbe.clone().multiplyScalar(0.8), cSchnee = new THREE.Color(0xe6ecf2), cDunst = new THREE.Color(0xb9c9dc), c = new THREE.Color();
+    for (let k = 0; k <= R.n; k++) {
+      const a = k / R.n * Math.PI * 2, cx = Math.cos(a), sz = Math.sin(a), h = hoehe(k % R.n);
+      // drei Punkte je Strahl: Fuß vorn, Grat, Fuß hinten
+      for (const [r, y] of [[R.r0, -40], [(R.r0 + R.r1) / 2, h], [R.r1, -40]]) {
+        pos.push(cx * r, y, sz * r);
+        c.copy(y < 0 ? cFuss : R.farbe);
+        if (y > R.schnee) c.lerp(cSchnee, THREE.MathUtils.clamp((y - R.schnee) / 70, 0, 1) * 0.8);
+        c.lerp(cDunst, R.dunst);                                   // Luftperspektive: je ferner, desto blasser und blauer
+        farbe.push(c.r, c.g, c.b);
+      }
+      if (k < R.n) { const i = k * 3; index.push(i, i + 1, i + 3, i + 1, i + 4, i + 3, i + 1, i + 2, i + 4, i + 2, i + 5, i + 4); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(farbe, 3));
+    g.setIndex(index);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));   // kantige Flächen wie die übrige Welt, durch die Farben im Dunst
+    m.frustumCulled = false;
+    gruppe.add(m);
+  }
+  gruppe.name = "fernberge";
+  szene.add(gruppe);
+  return gruppe;
+}
+
+/** Schilf und Ufersteine entlang der GEZEICHNETEN Uferlinie (hv = Geländehöhe mit optischem Versatz). */
+export function erzeugeUferzier(szene, hohen, hv) {
+  const zuf = eigenerZufall(4711), s = hohen.see, gruppe = new THREE.Group();
+  gruppe.name = "uferzier";
+  // Halm: schlanke, leicht geknickte Pyramide (Fuß im Ursprung, 1 m hoch)
+  const halm = new THREE.ConeGeometry(0.035, 1, 4, 2); halm.translate(0, 0.5, 0);
+  const kolben = new THREE.CylinderGeometry(0.05, 0.05, 0.22, 5); kolben.translate(0, 0.9, 0);
+  const HALME = 2600, KOLBEN = 420, STEINE = 150;
+  const mHalm = new THREE.InstancedMesh(halm, new THREE.MeshLambertMaterial({ color: 0xffffff }), HALME);
+  const mKolben = new THREE.InstancedMesh(kolben, new THREE.MeshLambertMaterial({ color: 0x4a3420 }), KOLBEN);
+  const mStein = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.5, 0), new THREE.MeshStandardMaterial({ color: 0x8b8579, roughness: 0.95, flatShading: true }), STEINE);
+  const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), sk = new THREE.Vector3(), e = new THREE.Euler(), farbe = new THREE.Color();
+  let nH = 0, nK = 0, nS = 0;
+  // Uferpunkte suchen: je Richtung von innen nach außen bis zur Wasserlinie (Höhe 0) gehen
+  const ufer = [];
+  for (let k = 0; k < 720; k++) {
+    const a = k / 720 * Math.PI * 2, cx = Math.cos(a), cz = Math.sin(a);
+    for (let d = 20; d < s.radius; d += 0.5) {
+      if (hv(s.x + cx * d, s.z + cz * d) >= -0.05) { ufer.push({ a, d, cx, cz }); break; }
+    }
+  }
+  // Schilfgürtel in einigen Abschnitten (nicht rundum – sonst wirkt es wie ein Zaun)
+  const dichte = (a) => Math.max(0, Math.sin(a * 3 + 0.7) * 0.6 + Math.sin(a * 7 + 2.1) * 0.4 + 0.15);
+  for (const u of ufer) {
+    const dch = dichte(u.a);
+    const buendel = Math.floor(dch * 9 * zuf() + (zuf() < dch * 0.5 ? 2 : 0));
+    for (let b = 0; b < buendel && nH < HALME; b++) {
+      const d = u.d + (zuf() - 0.62) * 5.5, seit = (zuf() - 0.5) * 2.2;       // meist knapp im Wasser
+      const x = s.x + u.cx * d - u.cz * seit, z = s.z + u.cz * d + u.cx * seit, h = hv(x, z);
+      if (h < -0.7 || h > 0.5) continue;
+      const hoehe = 1.1 + zuf() * 1.5;
+      e.set((zuf() - 0.5) * 0.24, zuf() * 6.28, (zuf() - 0.5) * 0.24); q.setFromEuler(e);
+      p.set(x, Math.min(h, 0) - 0.05, z); sk.set(1 + zuf() * 0.8, hoehe + Math.max(0, -h), 1 + zuf() * 0.8);
+      m4.compose(p, q, sk); mHalm.setMatrixAt(nH, m4);
+      farbe.setHSL(0.2 + zuf() * 0.09, 0.42 + zuf() * 0.2, 0.2 + zuf() * 0.13); mHalm.setColorAt(nH, farbe); nH++;
+      if (zuf() < 0.17 && nK < KOLBEN) { m4.compose(p, q, new THREE.Vector3(1, hoehe + Math.max(0, -h), 1)); mKolben.setMatrixAt(nK++, m4); }
+    }
+    if (zuf() < 0.14 && nS < STEINE) {                                     // Ufersteine, halb im Sand
+      const d = u.d + (zuf() - 0.35) * 6, x = s.x + u.cx * d, z = s.z + u.cz * d, g = 0.35 + zuf() * zuf() * 1.5;
+      e.set(zuf() * 6.28, zuf() * 6.28, zuf() * 6.28); q.setFromEuler(e);
+      p.set(x, hv(x, z) + g * 0.12, z); sk.set(g * (0.8 + zuf() * 0.7), g * (0.5 + zuf() * 0.4), g * (0.8 + zuf() * 0.7));
+      m4.compose(p, q, sk); mStein.setMatrixAt(nS++, m4);
+    }
+  }
+  mHalm.count = nH; mKolben.count = nK; mStein.count = nS;
+  for (const m of [mHalm, mKolben, mStein]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.frustumCulled = false; gruppe.add(m); }
+  mStein.castShadow = true; mStein.receiveShadow = true;
+  szene.add(gruppe);
+  return { gruppe, anzahl: { halme: nH, kolben: nK, steine: nS, uferpunkte: ufer.length } };
+}
+
+/** Spiegelung der Landschaft im See: zweite, an der Wasserfläche gespiegelte Kamera zeichnet in eine Textur.
+ *  Kostet einen zweiten Durchgang – deshalb nur ab hoher Grafikstufe, nur nahe am See und nur, wenn er im Bild ist.
+ *  Der Himmel wird dabei NICHT mitgezeichnet (das Wasser rechnet ihn selbst), unbedeckte Stellen bleiben durchsichtig.
+ *  WICHTIG: eigener Durchgang VOR dem Hauptbild (main.js ruft welt.vorZeichnen), NICHT verschachtelt im Hauptbild
+ *  (onBeforeRender, wie three/examples Reflector). Verschachtelt legt der Renderer je Szene eine zweite Licht- und
+ *  Zeichenliste an; die zeigte nach einem Weltwechsel weiter auf die Lichter der alten Welt und hielt über sie die ganze
+ *  alte Welt im Speicher (19.12.: +45 MB, gefunden mit test/netz-runden.mjs DIAG=1). */
+export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, ausblenden = [] }) {
+  let ziel = null, groesse = 0, durchgaenge = 0;
+  const sichtfeld = new THREE.Frustum(), pv = new THREE.Matrix4(), seeKugel = new THREE.Sphere(new THREE.Vector3(see.x, hoehe, see.z), see.radius * 0.6);
+  const kam = new THREE.PerspectiveCamera(), texMatrix = new THREE.Matrix4(), rot = new THREE.Matrix4();
+  const normal = new THREE.Vector3(0, 1, 0), mitte = new THREE.Vector3(0, hoehe, 0);
+  const kPos = new THREE.Vector3(), blick = new THREE.Vector3(), sicht = new THREE.Vector3(), zielP = new THREE.Vector3();
+  const ebene = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), farbeAlt = new THREE.Color();
+  uniforms.uSpiegel = { value: null };
+  uniforms.uSpiegelMatrix = { value: texMatrix };
+  uniforms.uSpiegelAn = { value: 0 };
+  uniforms.uSpiegelProbe = { value: 0 };   // Prüfhilfe: Spiegelbild unverrechnet anzeigen
+  function vorZeichnen(renderer, szene, kamera) {
+    if (!groesse) { uniforms.uSpiegelAn.value = 0; return; }
+    kamera.updateMatrixWorld();
+    kPos.setFromMatrixPosition(kamera.matrixWorld);
+    const nah = Math.hypot(kPos.x - see.x, kPos.z - see.z) < 420 && kPos.y > hoehe + 0.4 && kPos.y < 260;
+    if (!nah) { uniforms.uSpiegelAn.value = 0; return; }
+    sichtfeld.setFromProjectionMatrix(pv.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
+    if (!sichtfeld.intersectsSphere(seeKugel)) return;        // See nicht im Bild: letztes Spiegelbild behalten, nichts zeichnen
+    if (!ziel || ziel.width !== groesse) {
+      if (ziel) ziel.dispose();
+      ziel = new THREE.WebGLRenderTarget(groesse, groesse, { type: THREE.HalfFloatType, depthBuffer: true });
+      uniforms.uSpiegel.value = ziel.texture;
+    }
+    // gespiegelte Kamera (wie three/examples Reflector)
+    sicht.subVectors(mitte, kPos).reflect(normal).negate().add(mitte);
+    rot.extractRotation(kamera.matrixWorld);
+    blick.set(0, 0, -1).applyMatrix4(rot).add(kPos);
+    zielP.subVectors(mitte, blick).reflect(normal).negate().add(mitte);
+    kam.position.copy(sicht); kam.up.set(0, 1, 0).applyMatrix4(rot).reflect(normal); kam.lookAt(zielP);
+    kam.far = kamera.far; kam.near = kamera.near; kam.updateMatrixWorld(); kam.projectionMatrix.copy(kamera.projectionMatrix);
+    texMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    texMatrix.multiply(kam.projectionMatrix).multiply(kam.matrixWorldInverse);
+    // schräge Schnittebene: nichts unterhalb der Wasserfläche spiegeln
+    ebene.setFromNormalAndCoplanarPoint(normal, mitte).applyMatrix4(kam.matrixWorldInverse);
+    clip.set(ebene.normal.x, ebene.normal.y, ebene.normal.z, ebene.constant);
+    const pm = kam.projectionMatrix.elements;
+    q.x = (Math.sign(clip.x) + pm[8]) / pm[0]; q.y = (Math.sign(clip.y) + pm[9]) / pm[5]; q.z = -1; q.w = (1 + pm[10]) / pm[14];
+    clip.multiplyScalar(2 / clip.dot(q));
+    pm[2] = clip.x; pm[6] = clip.y; pm[10] = clip.z + 1 - 0.003; pm[14] = clip.w;
+    // zeichnen
+    const sichtbar = ausblenden.map(o => o.visible);
+    wasser.visible = false; himmel.visible = false; ausblenden.forEach(o => { o.visible = false; });
+    const zielAlt = renderer.getRenderTarget(), schattenAlt = renderer.shadowMap.autoUpdate, alphaAlt = renderer.getClearAlpha();
+    renderer.getClearColor(farbeAlt);
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(ziel); renderer.setClearColor(0x000000, 0);
+    renderer.state.buffers.depth.setMask(true);   // Tiefenpuffer beschreibbar, sonst wird er nicht geleert
+    renderer.clear(); durchgaenge++;
+    try { renderer.render(szene, kam); } finally {
+      renderer.setRenderTarget(zielAlt); renderer.setClearColor(farbeAlt, alphaAlt); renderer.shadowMap.autoUpdate = schattenAlt;
+      wasser.visible = true; himmel.visible = true; ausblenden.forEach((o, i) => { o.visible = sichtbar[i]; });
+    }
+    uniforms.uSpiegelAn.value = 1;
+  }
+  return {
+    /** 0 = aus, sonst Kantenlänge der Spiegel-Textur */
+    setzeGroesse(n) { groesse = n | 0; if (!groesse) { uniforms.uSpiegelAn.value = 0; if (ziel) { ziel.dispose(); ziel = null; uniforms.uSpiegel.value = null; } } },
+    groesse: () => groesse,
+    vorZeichnen,
+    /** Weltwechsel: Spiegel-Textur freigeben. */
+    freigeben() { groesse = 0; uniforms.uSpiegelAn.value = 0; if (ziel) { ziel.dispose(); ziel = null; uniforms.uSpiegel.value = null; } },
+    info: () => ({ groesse, an: uniforms.uSpiegelAn.value, ziel: !!ziel, durchgaenge }),
+    probe: (an) => { uniforms.uSpiegelProbe.value = an ? 1 : 0; },
+  };
+}

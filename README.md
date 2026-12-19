@@ -137,6 +137,8 @@ Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genau
 spiel/            das Spiel (statisch: index.html + ES-Module, keine Bauschritte)
   js/kern.js      Spielkern: Welt, Stadt, Drachen, KI, Kampf, Tornado, Katapult, Ei, Runden – ohne Darstellung
   js/main.js      Darstellung, Kamera, Steuerung, HUD, Ton; Einzelspieler rechnet den Kern im Browser
+  js/ton.js       Geräusche, vollständig im Browser erzeugt (Web Audio, keine Tondateien); liest nur den Spielzustand
+  js/landschaft.js  reine Zierde: Ufer-Textur, Schilf, Spiegelung im See (nichts davon wirkt aufs Spiel)
   js/netz.js      Mehrspieler-Client: Verbindung, Zustand übernehmen, Interpolation (~100 ms)
   js/strahl-werte.js  gemeinsame Werte beider Strahlen
   js/komfort.js   Radar, Vollbild, Bildschirm wach halten, Fehleranzeige

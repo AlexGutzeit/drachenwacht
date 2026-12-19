@@ -46,6 +46,7 @@ export function installiereSpielTest(spiel) {
     zielpunkt: () => spiel.zielpunkt(),
     spielerId: () => spiel.spielerId(),
     kampfFeedback: () => spiel.kampfFeedback(),
+    ton: () => spiel.tonMessung(),   // Prüfung der Geräusche: ausgelöste Einzelgeräusche, Pegel, Schleifen
     melde: (text) => spiel.meldeTest(text),   // Abschuss-Meldung anzeigen (Prüfung der Lage im Hochformat)
     kampfHudJetzt: () => spiel.kampfHudJetzt(),
     // Etappe 3b – KI-Drachen:
