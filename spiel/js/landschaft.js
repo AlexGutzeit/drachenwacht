@@ -241,6 +241,78 @@ export function erzeugeUferzier(szene, hohen, hv) {
   return { gruppe, anzahl: { halme: nH, kolben: nK, steine: nS, uferpunkte: ufer.length } };
 }
 
+/** Bergwald (Claude 20.12.2026, Alex: „unten hohen Baumbewuchs, den lässt du auf bestimmter Höhe weniger werden“):
+ *  einfache Fichten an den Hängen des Bergkranzes und im nahen Umland, dicht im unteren Hang, nach oben lichter bis zur
+ *  Baumgrenze. NUR ZEICHNUNG – keine Kollision, keine Zufallszahlen des Spiels; die Bäume des Tals (vegetation.js) mit
+ *  ihrer Kollision bleiben, wie sie sind. In Kreisausschnitte geteilt, damit nur gezeichnet wird, was im Bild ist.
+ *  dichte(x, z, h, steil) → 0..1 kommt aus welt.js (dieselbe Funktion färbt den Waldboden). */
+export function erzeugeBergwald(szene, hv, dichte, { innen = 400, aussen = 1150, raster = 8, weltRadius = 650 } = {}) {
+  const gruppe = new THREE.Group(); gruppe.name = "bergwald";
+  // Fichte: kurzer Stamm + drei gestufte Kegel, Fuß im Ursprung, 1 m hoch; unten dunkler, Spitze heller (Eckpunktfarben)
+  const teile = [[0.07, 0.07, 0.0, 0.22, 5, [0.20, 0.13, 0.08], [0.20, 0.13, 0.08]], [0.0, 0.30, 0.14, 0.52, 7, [0.060, 0.115, 0.050], [0.090, 0.165, 0.065]],
+    [0.0, 0.23, 0.40, 0.78, 7, [0.066, 0.125, 0.052], [0.105, 0.185, 0.070]], [0.0, 0.15, 0.66, 1.0, 6, [0.075, 0.140, 0.055], [0.125, 0.210, 0.080]]];
+  const pos = [], nor = [], far = [];
+  for (const [rOben, rUnten, y0, y1, n, fUnten, fOben] of teile) {
+    for (let i = 0; i < n; i++) {
+      const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2, am = (a0 + a1) / 2;
+      const ecken = [[Math.cos(a0) * rUnten, y0, Math.sin(a0) * rUnten, fUnten, a0], [Math.cos(a1) * rUnten, y0, Math.sin(a1) * rUnten, fUnten, a1],
+        [Math.cos(am) * rOben, y1, Math.sin(am) * rOben, fOben, am]];
+      const neig = (rUnten - rOben) / (y1 - y0);
+      for (const k of [0, 2, 1]) { const e = ecken[k]; pos.push(e[0], e[1], e[2]); far.push(...e[3]); const l = Math.hypot(1, neig); nor.push(Math.cos(e[4]) / l, neig / l, Math.sin(e[4]) / l); }
+      if (rOben > 0) {     // Stamm: zweites Dreieck je Seite
+        const o0 = [Math.cos(a0) * rOben, y1, Math.sin(a0) * rOben], o1 = [Math.cos(a1) * rOben, y1, Math.sin(a1) * rOben];
+        for (const [e, w] of [[ecken[0], a0], [o0, a0], [o1, a1], [ecken[0], a0], [o1, a1], [ecken[1], a1]]) { pos.push(e[0], e[1], e[2]); far.push(...fUnten); nor.push(Math.cos(w), 0, Math.sin(w)); }
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(far, 3));
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // Standorte: versetztes Raster, eigener Hash (jede Welt gleich bepflanzt, solange das Gelände gleich ist)
+  const hash = (ix, iz, k) => { let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(k, 2246822519)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const SEKTOREN = 16, listen = Array.from({ length: SEKTOREN }, () => []);
+  const n = Math.ceil(aussen / raster);
+  for (let ix = -n; ix <= n; ix++) for (let iz = -n; iz <= n; iz++) {
+    const x = (ix + hash(ix, iz, 1) * 0.9) * raster, z = (iz + hash(ix, iz, 2) * 0.9) * raster, r = Math.hypot(x, z);
+    if (r < innen || r > aussen) continue;
+    const h = hv(x, z);
+    if (h < 36 || h > 185) continue;
+    const steil = Math.hypot(hv(x + 5, z) - h, hv(x, z + 5) - h) / 5;
+    let d = dichte(x, z, h, steil);
+    const fern = Math.min(1, Math.max(0, (r - 820) / (aussen - 820)));       // weit draußen weniger, dafür größere Bäume
+    d *= (1 - 0.55 * fern) * (1 - Math.min(1, Math.max(0, (r - (aussen - 120)) / 120)));
+    if (hash(ix, iz, 3) > d) continue;
+    const hoch = (10 + hash(ix, iz, 4) * 8) * (1 - 0.4 * Math.min(1, Math.max(0, (h - 105) / 80))) * (1 + 0.5 * fern);
+    let s = Math.floor((Math.atan2(z, x) / (Math.PI * 2) + 0.5) * SEKTOREN); if (s >= SEKTOREN) s = SEKTOREN - 1;
+    listen[s].push({ x, y: h - 0.6, z, hoch, breit: hoch * (0.85 + hash(ix, iz, 5) * 0.4), dreh: hash(ix, iz, 6) * 6.28, ton: hash(ix, iz, 7), reihe: hash(ix, iz, 8) });
+  }
+  const netze = [], m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), auf = new THREE.Vector3(0, 1, 0), farbe = new THREE.Color();
+  let anzahl = 0;
+  for (const liste of listen) {
+    if (!liste.length) continue;
+    liste.sort((a, b) => a.reihe - b.reihe);            // zufällige Reihenfolge: ein Anteil davon ist gleichmäßig ausgedünnt
+    const im = new THREE.InstancedMesh(geo, mat, liste.length);
+    liste.forEach((b, i) => {
+      m4.compose(new THREE.Vector3(b.x, b.y, b.z), q.setFromAxisAngle(auf, b.dreh), new THREE.Vector3(b.breit, b.hoch, b.breit));
+      im.setMatrixAt(i, m4);
+      im.setColorAt(i, farbe.setRGB(0.82 + b.ton * 0.4, 0.86 + b.ton * 0.3, 0.8 + b.ton * 0.35));
+    });
+    im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    im.userData.voll = liste.length;
+    gruppe.add(im); netze.push(im); anzahl += liste.length;
+  }
+  szene.add(gruppe);
+  return {
+    gruppe, anzahl, dreieckeJeBaum: pos.length / 9,
+    /** Anteil der gezeichneten Bäume (Grafikstufe) */
+    setzeAnteil(f) { for (const im of netze) im.count = Math.round(im.userData.voll * Math.max(0, Math.min(1, f))); },
+    info: () => ({ anzahl, gezeichnet: netze.reduce((s, im) => s + im.count, 0), sektoren: netze.length, dreieckeJeBaum: pos.length / 9 }),
+  };
+}
+
 /** Spiegelung der Landschaft im See: zweite, an der Wasserfläche gespiegelte Kamera zeichnet in eine Textur.
  *  Kostet einen zweiten Durchgang – deshalb nur ab hoher Grafikstufe, nur nahe am See und nur, wenn er im Bild ist.
  *  Der Himmel wird dabei NICHT mitgezeichnet (das Wasser rechnet ihn selbst), unbedeckte Stellen bleiben durchsichtig.
