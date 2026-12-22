@@ -15,7 +15,7 @@ import { strahlTempo, strahlStreuung, strahlAbkuehlen, STRAHL_LEBEN_MIN, STRAHL_
   STRAHL_SCHWERKRAFT, STRAHL_KERN_WIRKUNG, STRAHL_RAND_WIRKUNG, STRAHL_AUSGLEICH } from "./strahl-werte.js";
 
 const WASSER_VERBRAUCH = 0.12;   // Tank je Sekunde voller Strahl
-const GLUT_VERBRAUCH = 0.15;
+const GLUT_VERBRAUCH = WASSER_VERBRAUCH;   // Alex 22.12.: „Die Basiswerte sollten doch gleich sein“ (vorher 0,15)
 // Etappe 4: Tank und Glut füllen sich von selbst nur noch LANGSAM
 // (0,03/s, beide gleich – s. Gleichgewichtstabelle in PLAN.md/NOTIZEN).
 // Das schnelle Füllen liegt jetzt in quellen.js (See/Lavaspalte/Brunnen/

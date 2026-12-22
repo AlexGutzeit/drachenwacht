@@ -39,7 +39,16 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
     "KeyQ", "KeyE", "KeyR", "KeyT", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
 
+  // Claude 22.12.: In Textfeldern (Name, Raumname, Chat) gehören die Tasten der Seite – die Leertaste war dort wirkungslos. Ebenso
+  // Leertaste/Pfeile auf Knöpfen und Reglern der Menüs (Klasse „bildschirm“); Knöpfe über dem Spiel zählen nicht dazu.
+  const gehoertDerSeite = (e) => {
+    const z = e.target;
+    if (!z || !z.closest) return false;
+    if (z.closest("input, textarea, select, [contenteditable]")) return e.code !== "Escape";
+    return (e.code === "Space" || e.code.startsWith("Arrow")) && !!z.closest(".bildschirm");
+  };
   window.addEventListener("keydown", (e) => {
+    if (gehoertDerSeite(e)) return;
     if (relevant.has(e.code)) {
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       if ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat) fordereRolle(e.code === "KeyQ" ? -1 : 1);

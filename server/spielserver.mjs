@@ -521,6 +521,15 @@ function rateLimitet(ws) {
   return v.anzahl > NACHR_MAX_PRO_SEK;   // Rest verwerfen (still)
 }
 
+/** Alte Verbindung eines Spielers ablösen, der sich mit seinem Schlüssel neu meldet (Code 4001: der Client holt sie nicht zurück). */
+function loeseAlteVerbindung(s) {
+  const alt = s.ws, v = connectionen.get(alt);
+  if (v) { v.raumId = null; v.spielerId = null; }   // ihr „close“ betrifft den Spieler nicht mehr
+  s.ws = null; s.getrennt = true;
+  try { alt.close(4001, "abgelöst"); } catch {}
+  setTimeout(() => { try { alt.terminate(); } catch {} }, 2000).unref();
+}
+
 /** Offene Anfrage dieses Clients zurücknehmen (Connection stirbt oder Beitritt). */
 function trenneAnfrage(ws, v) {
   if (!v.anfrageId || !v.anfrageRaum) return;
@@ -649,9 +658,12 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       const eintrag = schlüsselMap.get(sc);
       const raum = eintrag ? raeume.get(eintrag.raumId) : null;
       const s = raum && eintrag ? raum.spieler.get(eintrag.spielerId) : null;
-      if (!raum || raum.zustand !== "laeuft" || !raum.worker || !s || !s.getrennt || s.ws) {
+      if (!raum || raum.zustand !== "laeuft" || !raum.worker || !s) {
         return fehler(ws, "Der Wiedererings-Schlüssel ist nicht mehr gültig.");
       }
+      // Claude 22.12.: Den Abriss merkt der Server erst nach bis zu ~45 s (Lebenszeichen). Der geheime Schlüssel beweist, dass es
+      // derselbe Spieler ist – die alte Verbindung wird abgelöst statt der Rückkehrer abgewiesen (er verlor sonst die Runde)
+      if (s.ws) { loeseAlteVerbindung(s); try { raum.worker.postMessage({ t: "abgeschnitten", id: s.id }); } catch {} }
       if (s.botTimer) { clearTimeout(s.botTimer); s.botTimer = null; }
       if (raum.leerTimerRunde) { clearTimeout(raum.leerTimerRunde); raum.leerTimerRunde = null; }
       s.ws = ws; s.getrennt = false;
@@ -668,10 +680,11 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       const e = raumSchluesselMap.get(sc);
       const raum = e ? raeume.get(e.raumId) : null;
       const s = raum ? raum.spieler.get(e.spielerId) : null;
-      if (!raum || !s || raum.zustand !== "wartet" || !s.getrennt || s.ws) {
+      if (!raum || !s || raum.zustand !== "wartet") {
         sende(ws, { t: "raumWeg" });
         return;
       }
+      if (s.ws) loeseAlteVerbindung(s);   // wie bei „wieder“ (22.12.)
       if (s.trennTimer) { clearTimeout(s.trennTimer); s.trennTimer = null; }
       if (raum.leerTimer) { clearTimeout(raum.leerTimer); raum.leerTimer = null; }
       trenneAnfrage(ws, v);

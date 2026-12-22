@@ -370,6 +370,7 @@ document.addEventListener("visibilitychange", () => {
 const netz = erzeugeNetz();
 const interp = erzeugeInterpolation(0.1);
 let netzAktiv = false;
+let netzZwischenrunde = 0;   // Nummer der Ei-Runde, die gerade zu Ende ging (Mehrspieler)
 let netzLos = null;
 let letzteDaten = null;
 let zeitLageSenden = 0;
@@ -494,7 +495,10 @@ function netzEreignis(e) {
       break;
     }
     case "rundenwechsel":
-      oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter });
+      // Claude 22.12.: Der Server schaltet von selbst weiter – die Knöpfe des Einzelspielers wirken hier nicht. Zurück ins Spiel
+      // geht es, sobald ein Zustand der neuen Runde kommt (netzZwischenrunde, siehe beiZustand); vorher blieb „Runde vorbei“ stehen
+      oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter }, e.sekundenBisWeiter);
+      netzZwischenrunde = letzteDaten && letzteDaten.runde ? letzteDaten.runde.rundeNr : 0;
       setzeZustand("zwischen");
       break;
     case "katapultZiel": katapultPlatzHud(); break;
@@ -627,12 +631,16 @@ function netzAbhebenFallsNest() {
 // gültiger Schlüssel vor, sofort `wieder`.
 let wiederTimer = null;
 function stoppeWiederverbindung() {
-  if (wiederTimer) { clearInterval(wiederTimer); wiederTimer = null; }
+  if (wiederTimer) { clearTimeout(wiederTimer); wiederTimer = null; }
 }
 function starteWiederverbindung() {
   stoppeWiederverbindung();
   const start = Date.now();
-  wiederTimer = setInterval(async () => {
+  // Claude 22.12.: ein Versuch nach dem anderen, Pause 1 → 5 s. Vorher brach der feste 2-s-Takt jeden Verbindungsaufbau ab, der
+  // länger dauerte (schwaches Mobilfunknetz) – dort gelang es nie
+  let pauseMs = 1000;
+  const weiter = () => { pauseMs = Math.min(5000, pauseMs * 1.5); wiederTimer = setTimeout(versuch, pauseMs); };
+  const versuch = async () => {
     if (netzAktiv || Date.now() - start > 120000) {
       // erfolgreich wieder drin – oder aufgegeben
       stoppeWiederverbindung();
@@ -645,7 +653,7 @@ function starteWiederverbindung() {
     const w = laeseWieder();   // Schlüssel kann inzwischen verfallen sein (Rundenende)
     try {
       await netz.verbinde(serverUrl());
-      if (w) netz.sende({ t: "wieder", schluessel: w.schluessel });
+      if (w) { netz.sende({ t: "wieder", schluessel: w.schluessel }); pauseMs = 5000; }   // der Antwort Zeit lassen
       else {
         // kein gültiger Schlüssel mehr: zurück ins Menü („Mit Freunden“)
         stoppeWiederverbindung();
@@ -653,13 +661,19 @@ function starteWiederverbindung() {
         mehrspielerMenue.zeige("mehrspieler");
       }
     } catch { /* gleiche Runde weiter versuchen */ }
-  }, 2000);
+    if (wiederTimer) weiter();   // null = inzwischen beendet
+  };
+  wiederTimer = setTimeout(versuch, pauseMs);
 }
 
-function verbindungVerloren() {
+function verbindungVerloren(ereignis) {
   if (!netzAktiv) return;
   netzAktiv = false;
   stoppeWiederverbindung();
+  if (ereignis && ereignis.code === 4001) {   // derselbe Schlüssel wurde in einem anderen Fenster benutzt – nicht zurückholen (Pingpong)
+    oberflaeche.zeigeHinweis("Das Spiel läuft jetzt in einem anderen Fenster weiter.");
+    return;
+  }
   // Etappe 6c: Drache fliegt selbst ins Nest (Server); der Client verbindet
   // neu und übernimmt seinen Drachen an Ort und Stelle.
   oberflaeche.zeigeHinweis("Verbindung unterbrochen – verbinde neu …");
@@ -687,6 +701,7 @@ const mehrspielerMenue = erzeugeMehrspielerMenue({
   beiEreignis: netzEreignis,
   beiZustand: (daten) => {
     letzteDaten = daten;
+    if (zustand === "zwischen" && netzAktiv && daten.runde && daten.runde.laeuft && daten.runde.rundeNr !== netzZwischenrunde) setzeZustand("netz");
     if (kern.istNetz()) {
       interp.neuerZustand(daten.drachen || []);
       kern.uebernehme(daten);

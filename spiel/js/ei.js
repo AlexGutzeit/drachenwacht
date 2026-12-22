@@ -19,7 +19,9 @@ const EI_ABSTAND_KIRCHE = 14;    // m: so weit liegt das Ei von der Marktmitte w
 // Claude 17.12. (Alex: „Ja, messe 8 m zum Wassernest“): Zusätzlich liegt das Ei so viele Meter auf der Linie Nest–Nest zum
 // WASSERnest hin. Gemessen 16./17.12. (KI gegen KI, je 200 Spiele): ohne Verschiebung kam Feuer in rund zwei Dritteln der
 // Runden zuerst ans Ei, Wasser gewann nur 36 %; 7 m → 44 %, 10 m → 56 %, 20 m → 62 %. An den Abschüssen lag es nicht.
-const EI_ZUM_WASSERNEST = 8;
+// Claude 22.12.2026: 8 → 0, das Ei liegt genau in der Mitte. Der Versatz glich früher Schieflagen aus, die von der KI (heilte im
+// Rückzug nicht) und ungleichen Basiswerten kamen; seit beides behoben ist: 50 : 49 (100 Spiele KI gegen KI, 0 m).
+const EI_ZUM_WASSERNEST = 0;
 const FALL_BESCHLEUNIGUNG = 22; // m/s² (etwas schneller als 9,8 – fällt zügig)
 
 export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {

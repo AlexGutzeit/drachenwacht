@@ -504,5 +504,9 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
     const stufen = [0, 0, 0]; for (const d of baumDaten) stufen[d.stufe]++;
     return { baeume: baeume.length, stufen, gezeichnet: alleArten.reduce((s, a) => s + a.n, 0), weite: STUFE_WEITE };
   }
-  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre };
+  /** Nur das Gras einer Fläche weglassen (reine Zeichnung – Bäume und ihre Kollision bleiben). */
+  function sperreBewuchs(fn) { sperren.push(fn); zellCache.clear(); for (const r of RINGE) r.mitte = null; }
+  /** Standorte von Bäumen und Felsen mit Platzbedarf (baeche.js lässt Bach und Lava darum herumfließen). */
+  const hindernisOrte = () => hindernisse.map(o => ({ x: o.x, z: o.z, r: o.art === "baum" ? 5 : Math.max(o.rx, o.rz || o.rx) + 3 }));
+  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte };
 }

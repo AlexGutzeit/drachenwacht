@@ -41,7 +41,7 @@ const setze = (d, x, y, z, kurs = 0) => { d.phase = "flug"; d.lebt = true; d.sch
   pruefe("Tornados begegnen sich: beide verlieren deutlich Kraft (gegenüber einem einzelnen an derselben Stelle)",
     b.zahl === 1 && b.treffSek > 3 && b.kraftW < e.kraftW - 0.3 && b.kraftF < 0.75, JSON.stringify({ begegnung: b, allein: e }));
   pruefe("… dazwischen entsteht ein großes, starkes Dampffeld (Radius ≥ 30 m, Stärke ≥ 0,7)", b.dampfMax >= 0.7 && b.radiusMax >= 30 && e.dampfMax === 0, `Stärke ${b.dampfMax}, Radius ${b.radiusMax} m; allein: ${e.dampfMax}`);
-  pruefe("… der Dampf schadet beiden Drachen daneben (das genaue Verhältnis prüft der Abschnitt „Dampf schadet beiden“)", b.feuerD < 92 && b.wasserD < 97 && b.wasserD >= b.feuerD && e.feuerD >= 99 && e.wasserD >= 97, `Feuerdrache ${b.feuerD}, Wasserdrache ${b.wasserD}; ohne Begegnung: Feuerdrache ${e.feuerD}, Wasserdrache ${e.wasserD}`);
+  pruefe("… der Dampf schadet beiden Drachen daneben (das genaue Verhältnis prüft der Abschnitt „Dampf schadet beiden“)", b.feuerD < 92 && b.wasserD < 92 && Math.abs(b.wasserD - b.feuerD) < 6 && e.feuerD >= 99 && e.wasserD >= 97, `Feuerdrache ${b.feuerD}, Wasserdrache ${b.wasserD}; ohne Begegnung: Feuerdrache ${e.feuerD}, Wasserdrache ${e.wasserD}`);
 }
 
 // ---------------------------------------------------------------- Dampf schadet beiden (ohne Vorratsverlust)
@@ -67,8 +67,8 @@ const setze = (d, x, y, z, kurs = 0) => { d.phase = "flug"; d.lebt = true; d.sch
   const d = lauf(true), o = lauf(false);
   const r = { feuer: +(o.feuer - d.feuer).toFixed(1), wasser: +(o.wasser - d.wasser).toFixed(1), glut: +(o.glut - d.glut).toFixed(3), tank: +(o.tank - d.tank).toFixed(3) };
   const { DAMPF_WASSER_FAKTOR: anteil } = await import("../spiel/js/kampf.js");
-  pruefe(`Dampf schadet beiden: Feuerdrache verliert Gesundheit, Wasserdrache ${anteil}-mal so viel (weniger als Feuer)`,
-    anteil > 0 && anteil < 1 && r.feuer > 15 && Math.abs(r.wasser / r.feuer - anteil) < 0.06, "Verlust gegenüber ohne Dampf: " + JSON.stringify(r));
+  pruefe(`Dampf schadet beiden: Feuerdrache verliert Gesundheit, Wasserdrache ${anteil}-mal so viel (seit 22.12. gleich viel – Alex: Basiswerte beider Seiten gleich)`,
+    anteil === 1 && r.feuer > 15 && Math.abs(r.wasser / r.feuer - anteil) < 0.06, "Verlust gegenüber ohne Dampf: " + JSON.stringify(r));
   // Alex 15.12.: Der Dampf kostet keinen Vorrat mehr – weder Glut noch Wasser
   pruefe("Dampf kostet keinen Vorrat: Glut und Wasser bleiben im Dampf genau wie ohne Dampf",
     Math.abs(r.glut) < 0.001 && Math.abs(r.tank) < 0.001, `Unterschied Glut ${r.glut}, Wasser ${r.tank}`);

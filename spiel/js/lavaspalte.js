@@ -184,6 +184,29 @@ export function baueLavaspalte({ hohen, x, z, winkel, laenge = 30, breite = 6 })
 // Seitenrisse + kleine Lavatümpel auf versengtem Boden, etwa 120 × 80 m. Heil-/Tankbereich legt quellen.js als Ellipse
 // darüber (HALBACHSEN). Alle Teile in Feldkoordinaten (lokal X = Längsachse des Feldes).
 export const LAVAFELD_HALBACHSEN = { laengs: 60, quer: 40 };
+// Risse in Feldkoordinaten: [lx, lz, Drehung gegen die Längsachse, Länge, Breite]
+const LAVAFELD_RISSE = [
+  [0, 0, 0, 62, 7.5],                             // Hauptriss
+  [-12, 11, 0.5, 30, 4.5],                        // Seitenrisse, unregelmäßig abzweigend
+  [19, -10, 1.05, 24, 4],
+  [33, 7, -0.3, 22, 3.5],
+  [-37, -7, -0.95, 18, 3.5],
+  [6, 24, 0.15, 10, 6],                           // kleine Tümpel (kurz und breit)
+  [-22, -24, -0.3, 9, 5.5],
+  [40, -22, 0.4, 8, 5],
+];
+/** Spitzen der längeren Risse in Weltkoordinaten, mit der Richtung, in die der Riss dort ausläuft (für baeche.js:
+ *  an einer Rissspitze quillt die Lava aus dem Feld und läuft talwärts). Reine Rechnung, legt nichts an. */
+export function lavafeldRissSpitzen({ x, z, winkel }) {
+  const aus = [];
+  for (const [lx, lz, w, laenge] of LAVAFELD_RISSE) {
+    if (laenge < 16) continue;
+    const c = Math.cos(winkel), s = Math.sin(winkel), mx = x + lx * c + lz * s, mz = z - lx * s + lz * c;
+    const rx = Math.cos(winkel + w), rz = -Math.sin(winkel + w);      // lokale X-Achse einer um (winkel + w) gedrehten Gruppe
+    for (const seite of [-1, 1]) aus.push({ x: mx + rx * seite * laenge / 2, z: mz + rz * seite * laenge / 2, rx: rx * seite, rz: rz * seite });
+  }
+  return aus;
+}
 
 export function baueLavafeld({ hohen, x, z, winkel }) {
   const gruppe = new THREE.Group();
@@ -196,14 +219,7 @@ export function baueLavafeld({ hohen, x, z, winkel }) {
     const r = baueLavaspalte({ hohen, x: p.x, z: p.z, winkel: winkel + w, laenge, breite });
     teile.push(r); gruppe.add(r.gruppe);
   };
-  riss(0, 0, 0, 62, 7.5);                         // Hauptriss
-  riss(-12, 11, 0.5, 30, 4.5);                    // Seitenrisse, unregelmäßig abzweigend
-  riss(19, -10, 1.05, 24, 4);
-  riss(33, 7, -0.3, 22, 3.5);
-  riss(-37, -7, -0.95, 18, 3.5);
-  riss(6, 24, 0.15, 10, 6);                       // kleine Tümpel (kurz und breit)
-  riss(-22, -24, -0.3, 9, 5.5);
-  riss(40, -22, 0.4, 8, 5);
+  for (const r of LAVAFELD_RISSE) riss(...r);
 
   // versengter Boden: dunkle, zur Mitte hin dichtere Fläche mit ausgefranstem Rand (folgt dem Gelände)
   {

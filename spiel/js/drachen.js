@@ -291,7 +291,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
   }
 
   /** Abheben vom Platz (Nest oder Katapult-Parkposition). */
-  function abhebenHier(d, zeit) {
+  function abhebenHier(d, zeit = jetzt) {   // ohne Zeit (katapult.js reset) wurde schutzBis zu NaN: nie mehr Heilung (22.12.)
     if (d.phase !== "geparkt") return false;
     const pos = d.gruppe.position;
     d.flug.setze({

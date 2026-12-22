@@ -547,8 +547,10 @@ export function erzeugeOberflaeche() {
   }
 
   /** Kurzer Zwischenbildschirm mit dem Rundenstand (Ei-Match). */
-  function zeigeRundenende(details) {
+  /** weiterIn: Sekunden bis zur nächsten Runde (nur Mehrspieler – der Server schaltet selbst weiter, Knöpfe ausblenden). */
+  function zeigeRundenende(details, weiterIn = null) {
     if (!el.eiZwischen) return;
+    if (el.eiWeiterKnopf) el.eiWeiterKnopf.parentElement.hidden = weiterIn !== null;
     const ei = details.ei;
     if (el.eiZwischenTitel) {
       el.eiZwischenTitel.textContent = ei && ei.letzteRunde

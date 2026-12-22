@@ -117,7 +117,7 @@ async function start() {
     if (["kameraZuruecksetzen", "schubZurueck", "puffer", "hauptmenue"].includes(e.typ)) return;
     if (e.typ === "rundenwechsel") {
       weiterRundeZeitpunkt = (kern.zeit ? kern.zeit() : 0) + EI_WEITER;
-      sende({ t: "ereignis", e: { typ: "rundenwechsel", sekundenBisWeiter: EI_WEITER } });
+      sende({ t: "ereignis", e: { typ: "rundenwechsel", sekundenBisWeiter: EI_WEITER, d: e.d } });   // d = Rundenstand für den Zwischenbildschirm (22.12.)
       return;
     }
     sende({ t: "ereignis", e });

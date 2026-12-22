@@ -21,9 +21,18 @@ function polarHöhle(winkelGrad, radius) {
   const th = winkelGrad * Math.PI / 180;
   return { x: Math.cos(th) * radius, z: Math.sin(th) * radius, winkel: winkelGrad, rad: th };
 }
+// Claude 20.12.2026 (Alex: „Drachennester oben im Gebirge, nicht in einem vorgesetzten Steinhügel … gleichmäßig
+// hochziehen, so dass der Abstand zu Stadt und Ei gleichmäßig bleibt“, und: „Gebirge näher herziehen, nur ~20 % weiter“):
+// Die Höhlen liegen jetzt 508 m von der Stadtmitte (vorher 424 m) auf einem Felsabsatz 48 m über dem Tal, an der Nase
+// eines breiten Bergsporns, der vom Kamm ins Tal vorgezogen ist. Beide Seiten sind gleich gebaut.
+export const HÖHLEN_RADIUS = 508;        // Entfernung Höhlenmaul – Stadtmitte
+export const HÖHLEN_RADIUS_ALT = 424;    // früherer Ort im Tal (dort bleibt das Katapult)
+export const HÖHLEN_SIMS = 48;           // Höhe des Felsabsatzes über Null (Tal ~5 m)
+export const PASS_STEIGUNG = 0.21;         // Rücken hinter der Wand: 84 m an der Wandoberkante → 111 m am Pass (Weltrand)
+export const RINNE_SEITE = -29;            // die Rinne erreicht die Wandoberkante 29 m links vom Maul (dort stürzt es herab)
 export const HÖHLEN_ORTE = {
-  wasser: polarHöhle(105, 424),   // Blick der Höhle zum Talzentrum
-  feuer: polarHöhle(285, 424),
+  wasser: polarHöhle(105, HÖHLEN_RADIUS),   // Blick der Höhle zum Talzentrum
+  feuer: polarHöhle(285, HÖHLEN_RADIUS),
 };
 const HÖHLEN_LISTE = Object.values(HÖHLEN_ORTE);
 
@@ -94,33 +103,42 @@ export function erzeugeHohenfunktion(zufall) {
         if (r > WELT_RADIUS) h -= Math.min(60, (r - WELT_RADIUS) * 0.5);
       }
     }
-    // Felsmassiv-Ausläufer der Höhlen (Etappe 3a-Nachbesserung): steiler
-    // Ausläufer aus dem Bergkranz ins Tal; die Höhlen sitzen an seiner
-    // Talseite. Vor dem Maul wird eine ebene Standfläche geformt
-    // (Nest-Felsvorsprung, Wasserfall-Becken, Landefläche).
+    // Bergsporn der Höhlen (Claude 20.12.): Vom Kamm zieht ein breiter Rücken ins Tal vor. An seiner Nase liegt der
+    // Felsabsatz (Sims) mit Höhlenmaul und Nestern, davor fällt eine Wand zum Tal ab, dahinter steigt die Wand mit dem
+    // Maul an und läuft als Rücken zum Bergkranz hinauf. d = Abstand vom Maul entlang der Achse (positiv = bergwärts).
     for (const ho of HÖHLEN_LISTE) {
       const sRad = x * Math.cos(ho.rad) + z * Math.sin(ho.rad);  // radial
-      if (sRad < 385 || sRad > 655) continue;
+      const d = sRad - HÖHLEN_RADIUS;
+      if (d < -95 || sRad > 720) continue;
       const l = -x * Math.sin(ho.rad) + z * Math.cos(ho.rad);    // seitlich
-      const wl = Math.exp(-(l * l) / 7200);            // sigma ~60 m (breiter Rücken statt Zipfel)
-      const ein = THREE.MathUtils.smoothstep(sRad, 432, 470);   // steile Wand
-      const aus = 1 - THREE.MathUtils.smoothstep(sRad, 548, 630);
-      const masse = wl * ein * aus;
-      // Ruckel brechen die glatte Kegelform (sonst wirkt es wie ein Hügel):
-      // stark, in Wellenlänge ~100–200 m (terrainMesh hat 7,5 m/Quad)
-      const ruck = THREE.MathUtils.clamp(0.78 + 0.55 * wdr(x * 2.1, z * 2.1, 6.1), 0.35, 1.38);
-      h += 72 * masse * ruck;
-      // feines Gekröse gegen die glatte Flucht
-      h += 10 * Math.sin(x * 0.16 + ho.winkel * 3) * Math.sin(z * 0.13 - ho.winkel) * masse;
-      // Standfläche vor UND hinter dem Maul planer formen (bis 448,
-      // sonst ragt das Gelände durch den dunklen Innenraum)
-      const ws = THREE.MathUtils.smoothstep(sRad, 392, 399) *
-        (1 - THREE.MathUtils.smoothstep(sRad, 428, 448));
-      h += (5.5 - h) * ws * wl;
-      // Höhleninneres frei halten: in der Mulde hinter dem Maul liegt der Boden auf Sohlenhöhe
-      const innen = (1 - THREE.MathUtils.smoothstep(Math.abs(l), 12, 16)) *
-        THREE.MathUtils.smoothstep(sRad, 418, 422) * (1 - THREE.MathUtils.smoothstep(sRad, 444, 450));
-      h += (5.3 - h) * innen;
+      const al = Math.abs(l);
+      if (al > 360) continue;
+      // Kammlinie des Sporns
+      // (hinter dem Sims eine steile Felswand – 36 m auf 13 m –, in ihr sitzt das Höhlenmaul; Alex 20.12.: „Integrier die
+      // Höhle in den Felsen ohne diese Steine außenherum“)
+      const kammH = d < -54 ? HÖHLEN_SIMS * THREE.MathUtils.smoothstep(d, -84, -54)
+        : d < 0 ? HÖHLEN_SIMS
+        : d < 13 ? HÖHLEN_SIMS + 36 * d / 13
+        : HÖHLEN_SIMS + 36 + (d - 13) * PASS_STEIGUNG;
+      const sigma = 82 + Math.max(0, d) * 0.45;                  // zum Berg hin breiter
+      const wl = Math.exp(-(l * l) / (2 * sigma * sigma));
+      // Ruckel und feines Gekröse brechen Wand und Rücken (nicht den Absatz)
+      const rau = THREE.MathUtils.smoothstep(d, 14, 44);
+      const ruck = 1 + (THREE.MathUtils.clamp(0.78 + 0.55 * wdr(x * 2.1, z * 2.1, 6.1), 0.35, 1.38) - 1) * 0.45 * rau;
+      const sporn = 5 + (kammH * ruck - 5) * wl + 8 * Math.sin(x * 0.16 + ho.winkel * 3) * Math.sin(z * 0.13 - ho.winkel) * rau * wl;
+      if (sporn > h) h = sporn;
+      // Claude 20.12. (Alex: Gletscher hinter der Wasserhöhle, Vulkan hinter der Feuerhöhle – das Wasser bzw. die Lava
+      // soll von dort herabkommen): Hinter der Wand steigt der Rücken gleichmäßig zu einem PASS im Bergkamm an (111 m am
+      // Weltrand); beiderseits bleibt der Kamm, wie er ist. Über den Pass und durch eine RINNE im Rücken laufen
+      // Schmelzwasser bzw. Lava zur Oberkante der Wand (dort 29 m links vom Maul) und stürzen herab. Beide Seiten gleich.
+      const pass = Math.exp(-(l * l) / (2 * 58 * 58)) * THREE.MathUtils.smoothstep(d, 13, 70);
+      if (pass > 0.001) h += (HÖHLEN_SIMS + 36 + (d - 13) * PASS_STEIGUNG - h) * pass;
+      const lr = l - RINNE_SEITE * (1 - THREE.MathUtils.smoothstep(d, 13, 110));
+      h -= (1.5 + 3 * THREE.MathUtils.smoothstep(d, 14, 40)) * Math.exp(-(lr * lr) / 98) * THREE.MathUtils.smoothstep(d, 12, 34);
+      // Sims vor dem Maul plan formen (Nester, Landefläche) – bis an den Fuß der Wand
+      const ws = THREE.MathUtils.smoothstep(d, -57, -50) * (1 - THREE.MathUtils.smoothstep(d, -2.5, 0));
+      const wf = 1 - THREE.MathUtils.smoothstep(al, 40, 64);
+      h += (HÖHLEN_SIMS + 0.5 - h) * ws * wf;
     }
     // Seemulde weich ausschneiden
     const dSee = Math.hypot(x - see.x, z - see.z);
@@ -140,15 +158,15 @@ export function erzeugeHohenfunktion(zufall) {
   // Untergrund für Kollision: Geländehöhe, aber über dem See der Seegrund.
   function grund(x, z) { return Math.max(hill(x, z), -see.tiefe - 4); }
 
-  // Einfluss des Höhlen-Felsmassivs (0..1) – für die Felsfärbung
+  // Einfluss des Höhlenfelsens (0..1) – für die Felsfärbung: Wand unter dem Sims, Sims, Portalwand
   function masse(x, z) {
     for (const ho of HÖHLEN_LISTE) {
-      const sRad = x * Math.cos(ho.rad) + z * Math.sin(ho.rad);
-      if (sRad < 385 || sRad > 655) continue;
+      const d = x * Math.cos(ho.rad) + z * Math.sin(ho.rad) - HÖHLEN_RADIUS;
+      if (d < -95 || d > 150) continue;
       const l = -x * Math.sin(ho.rad) + z * Math.cos(ho.rad);
-      return Math.exp(-(l * l) / 7200) *
-        THREE.MathUtils.smoothstep(sRad, 432, 470) *
-        (1 - THREE.MathUtils.smoothstep(sRad, 548, 630));
+      return Math.exp(-(l * l) / 6700) *
+        THREE.MathUtils.smoothstep(d, -90, -62) *
+        (1 - THREE.MathUtils.smoothstep(d, 60, 140));
     }
     return 0;
   }
@@ -192,21 +210,6 @@ export function erzeugeHohenfunktion(zufall) {
     // Claude 19.12. (Alex: „als ob außenherum ein komplettes Gebirge wäre – eine Zivilisation mitten im Gebirge“):
     // jenseits des Weltrands (dorthin kommt kein Drache) geht das gezeichnete Gelände in das Umland-Gebirge über,
     // statt hinter dem Bergkranz wieder abzufallen
-    // Claude 19.12. (Alex: „Integriere den Felsen besser in die Landschaft“): Hinter dem Höhlenmaul ist der Ausläufer
-    // gespielt ein glatter, buckliger Hügel mit Senken bis zum Bergkranz. Gezeichnet wird daraus ein durchgehender,
-    // schroffer Felsrücken, der vom Portal zum Bergkranz ansteigt: Senken werden um höchstens 16 m aufgefüllt, dazu
-    // Zacken von ±4,5 m. Vor dem Maul (Nester, Landeplatz) bleibt alles, wie es gespielt wird.
-    for (const ho of HÖHLEN_LISTE) {
-      const sRad = x * Math.cos(ho.rad) + z * Math.sin(ho.rad);
-      if (sRad < 455 || sRad > 660) continue;
-      const l = -x * Math.sin(ho.rad) + z * Math.cos(ho.rad);
-      if (Math.abs(l) > 200) continue;
-      const ein = THREE.MathUtils.smoothstep(sRad, 455, 485), breit = Math.exp(-(l * l) / (2 * 78 * 78));
-      const ruecken = (56 + (sRad - 470) * 0.4) * breit;
-      const fuell = THREE.MathUtils.clamp(ruecken - (h + d), 0, 16);
-      const zacken = (kamm(oRausch(x / 26 + 7, z / 26 + 3)) - 0.5) * 9 * breit;
-      d += (fuell + zacken) * ein;
-    }
     const r = Math.hypot(x, z);
     if (r > WELT_RADIUS) {
       // Hinter dem Grat fällt hill() mit einem Knick ab – das Raster zeichnete diese Messerkante als Sägezahn. Gezeichnet
@@ -215,7 +218,10 @@ export function erzeugeHohenfunktion(zufall) {
       const steigung = Math.max(0, (hK - hill(ux * (WELT_RADIUS - 4), uz * (WELT_RADIUS - 4))) / 4), L = 24;
       const kuppe = hK + d + steigung * L * (1 - Math.exp(-(r - WELT_RADIUS) / L));
       const w = THREE.MathUtils.smoothstep(r, WELT_RADIUS, 790);
-      d = kuppe + (Math.max(umland(x, z), kuppe) - kuppe) * w - h;
+      let ziel = kuppe + (Math.max(umland(x, z), kuppe) - kuppe) * w;
+      const becken = gletschersee(x, z, ziel);
+      if (becken !== null) ziel = becken;
+      d = ziel - h;
     }
     return d;
   }
@@ -227,13 +233,62 @@ export function erzeugeHohenfunktion(zufall) {
     // hoch 2,6: breite Täler, steile, spitze Gipfel (statt runder Kuppen)
     const u = 55 + Math.pow(k, 2.6) * (430 + 420 * weit) + 40 * weit;
     const g = gletscher(x, z);
-    return g ? u + (g.h(u) - u) * g.w : u;
+    if (g) return u + (g.h(u) - u) * g.w;
+    const v = vulkan(x, z);
+    return v ? u + (v.h - u) * v.w : u;
   }
-  /** Gletscher im Umland hinter dem See (Claude 20.12., Alex: „ein Gletscher mit Gletscherzunge im Hintergrund“) – nur
-   *  Zeichnung, weit außerhalb des Spielfelds. Die Zunge fließt von einem Firnfeld (2000 m von der Mitte, ~670 m hoch)
-   *  in einem Trogtal bis 820 m heran und endet auf einer Felsstufe über dem Bergkranz (vom Tal aus zu sehen). Ergebnis: eis (0..1), quer (−1..1 über die Zungenbreite),
+  // Gletschersee (nur Zeichnung): gleich hinter dem Pass der Wasserhöhle, Spiegel 1,5 m über der Passschwelle
+  const PASS_HOEHE = HÖHLEN_SIMS + 36 + (WELT_RADIUS - HÖHLEN_RADIUS - 13) * PASS_STEIGUNG;
+  const polar = (ort, sRad, l) => ({ x: Math.cos(ort.rad) * sRad - Math.sin(ort.rad) * l, z: Math.sin(ort.rad) * sRad + Math.cos(ort.rad) * l });
+  const SEE = { ...polar(HÖHLEN_ORTE.wasser, 700, 0), y: PASS_HOEHE + 1.5, r: 40 };
+  /** Gezeichnete Höhe im Bereich des Gletschersees (Becken, Ufer) oder null. */
+  function gletschersee(x, z, sonst) {
+    // unregelmäßiges Ufer: der Abstand zur Seemitte wird je Richtung gestaucht oder gestreckt
+    const sw = Math.atan2(z - SEE.z, x - SEE.x);
+    const rho = Math.hypot(x - SEE.x, z - SEE.z) / (1 + 0.15 * Math.sin(sw * 3 + 1.1) + 0.09 * Math.sin(sw * 5 + 2.3) + 0.05 * Math.sin(sw * 9 + 0.4));
+    if (rho > 95) return null;
+    const becken = SEE.y - 4.5 + 5.5 * THREE.MathUtils.smoothstep(rho, SEE.r - 12, SEE.r + 4);      // Grund 4,5 m unter dem Spiegel, Ufer 1 m darüber
+    // Alex 20.12.: „Gletscherzunge muss in den See“ – auf der Gletscherseite steigt das Eis gleich am Ufer als
+    // Abbruchkante auf (dort kalbt der Gletscher), ringsum läuft das Becken sanft ins Gelände aus
+    const eisSeite = (() => { const g = gletscher(x, z); return g ? Math.min(1, g.eis * g.w * 1.4) : 0; })();
+    let ziel = becken + (Math.max(sonst, becken) - becken) * THREE.MathUtils.smoothstep(rho, SEE.r + 6 - 12 * eisSeite, 95 - 58 * eisSeite);
+    // Abfluss: eine Kerbe im Ufer zum Pass hin, knapp unter dem Seespiegel und zum Pass leicht fallend – dort läuft
+    // der See über (sonst stünde das Ufer als Damm davor)
+    const o = HÖHLEN_ORTE.wasser, sRad = x * Math.cos(o.rad) + z * Math.sin(o.rad), l = -x * Math.sin(o.rad) + z * Math.cos(o.rad);
+    if (sRad < 700 && Math.abs(l) < 24) {
+      const kerbe = SEE.y - 0.7 - (700 - sRad) * 0.03;
+      ziel = Math.min(ziel, kerbe + (ziel - kerbe) * THREE.MathUtils.smoothstep(Math.abs(l), 5, 24));
+    }
+    return ziel;
+  }
+  // Vulkan (nur Zeichnung) hinter der Feuerhöhle: Kegel 1180 m von der Mitte, 640 m hoch, sein Fuß reicht bis zum Pass.
+  // Krater mit Lavasee; eine Kerbe im Rand zeigt zur Höhle – dort läuft die Lava aus und den Kegel hinab zum Pass.
+  const VULKAN = { ...polar(HÖHLEN_ORTE.feuer, 1180, 0), y: 640, fuss: 530, krater: 86, tiefe: 58, kerbe: 22 };   // (grob genug für das 25-m-Umland-Netz)
+  function vulkan(x, z) {
+    const dx = x - VULKAN.x, dz = z - VULKAN.z, rho = Math.hypot(dx, dz);
+    if (rho > 640) return null;
+    const w = 1 - THREE.MathUtils.smoothstep(rho, 450, 640);
+    // Winkel zur Höhle hin (0 = Richtung Talmitte)
+    let wk = Math.atan2(dz, dx) - Math.atan2(-VULKAN.z, -VULKAN.x); wk = Math.atan2(Math.sin(wk), Math.cos(wk));
+    const kerbe = Math.exp(-(wk * wk) / (2 * 0.30 * 0.30));
+    // Kegel: vom Kraterrand (640 m) hinab zum Fuß am Pass, oben steiler
+    let h = PASS_HOEHE + (VULKAN.y - PASS_HOEHE) * Math.pow(1 - THREE.MathUtils.clamp((rho - VULKAN.krater) / (VULKAN.fuss - VULKAN.krater), 0, 1), 1.45);
+    // Rippen und Rinnen den Kegel hinab (nicht in der Lavabahn)
+    h += (44 * (kamm(oRausch(wk * 5.5 + 3.1, rho / 300)) - 0.5) + 16 * (kamm(oRausch(wk * 13.0 + 8.0, rho / 120)) - 0.5)) * Math.min(1, rho / 170) * (1 - Math.min(1, rho / VULKAN.fuss) * 0.3) * (1 - kerbe * 0.85);
+    // Kerbe im Rand (zur Höhle hin): dort liegt der Rand tiefer und die Flanke darunter ist eingemuldet
+    h -= VULKAN.kerbe * kerbe * (1 - THREE.MathUtils.smoothstep(rho, VULKAN.krater, VULKAN.krater * 2.6));
+    if (rho < VULKAN.krater) {
+      const rand = VULKAN.y - VULKAN.kerbe * kerbe;
+      h = rand - VULKAN.tiefe * Math.pow(Math.max(0, 1 - (rho / VULKAN.krater) * (rho / VULKAN.krater)), 0.7);
+    }
+    return { h, w, asche: w * (0.55 + 0.45 * (1 - Math.min(1, rho / VULKAN.fuss))), kerbe };
+  }
+  /** Gletscher im Umland HINTER DER WASSERHÖHLE (Claude 20.12., Alex: „ein Gletscher mit Gletscherzunge“ und später:
+   *  „hinter der Wasserhöhle, wo aus dem Gletschersee das Wasser in den Bachlauf geht“) – nur Zeichnung, außerhalb des
+   *  Spielfelds. Die Zunge fließt von einem Firnfeld (1900 m von der Mitte) herab und kalbt gut 700 m von der Mitte in den
+   *  Gletschersee, der gleich hinter dem Pass liegt. Ergebnis: eis (0..1), quer (−1..1 über die Zungenbreite),
    *  h(u) = gezeichnete Höhe aus der Umland-Höhe u, w = Gewicht. */
-  const GL = { winkel: 2.6, r0: 820, r1: 2000 };
+  const GL = { winkel: HÖHLEN_ORTE.wasser.rad, r0: 708, r1: 1900 };
   function gletscher(x, z) {
     const r = Math.hypot(x, z);
     if (r < 640 || r > GL.r1 + 330) return null;
@@ -243,13 +298,13 @@ export function erzeugeHohenfunktion(zufall) {
     const quer = dw * r, halb = 95 + 330 * Math.pow(sc, 1.5), rand = 330 + 480 * sc;  // halbe Breite, Breite der Talflanken
     const aq = Math.abs(quer);
     if (aq > halb + rand) return null;
-    const w = THREE.MathUtils.smoothstep(s, -0.12, -0.01) * (1 - THREE.MathUtils.smoothstep(s, 1.02, 1.28));
+    const w = THREE.MathUtils.smoothstep(s, -0.06, -0.005) * (1 - THREE.MathUtils.smoothstep(s, 1.02, 1.28));
     if (w <= 0) return null;
     // Talboden entlang der Zunge: Die Zunge endet hoch über dem Bergkranz (vom Tal aus sichtbar), darunter eine steile Stufe
-    const sohle = s < 0 ? 250 + s * 620 : 250 + 555 * Math.pow(sc, 0.9);
-    const dicke = 46 * Math.sqrt(Math.min(1, Math.max(0, s) / 0.07));                 // Eis läuft am Zungenende aus
+    const sohle = s < 0 ? SEE.y - 4 + s * 60 : SEE.y - 2 + 600 * Math.pow(sc, 0.9);
+    const dicke = 46 * Math.sqrt(Math.min(1, Math.max(0, s) / 0.045));                // Eisdicke; am See bricht die Zunge als Kante ab
     const a = aq / halb;
-    const eis = (1 - THREE.MathUtils.smoothstep(a, 0.84, 1.0)) * THREE.MathUtils.smoothstep(s, 0.0, 0.035) * (1 - THREE.MathUtils.smoothstep(s, 1.0, 1.2));
+    const eis = (1 - THREE.MathUtils.smoothstep(a, 0.84, 1.0)) * THREE.MathUtils.smoothstep(s, 0.0, 0.018) * (1 - THREE.MathUtils.smoothstep(s, 1.0, 1.2));
     const kante = sohle + dicke * 0.65;
     const h = a <= 1
       ? () => sohle + dicke * (1 - 0.35 * a * a)                                      // gewölbte Eisfläche
@@ -272,10 +327,12 @@ export function erzeugeHohenfunktion(zufall) {
   function farbHoehe(x, z, y) {
     if (y <= 34) return y;
     if (y < 175) return 34 + (y - 34) * (8 / 141);
-    return 42 + (y - 175) * 0.29;
+    const fh = 42 + (y - 175) * 0.29;
+    const v = fh > 100 ? vulkan(x, z) : null;                 // der Vulkan ist warm: kein Schnee auf seinem Kegel
+    return v ? fh + (Math.min(fh, 100) - fh) * Math.min(1, v.w * 1.6) : fh;
   }
 
-  return { hill, grund, see, wald, masse, optik, oRausch, umland, farbHoehe, gletscher };
+  return { hill, grund, see, wald, masse, optik, oRausch, umland, farbHoehe, gletscher, vulkan, gletscherseeOrt: SEE, vulkanOrt: VULKAN, passHoehe: PASS_HOEHE, polar };
 }
 
 // ------------------------------------------------------------------
@@ -389,6 +446,7 @@ export function erzeugeWelt({ szene, seed }) {
   const cWieseDunkel = new THREE.Color(0x6c8347);
   const cWald = new THREE.Color(0x4f683d);
   const cBergwald = new THREE.Color(0x34492b);
+  const cAsche = new THREE.Color(0x2e2927);
   /** Wie dicht der Bergwald steht (0..1) – gemeinsam für Bodenfarbe und Bäume: ab ~40 m, voll bis ~120 m, darüber
    *  immer lichter bis zur Baumgrenze bei ~180 m; nicht in Steilwänden, nicht am Höhlenmassiv, nicht am Gletscher. */
   function bergwaldDichte(x, z, hEcht, steil) {
@@ -398,6 +456,9 @@ export function erzeugeWelt({ szene, seed }) {
     d *= 1 - THREE.MathUtils.smoothstep(hohen.masse(x, z), 0.05, 0.3);
     const g = hohen.gletscher(x, z);
     if (g) d *= 1 - Math.max(g.eis, 1 - THREE.MathUtils.smoothstep(Math.abs(g.quer), 1.0, 1.5)) * g.w;
+    const v = hohen.vulkan(x, z);
+    if (v) d *= 1 - Math.min(1, v.asche * 1.6);                 // am Vulkan wächst nichts
+    if (Math.hypot(x - hohen.gletscherseeOrt.x, z - hohen.gletscherseeOrt.z) < hohen.gletscherseeOrt.r + 8) d = 0;
     return d * (0.55 + 0.45 * THREE.MathUtils.smoothstep(hohen.oRausch(x / 95 + 2.5, z / 95 + 6.5), 0.25, 0.65));   // Lichtungen
   }
   const cFeld1 = new THREE.Color(0xbcab68);
@@ -452,6 +513,8 @@ export function erzeugeWelt({ szene, seed }) {
       const t = (h - 128) / 45 + wdr(x, z, 4.4) * 0.15;   // 19.12.: Schnee erst weiter oben (der Kranz trug ein weißes Band)
       tmp.lerpColors(cFels, cSchnee, THREE.MathUtils.smoothstep(t, 0.35, 0.9));
     }
+    // Vulkan: dunkle Asche und Schlacke, zum Krater hin fast schwarz (nur Zeichnung)
+    if (hEcht !== undefined) { const v = hohen.vulkan(x, z); if (v) tmp.lerp(cAsche, Math.min(1, v.asche * 1.15)); }
     // steile Flächen und das Höhlen-Felsmassiv: zu Fels mischen
     if (h > 1) {
       let felsig = Math.max(THREE.MathUtils.smoothstep(steil, 0.45, 1.1), hohen.masse(x, z));
@@ -477,7 +540,7 @@ export function erzeugeWelt({ szene, seed }) {
   const SEGMENTE_OPTIK = 300;
   const geoOptik = nurOptik(() => new THREE.PlaneGeometry(GROESSE, GROESSE, SEGMENTE_OPTIK, SEGMENTE_OPTIK));
   geoOptik.rotateX(-Math.PI / 2);
-  const posO = geoOptik.attributes.position, farbenO = new Float32Array(posO.count * 3), farbHO = new Float32Array(posO.count);
+  const posO = geoOptik.attributes.position, farbenO = new Float32Array(posO.count * 3), farbHO = new Float32Array(posO.count), eisO = new Float32Array(posO.count * 2);
   for (let i = 0; i < posO.count; i++) {
     const x = posO.getX(i), z = posO.getZ(i);
     const h = hv(x, z);
@@ -488,7 +551,9 @@ export function erzeugeWelt({ szene, seed }) {
     farbHO[i] = fh;
     gelaendeFarbe(x, z, Math.max(fh, 0.85), steil, streuHash, h);   // Strand macht der Shader je Bildpunkt
     farbenO[i * 3] = tmp.r; farbenO[i * 3 + 1] = tmp.g; farbenO[i * 3 + 2] = tmp.b;
+    if (Math.abs(x) > 600 || Math.abs(z) > 600) { const gl = hohen.gletscher(x, z); if (gl) { eisO[i * 2] = gl.eis * gl.w; eisO[i * 2 + 1] = gl.quer; } }
   }
+  geoOptik.setAttribute("aEis", new THREE.BufferAttribute(eisO, 2));
   geoOptik.setAttribute("color", new THREE.BufferAttribute(farbenO, 3));
   geoOptik.setAttribute("aFarbH", new THREE.BufferAttribute(farbHO, 1));
   geoOptik.computeVertexNormals();
@@ -515,6 +580,27 @@ export function erzeugeWelt({ szene, seed }) {
         float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+        // Claude 20.12.: Höhlenmaul – eine unregelmäßige Öffnung (rund 25 m breit, 20 m hoch) in der Felswand hinter dem Sims;
+        // dahinter liegt der dunkle Innenraum (hoehlen.js). Nur Zeichnung: die Wand selbst bleibt fest.
+        float maulSchatten = 0.0;           // der Fels rund um die Öffnung liegt im Schatten des Überhangs
+        for (int hi = 0; hi < 2; hi++) {
+          vec2 ho = hi == 0 ? uHoehlenOrte.xy : uHoehlenOrte.zw;
+          vec2 hq = vWeltPos.xz - ho;
+          if (dot(hq, hq) < 900.0) {
+            vec2 hr = normalize(ho);
+            float hd = dot(hq, hr), hu = dot(hq, vec2(-hr.y, hr.x)), hv = vWeltPos.y - ${(HÖHLEN_SIMS + 0.5).toFixed(1)};
+            if (hd > -1.5 && hd < 18.0 && hv > 0.45) {
+              // unregelmäßiger Rand (Alex 20.12.: „nicht so perfekt halbrund“): Ausbrüche und Vorsprünge rund um die
+              // Öffnung, je Höhle anders, dazu eine ausgefranste Kante
+              float hw = atan(hv / 20.0, hu / 12.5) + float(hi) * 2.4;
+              // (derselbe Umriss steht in hoehlen.js maulUmriss – dort schließt der Felsgang an)
+              float hk = 1.0 + 0.13 * sin(hw * 3.0 + 1.3) + 0.09 * sin(hw * 5.0 + 4.1) + 0.06 * sin(hw * 11.0 + 0.5) + 0.05 * sin(hw * 17.0 + 2.2);
+              float he = sqrt(hu * hu / 156.25 + hv * hv / 400.0) / hk;
+              if (he < 1.0) discard;
+              maulSchatten = max(maulSchatten, (1.0 - smoothstep(1.0, 1.45, he)) * (1.0 - smoothstep(9.0, 18.0, hd)));
+            }
+          }
+        }
         float bergFuell = 0.0;
         {
           vec2 q = vWeltPos.xz;
@@ -611,6 +697,7 @@ export function erzeugeWelt({ szene, seed }) {
           }
           diffuseColor.rgb *= mix(vec3(1.0), tGras, (0.35 + 0.5 * gruen) * (1.0 - bergFuell) * (1.0 - sandAnteil));
         }
+        diffuseColor.rgb *= 1.0 - 0.3 * maulSchatten;
         // Tornado-Spuren (spur.js): verkohlt mit Glutnestern bzw. nass mit Pfützen; ausgefranster Rand
         float spurGlut = 0.0, spurNass = 0.0, spurPfuetze = 0.0;
         {
@@ -659,8 +746,18 @@ export function erzeugeWelt({ szene, seed }) {
         }`);
   };
   const gelände = new THREE.Mesh(geoOptik, geländeMat);
+  // Höhe des GEZEICHNETEN feinen Netzes, genau so, wie seine Dreiecke liegen (baeche.js legt Wasser und Lava darauf
+  // und tieft ihr Bett in dieses Netz ein; das gespielte Gelände hill() bleibt davon unberührt)
+  const netzHoehe = (x, z) => {
+    const s = GROESSE / SEGMENTE_OPTIK, n = SEGMENTE_OPTIK + 1;
+    const gx = THREE.MathUtils.clamp((x + GROESSE / 2) / s, 0, SEGMENTE_OPTIK - 1e-6), gz = THREE.MathUtils.clamp((z + GROESSE / 2) / s, 0, SEGMENTE_OPTIK - 1e-6);
+    const ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz;
+    const a = posO.getY(iz * n + ix), b = posO.getY((iz + 1) * n + ix), c = posO.getY((iz + 1) * n + ix + 1), d = posO.getY(iz * n + ix + 1);
+    return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
+  };
   gelände.receiveShadow = true;
   szene.add(gelände);
+  let umlandHoehe = null;
   // Umland-Gebirge (nur Zeichnung): grobes Netz (50 m) rund um das Spielgelände bis in den Dunst, gleiche Farben und
   // derselbe Shader. Es beginnt etwas unter dem Rand des feinen Netzes (Schürze), damit an der Naht keine Lücken klaffen.
   nurOptik(() => {
@@ -692,6 +789,14 @@ export function erzeugeWelt({ szene, seed }) {
     g.setAttribute("aFarbH", new THREE.BufferAttribute(fhA, 1));
     g.setAttribute("aEis", new THREE.BufferAttribute(eisA, 2));          // Gletscher (nur im Umland-Netz; innen fehlt die Angabe = 0)
     g.computeVertexNormals();
+    // Höhe des gezeichneten Umland-Netzes (wie netzHoehe, 25-m-Raster) – der Lavastrom am Vulkan liegt darauf
+    umlandHoehe = (x, z) => {
+      const s = AUSSEN / TEILE, n = TEILE + 1;
+      const gx = THREE.MathUtils.clamp((x + AUSSEN / 2) / s, 0, TEILE - 1e-6), gz = THREE.MathUtils.clamp((z + AUSSEN / 2) / s, 0, TEILE - 1e-6);
+      const ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz;
+      const a = p.getY(iz * n + ix), b = p.getY((iz + 1) * n + ix), c = p.getY((iz + 1) * n + ix + 1), d = p.getY(iz * n + ix + 1);
+      return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
+    };
     const umlandNetz = new THREE.Mesh(g, geländeMat);
     umlandNetz.name = "umland";
     szene.add(umlandNetz);
@@ -868,6 +973,13 @@ export function erzeugeWelt({ szene, seed }) {
     /** vor jedem Hauptbild aufrufen (main.js): zeichnet bei Bedarf das Spiegelbild für den See */
     vorZeichnen: (renderer, szeneJetzt, kamera) => zier.spiegel.vorZeichnen(renderer, szeneJetzt, kamera),
     pflanzen,     // für Tests (erzwingeStufe, info)
+    // gezeichnetes Gelände (baeche.js): feines Netz innen; hoeheWeit nimmt außerhalb davon das grobe Umland-Netz
+    gelaendeNetz: { netz: gelände, groesse: GROESSE, segmente: SEGMENTE_OPTIK, hoehe: netzHoehe,
+      hoeheWeit: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < GROESSE / 2 - 12 || !umlandHoehe ? netzHoehe(x, z) : umlandHoehe(x, z)) },
+    // Spiegelbild des Sees (dieselben Uniform-Objekte wie im Seewasser) – der Bach spiegelt damit wie der See
+    spiegelUniforms: { uSpiegel: wasserUniforms.uSpiegel, uSpiegelMatrix: wasserUniforms.uSpiegelMatrix, uSpiegelAn: wasserUniforms.uSpiegelAn },
+    // Tiefenkarte des Sees (Seewasser-Schattierer): baeche.js trägt die Rinne der Flussmündung nach (nur Zeichnung)
+    uferTiefe: { textur: wasserUniforms.uUferTex.value, x: hohen.see.x, z: hohen.see.z, weite: UFER_WEITE, tiefeMax: UFER_TIEFE_MAX },
     wasserHoehe: WASSER_HOEHE,
   };
 }

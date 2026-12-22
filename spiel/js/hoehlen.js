@@ -18,10 +18,10 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
-import { HÖHLEN_ORTE, nurOptik } from "./welt.js";
+import { HÖHLEN_ORTE, HÖHLEN_RADIUS, HÖHLEN_RADIUS_ALT, nurOptik } from "./welt.js";
 import { texturiereFels } from "./landschaft.js";
 // weitere Nestplätze vor dem Eingang: [seitlich u, vorwärts f, Höhe des Felsvorsprungs] (Platz 0 = (11, 14), 6 m)
-const NEST_PLAETZE = [[-10, 18, 5], [-30, 24, 7], [2, 34, 4.5], [-20, 42, 4], [22, 34, 5.5]];
+const NEST_PLAETZE = [[-10, 18, 1.2], [-30, 24, 1.6], [2, 34, 1.0], [-20, 42, 1.3], [22, 34, 1.4]];   // 20.12.: flache Felsplatten statt hoher Brocken
 
 const MAUL_BREIT = 25;        // lichte Weite des Mauls
 const MAUL_HÖHE = 20;         // lichte Höhe des Mauls
@@ -221,39 +221,15 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       teile.push(ng);
       if (kollision) kollisionsKugeln.push({ mitte: new THREE.Vector3(b.x, y0 + v, b.z), r: Math.min(rx, ry, rz) * 0.92 });
     };
-    // Pfeiler links/rechts (lichte Weite ~24 m)
-    for (const s of [-1, 1]) {
-      felsmasse(s * 19, 9, -3, 8.5, 15, 9);
-      felsmasse(s * 23, 25, -7, 11, 12, 10);
-      felsmasse(s * 33, 7, -7, 12, 11, 12);
-      felsmasse(s * 42, 4, -12, 11, 9, 13, 0.25);
-      felsmasse(s * 14, 2, 3, 4, 3.5, 4, 0.3);          // Fußfelsen am Maul
-    }
-    // Sturz über dem Maul
-    felsmasse(0, 29, -5, 19, 9, 10);
-    felsmasse(-9, 24, -2, 8, 6, 7, 0.28);
-    felsmasse(9, 24.5, -2, 8, 6, 7, 0.28);
-    // hintere Füllmassen: schließen die Lücke zum ansteigenden Massiv (kein flacher Boden sichtbar)
-    felsmasse(0, 26, -20, 30, 22, 14, 0.18);
-    felsmasse(-26, 18, -18, 15, 20, 14, 0.2);
-    felsmasse(26, 18, -18, 15, 20, 14, 0.2);
-    felsmasse(0, 48, -28, 26, 18, 16, 0.2);
-    felsmasse(-20, 40, -26, 16, 16, 14, 0.22);
-    felsmasse(20, 40, -26, 16, 16, 14, 0.22);
-    if (!feuer) {
-      // Kluft für den Wasserfall: Felsrippe dahinter bis oben, Abbruchkante, seitliche Wangen, Bachbett oben
-      felsmasse(-29, 17, -5, 7, 19, 6.5, 0.16);         // Rippe hinter dem Fall (Wasser läuft an ihr hinab)
-      felsmasse(-29, 34.5, -1.5, 6.5, 2.4, 6, 0.12);    // Abbruchkante (flacher Vorsprung)
-      felsmasse(-35, 24, -2, 5, 15, 6, 0.2);            // linke Wange
-      felsmasse(-23.5, 30, -2.5, 4.5, 9, 5.5, 0.2);     // rechte Wange
-      felsmasse(-29, 33, -12, 9, 5, 9, 0.15);           // Bachbett-Fels oben (Wasser kommt von hinten)
-    }
+    // Claude 20.12. (Alex: „Der Steinhaufen hat mir noch nie gefallen. Integrier die Höhle in den Felsen ohne diese Steine
+    // außenherum“): kein Portal aus Felsbrocken mehr – das Maul ist eine Öffnung in der Felswand des Geländes (welt.js:
+    // Wand in hill(), Öffnung im Geländeshader); hier bleiben nur Nester, Innenraum, Wasserfall bzw. Lava.
     // Drachenhorst (Claude 10.12., Alex: alle Drachen sollen nebeneinander Platz haben): mehrere Nester auf Felsvorsprüngen
     // im Bogen vor dem Eingang, ~20 m auseinander (Spannweite ~18 m). Platz 0 = bisheriges Nest (Spieler, Startansicht);
     // rechts davon bleibt Platz fürs Katapult (katapult.js stellt es 26–44 m rechts neben Platz 0).
     const vp = P(11, 0, 14);
-    felsmasse(11, 2.2, 14, 5.2, 4.2, 5.2, 0.15);
-    const nestY = y0 + 6.1;
+    felsmasse(11, 0.3, 14, 5.0, 1.2, 5.0, 0.12);
+    const nestY = y0 + 1.6;
     baueNestTeile(vp.x, nestY, vp.z, zufall() * 6.28, teile);
     const nester = [new THREE.Vector3(vp.x, nestY, vp.z)];
     for (const [u, f, h] of NEST_PLAETZE) {
@@ -276,17 +252,10 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       g.translate(b.x, hohen.hill(b.x, b.z) + gr * 0.3, b.z);
       teile.push(teileFarbe(g, felsFarbe(0, 0, zufall()).getHex()));
     }
-    // dunkler Felsboden im Maul
-    {
-      const b = P(0, 0, -4);
-      const g = new THREE.CylinderGeometry(13, 14, 0.6, 14);
-      g.scale(1, 1, 0.9); g.translate(b.x, y0 + 0.3, b.z);
-      teile.push(teileFarbe(g, feuer ? 0x1a0f0a : 0x1f2427));
-    }
     if (!feuer) {
       // moosige, nasse Steine am Becken
       for (let i = 0; i < 7; i++) {
-        const b = P(-30 + (zufall() - 0.5) * 10, 0, 6 + zufall() * 10);
+        const b = P(-30 + (zufall() - 0.5) * 12, 0, 8 + zufall() * 9);
         teile.push(felsblock(b.x, hohen.hill(b.x, b.z), b.z, 0.9 + zufall() * 1.3, zufall, -0.05, null, 0.6));
       }
     }
@@ -322,24 +291,13 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
         ng.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(p2.count * 2), 2));
         zier.push(ng);
       };
-      // Felsplatten: hochkant, leicht nach hinten gelehnt, quer zur Blickrichtung aus dem Tal
-      for (let i = 0; i < 34; i++) {
-        const u = (hzf() - 0.5) * 150, f = -16 - hzf() * 46;
-        if (Math.abs(u) < 34 && f > -34) continue;                       // das Portal selbst bleibt frei
-        const b = P(u, 0, f), bh = boden(b.x, b.z);
-        if (bh < y0 + 6) continue;                                        // nur am Hang, nicht auf der Talsohle
-        const br = 6 + hzf() * 9, ho2 = 7 + hzf() * 12, ti = 3.5 + hzf() * 4.5;
-        const g = new THREE.IcosahedronGeometry(1, 1);
-        g.scale(br, ho2, ti);
-        g.rotateX(-0.12 - hzf() * 0.22); g.rotateZ((hzf() - 0.5) * 0.3); g.rotateY(yaw + (hzf() - 0.5) * 0.8);
-        brocken(g, b.x, bh + ho2 * 0.2, b.z);
-      }
       // Geröll am Fuß der Flanken (kleine Brocken, halb im Boden)
       for (let i = 0; i < 70; i++) {
         const seite = hzf() < 0.5 ? -1 : 1, u = seite * (26 + hzf() * 62), f = 16 - hzf() * 52;
         if (NEST_PLAETZE.some(([nu, nf]) => Math.hypot(nu - u, nf - f) < 8)) continue;
         if (feuer && u > 20 && u < 70 && f > 0) continue;                 // Platz des Katapults frei lassen
-        const b = P(u, 0, f), gr = 0.5 + hzf() * hzf() * 2.6;
+        const b = P(u, 0, f), gr = 0.4 + hzf() * hzf() * 1.6;
+        if (Math.abs(boden(b.x, b.z) - y0) > 2.5) continue;                 // nur auf dem Sims, nicht in Wand und Abhang
         const g = new THREE.IcosahedronGeometry(gr, 0);
         g.scale(1, 0.65, 1); g.rotateY(hzf() * 6.28);
         brocken(g, b.x, boden(b.x, b.z) + gr * 0.18, b.z);
@@ -351,38 +309,111 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       }
     });
 
-    // ---- Höhleninneres: tiefe Mulde (Halbellipsoid), innen von dämmrig am Rand zu schwarz in der Tiefe
+    // ---- Höhleninneres (Claude 20.12., Alex: „Als wäre einfach schwarz auf den Felsen gemalt“): ein richtiger Felsgang.
+    // Er setzt am Umriss der Öffnung an (derselbe Umriss wie im Geländeshader, welt.js), führt 26 m in den Berg, wird
+    // dabei enger und dunkler; vorn liegen seine Wände noch im Tageslicht, hinten glimmt Glut bzw. schimmert es bläulich.
+    // Von der Decke hängen Felszähne. Dahinter eine schwarze Schale, damit man nirgends ins Freie sieht.
     {
-      const g = new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
-      g.rotateX(-Math.PI / 2);                       // Öffnung zeigt nach +Z (ins Tal)
-      g.scale(12.5, 19, 16);
-      const pos = g.attributes.position;
-      const farben = new Float32Array(pos.count * 3);
-      const rand = new THREE.Color(feuer ? 0x3a1608 : 0x1e2a33), tief = new THREE.Color(feuer ? 0x0c0302 : 0x010205);
-      for (let i = 0; i < pos.count; i++) {
-        const t = THREE.MathUtils.clamp(-pos.getZ(i) / 16, 0, 1);    // 0 = Rand, 1 = ganz hinten
-        const c = rand.clone().lerp(tief, Math.pow(t, 0.6));
-        farben[i * 3] = c.r; farben[i * 3 + 1] = c.g; farben[i * 3 + 2] = c.b;
-        if (pos.getY(i) < 0) pos.setY(i, 0);         // flacher Boden
+      const versatz = feuer ? 2.4 : 0;                                  // je Höhle anderer Umriss (Shader: float(hi) * 2.4)
+      const maulUmriss = (a) => { const w = a + versatz; return 1 + 0.13 * Math.sin(w * 3 + 1.3) + 0.09 * Math.sin(w * 5 + 4.1) + 0.06 * Math.sin(w * 11 + 0.5) + 0.05 * Math.sin(w * 17 + 2.2); };
+      const gh = (i, j, k) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7 + (feuer ? 5.3 : 1.9)) * 43758.5453; return s - Math.floor(s); };
+      // Ringe: Tiefe im Berg, Größe, wie stark der Ring der geneigten Wand folgt, Helligkeit der Wand, Glut
+      // Felsrand (Alex 20.12.: „den Felsrand noch schöner“): Um die Öffnung liegt ein unregelmäßiger Felswulst – er setzt
+      // breit auf der Wand an (1. Ring, leicht im Fels), wölbt sich 1,5–3,5 m vor (2. Ring) und fällt zur Kante der
+      // Öffnung zurück (3. Ring). So entsteht ein gewachsener Rand statt einer aufgesetzten Röhre; zugleich verdeckt er,
+      // dass das gezeichnete Gelände grob ist und am Wandfuß bis zu 2 m vor der gerechneten Wand liegt.
+      const RINGE = [[0.7, 1.27, 1, 0.70, 0], [-2.5, 1.11, 1, 0.86, 0], [-0.3, 1.0, 1, 0.72, 0], [1.5, 0.99, 0.9, 0.64, 0], [4, 0.95, 0.7, 0.52, 0.02], [8, 0.88, 0.45, 0.30, 0.08],
+        [13, 0.78, 0.2, 0.16, 0.2], [19, 0.63, 0, 0.08, 0.5], [26, 0.42, 0, 0.03, 1]];
+      const SEG = 40, pos = [], farbe = [], glut = [];
+      const fels = new THREE.Color().setHSL(0.07, 0.09, feuer ? 0.27 : 0.30);   // Ton der Felswand ringsum (dort eher dunkel)
+      const punkt = (r, s) => {                                           // s = 0 … SEG über den Bogen (rechts unten → links unten)
+        let [tiefe, gr, neig, hell, gl] = RINGE[r];
+        const a = Math.PI * s / SEG;
+        // Buckel des Wulstes: mehrere Segmente breit, dazu kleine Zacken
+        const buckel = (n) => 0.6 * Math.sin(a * 5 + n + versatz) + 0.4 * Math.sin(a * 9.3 + n * 2.1) + (gh(r, s, 9) - 0.5) * 0.55;
+        if (r === 0) gr *= 1 + 0.07 * buckel(1);
+        if (r === 1) { gr *= 1 + 0.05 * buckel(2); tiefe += 0.95 * buckel(3); }
+        const rau = r < 3 ? 1 : 1 + (gh(r, s, 1) - 0.5) * 0.22;
+        const k = maulUmriss(a) * gr * rau;
+        const u = 12.5 * k * Math.cos(a), v = Math.max(0, 20 * k * Math.sin(a));
+        const p = P(u, 0, -(13 * v / 36 * neig + tiefe + (r > 2 ? (gh(r, s, 2) - 0.5) * 1.6 : 0)));
+        const dunkel = hell * (0.80 + 0.40 * gh(r, s, 3)) * (1 - 0.25 * Math.sin(a));   // Decke dunkler als die Wände
+        return { x: p.x, y: y0 + v + (r > 5 ? -(r - 5) * 0.5 : 0), z: p.z, f: [fels.r * dunkel, fels.g * dunkel, fels.b * dunkel], g: gl };
+      };
+      const dreieck = (A, B, C) => { for (const q of [A, B, C]) { pos.push(q.x, q.y, q.z); farbe.push(...q.f); glut.push(q.g); } };
+      for (let r = 0; r < RINGE.length - 1; r++) {
+        for (let s = 0; s < SEG; s++) {
+          const a = punkt(r, s), b = punkt(r, s + 1), c = punkt(r + 1, s + 1), d = punkt(r + 1, s);
+          dreieck(a, d, b); dreieck(b, d, c);                             // Blick von innen (Rückseiten werden gezeichnet)
+        }
+        // Boden zwischen den Fußpunkten: fällt nach hinten leicht ab, dunkler Fels
+        const a = punkt(r, 0), b = punkt(r, SEG), c = punkt(r + 1, SEG), d = punkt(r + 1, 0);
+        for (const q of [a, b, c, d]) q.f = q.f.map(x => x * 0.7);
+        dreieck(a, b, d); dreieck(b, c, d);
       }
-      g.setAttribute("color", new THREE.BufferAttribute(farben, 3));
-      const inneres = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }));
-      const ip = P(0, 0, -1);
+      { // Rückwand: Fächer zur Mitte, schwarz mit Glut
+        const r = RINGE.length - 1, m = P(0, 0, -(RINGE[r][0] + 2));
+        const mitte = { x: m.x, y: y0 + 4, z: m.z, f: [0.01, 0.01, 0.01], g: 1 };
+        for (let s = 0; s < SEG; s++) dreieck(punkt(r, s), mitte, punkt(r, s + 1));
+        dreieck(punkt(r, SEG), mitte, punkt(r, 0));                         // unten schließen (sonst klafft dort ein schwarzes Dreieck)
+      }
+      // Felszähne an der Decke und Brocken am Fuß der Wände (im vorderen, noch hellen Teil)
+      const zahn = (u, v, tiefe, laenge, dick, hell) => {
+        const spitze = P(u, 0, -tiefe), n = 5, basis = [];
+        for (let i = 0; i < n; i++) { const w = i / n * Math.PI * 2; const q = P(u + Math.cos(w) * dick, 0, -(tiefe + Math.sin(w) * dick)); basis.push({ x: q.x, y: y0 + v, z: q.z, f: [fels.r * hell, fels.g * hell, fels.b * hell], g: 0 }); }
+        const sp = { x: spitze.x, y: y0 + v - laenge, z: spitze.z, f: [fels.r * hell * 0.7, fels.g * hell * 0.7, fels.b * hell * 0.7], g: 0 };
+        for (let i = 0; i < n; i++) dreieck(basis[i], sp, basis[(i + 1) % n]);
+      };
+      for (let i = 0; i < 9; i++) {
+        const a = Math.PI * (0.22 + 0.56 * gh(i, 7, 4)), tiefe = 3 + gh(i, 7, 5) * 11, gr = 0.97 - tiefe * 0.012;
+        const k = maulUmriss(a) * gr, u = 12.5 * k * Math.cos(a), v = 20 * k * Math.sin(a);
+        zahn(u, v + 0.4, tiefe + 13 * v / 36 * Math.max(0, 0.9 - tiefe * 0.06), 2.2 + gh(i, 7, 6) * 4.5, 0.8 + gh(i, 7, 8) * 0.9, Math.max(0.12, 0.7 - tiefe * 0.05));
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.Float32BufferAttribute(farbe, 3));
+      geo.setAttribute("aGlut", new THREE.Float32BufferAttribute(glut, 1));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+      geo.computeVertexNormals();
+      const gangMat = texturiereFels(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }));
+      const glutStaerke = { value: 1 }, glutFarbe = { value: feuer ? new THREE.Color(1.0, 0.30, 0.05) : new THREE.Color(0.10, 0.34, 0.62) };
+      const felsShader = gangMat.onBeforeCompile;
+      gangMat.onBeforeCompile = (shader) => {
+        if (felsShader) felsShader(shader);
+        shader.uniforms.uGlutStaerke = glutStaerke; shader.uniforms.uGlutFarbe = glutFarbe;
+        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float aGlut;\nvarying float vGlut;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGlut = aGlut;");
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vGlut;\nuniform float uGlutStaerke;\nuniform vec3 uGlutFarbe;")
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uGlutFarbe * vGlut * vGlut * uGlutStaerke;");
+      };
+      gangMat.customProgramCacheKey = () => "hoehlengang";
+      const gang = new THREE.Mesh(geo, gangMat);
+      gang.receiveShadow = true; gang.name = "hoehlengang";
+      gruppe.add(gang);
+      // schwarze Schale dahinter (größer als die Öffnung, 1 m hinter der Wandfläche)
+      const g = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+      g.rotateX(-Math.PI / 2);                       // Öffnung zeigt nach +Z (ins Tal)
+      g.scale(17, 27, 30);
+      const inneres = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x020202, side: THREE.BackSide }));
+      const ip = P(0, 0, -2.6);
       inneres.position.set(ip.x, y0 + 0.2, ip.z);
+      inneres.rotation.order = "YXZ";
       inneres.rotation.y = yaw;
+      inneres.rotation.x = -0.34;                    // Öffnung lehnt sich zurück wie die Felswand (36 m auf 13 m)
       gruppe.add(inneres);
+      var tunnelGlut = glutStaerke;
     }
     // Leuchten: Kern tief im Inneren + weicher Schein vor dem Maul (ein additives Mesh)
     const leuchGeo = new THREE.CircleGeometry(4.5, 18);
-    const lp = P(0, 0, -13);
+    const lp = P(0, 0, -22);
     leuchGeo.rotateY(yaw);
     leuchGeo.translate(lp.x, y0 + 7, lp.z);
     const scheinGeo = new THREE.PlaneGeometry(MAUL_BREIT - 4, MAUL_HÖHE - 4);
-    const sp = P(0, 0, -2);
+    const sp = P(0, 0, -15);
     scheinGeo.rotateY(yaw);
     scheinGeo.translate(sp.x, y0 + MAUL_HÖHE / 2 - 2, sp.z);
     const leuchten = new THREE.Mesh(
-      mergeGeometries([leuchGeo.toNonIndexed(), scheinGeo.toNonIndexed()]),
+      scheinGeo.toNonIndexed(),
       new THREE.MeshBasicMaterial({
         map: feuerscheinFarbe(feuer), color: feuer ? 0xff7838 : 0x86c8ff,
         transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -394,7 +425,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     // ---- Einstiegspunkt IM Maul + Kollisionsmitte
     const ausgangP = P(0, 0, 1.5);
     const einstieg = { pos: new THREE.Vector3(ausgangP.x, y0 + 9, ausgangP.z), yaw };
-    const kollP = P(0, 0, -6);
+    const kollP = P(0, 0, -10);          // 20.12.: Maul sitzt in der Wand – der Zylinder reicht nur noch bis an ihren Fuß
 
     hoehlen[art] = {
       art,
@@ -402,12 +433,15 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       ausgang: einstieg.pos.clone(),
       nest: new THREE.Vector3(vp.x, nestY, vp.z),
       nester,                       // alle Nestplätze des Horsts (Platz 0 = nest)
+      tunnelGlut,                   // Glutschein tief im Felsgang (flackert, aktualisiere)
+      // Claude 20.12.: früherer Nestplatz im Tal – dort bleibt das Katapult stehen (Alex: „Katapult kann bleiben, wo es ist“)
+      katapultAnker: (() => { const k = P(11, 0, 14 + HÖHLEN_RADIUS - HÖHLEN_RADIUS_ALT); return new THREE.Vector3(k.x, 0, k.z); })(),
       orientierung: yaw,
       kollisionsMitte: new THREE.Vector3(kollP.x, y0, kollP.z),
-      kollisionsRadius: PORTAL_RADIUS,
+      kollisionsRadius: 11,
       kollisionsKugeln,
       leuchten,
-      rauchQuelle: P(0, 0, -6),
+      rauchQuelle: P(0, 0, 1),
     };
 
     // ---- Art-Eigenheiten
@@ -462,36 +496,23 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
         g.computeVertexNormals();
         return g;
       };
-      const kante = P(-29, 0, 3);              // (Bezug) Abbruchkante auf der Rippe links vom Maul
-      const fallHoehe = 34;
+      const kante = P(-29, 0, -12.5);          // (Bezug) Abbruchkante oben an der Felswand links vom Maul
+      // Fallhöhe aus dem Gelände: die Rinne des Gletscherbachs (baeche.js) erreicht hier die Oberkante der Wand
+      const fallHoehe = Math.max(18, hohen.hill(kante.x, kante.z) - y0 - 1.0);
       const schleier = [];
-      for (const [breite, vorlauf, tempo, hell, vers, tiefe] of [[9, 5.5, 1.5, 0.82, 0.0, -0.6], [7.5, 6.5, 2.1, 1.0, 3.1, 0], [5.5, 7.2, 2.8, 1.08, 6.7, 0.5]]) {
+      for (const [breite, vorlauf, tempo, hell, vers, tiefe] of [[14, 14.0, 1.5, 0.82, 0.0, -0.6], [11.5, 15.0, 2.1, 1.0, 3.1, 0], [8.5, 15.8, 2.8, 1.08, 6.7, 0.5]]) {
         const m = new THREE.Mesh(fallGeo(breite, fallHoehe, vorlauf), fallMaterial(tempo, hell, vers));
-        const k = P(-29, 0, 2 + tiefe);
+        const k = P(-29, 0, -13.5 + tiefe);
         m.position.set(k.x, y0 + fallHoehe / 2 + 1.2, k.z);
         m.rotation.y = yaw;
         m.renderOrder = 8;
         gruppe.add(m);
         schleier.push(m);
       }
-      // Bach oben: fließt über den Fels zur Abbruchkante
-      {
-        const bg = new THREE.PlaneGeometry(4.2, 14, 4, 8);
-        const bpos = bg.attributes.position;
-        for (let i = 0; i < bpos.count; i++) bpos.setZ(i, 0.35 * Math.sin(bpos.getX(i) * 1.2));   // leicht gewölbt
-        const bach = new THREE.Mesh(bg, fallMaterial(1.2, 0.95, 9.3));
-        const bm = P(-29, 0, -6);
-        bach.position.set(bm.x, y0 + 36.6, bm.z);
-        bach.rotation.order = "YXZ";
-        bach.rotation.y = yaw;
-        bach.rotation.x = -Math.PI / 2 + 0.12;         // flach, leicht zur Kante geneigt; uv.y=1 hinten → fließt nach vorn
-        bach.renderOrder = 8;
-        gruppe.add(bach);
-        schleier.push(bach);
-      }
+      // (der Zulauf oben – Schmelzwasser aus dem Gletschersee – kommt aus baeche.js)
       // Becken mit Wellenringen
-      const bp = P(-29, 0, 12);
-      const beckenGeo = new THREE.CircleGeometry(9, 32);
+      const bp = P(-29, 0, 7);
+      const beckenGeo = new THREE.CircleGeometry(12.5, 36);
       beckenGeo.rotateX(-Math.PI / 2);
       const beckenMat = new THREE.ShaderMaterial({
         uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]),
@@ -517,8 +538,8 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       becken.rotation.y = yaw;
       becken.renderOrder = 7;
       gruppe.add(becken);
-      const aufprall = P(-29, 0, 3 + 7);
-      hoehlen[art].fallMaterialien = [...schleier.map(m => m.material), beckenMat];
+      const aufprall = P(-29, 0, 2.5);
+      hoehlen[art].fallMaterialien = [...schleier.map(m => m.material), beckenMat];   // (baeche.js hängt das Bachwasser an)
       hoehlen[art].becken = becken.position.clone();
       hoehlen[art].fallPos = new THREE.Vector3(aufprall.x, becken.position.y + 0.2, aufprall.z);
     } else {
@@ -531,7 +552,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
         const f = -lpos.getZ(i);                       // -15 … 15 (vorwärts)
         lpos.setX(i, lpos.getX(i) * (0.7 + 0.5 * (f + 15) / 30) + Math.sin(f * 0.25) * 1.2);
       }
-      const lmp = P(0, 0, 4);
+      const lmp = P(0, 0, -11);                       // 20.12.: endet an der Schwelle – ab dort übernimmt der Lavastrom (baeche.js)
       const lava = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ map: lavaTextur, color: 0xffffff, transparent: true, opacity: 1 }));
       lava.position.set(lmp.x, y0 + 0.65, lmp.z);
       lava.rotation.y = yaw;
@@ -555,6 +576,9 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     if (fw.lavaTextur) { fw.lavaTextur.offset.y = (fw.lavaTextur.offset.y - dt * 0.05) % 1;
       fw.lava.material.color.setScalar(0.85 + 0.15 * Math.sin(zeit * 2.2)); }
     // Wasserfall läuft
+    for (const h of Object.values(hoehlen)) if (h.tunnelGlut) h.tunnelGlut.value = h.art === "feuer" ? 0.85 + 0.15 * Math.sin(zeit * 2.2) + 0.07 * Math.sin(zeit * 7.1) : 0.8 + 0.2 * Math.sin(zeit * 1.3);
+    // Wasser und Lava der Bäche (baeche.js) laufen mit derselben Zeit
+    for (const h of Object.values(hoehlen)) if (h.zeitMaterialien) for (const m of h.zeitMaterialien) m.uniforms.zeit.value = zeit;
     if (wa.fallMaterialien) {
       for (const m of wa.fallMaterialien) m.uniforms.zeit.value = zeit;
       // Gischt am Becken (sparsam, kollidiert nicht)
@@ -592,7 +616,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       const p = fw.pos;
       const q = fw.rauchQuelle;
       partikel.dampf.spawn({
-        x: q.x + (Math.random() - 0.5) * 8, y: p.y + WAND_HÖHE + Math.random() * 2,
+        x: q.x + (Math.random() - 0.5) * 8, y: p.y + 19 + Math.random() * 2,     // am oberen Rand des Mauls
         z: q.z + (Math.random() - 0.5) * 3,
         vx: (Math.random() - 0.5) * 0.8, vy: 1.6 + Math.random() * 1.4, vz: (Math.random() - 0.5) * 0.8,
         groesse: 1.6 + Math.random() * 1.2, grow: 2.6, leben: 2.6 + Math.random() * 1.6,
@@ -608,7 +632,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       const dx = p.x - h.kollisionsMitte.x, dz = p.z - h.kollisionsMitte.z;
       const r = h.kollisionsRadius;
       if (dx * dx + dz * dz < r * r &&
-          p.y < hohen.hill(h.kollisionsMitte.x, h.kollisionsMitte.z) + WAND_HÖHE + 8) {
+          p.y < h.pos.y + WAND_HÖHE + 8) {
         return h;
       }
       // die einzelnen Felsmassen des Portals

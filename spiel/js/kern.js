@@ -21,6 +21,7 @@ import { liesSeed, erzeugeZufall } from "./zufall.js";
 import { erzeugeWelt } from "./welt.js";
 import { erzeugeStadt } from "./stadt.js";
 import { erzeugeHoehlen } from "./hoehlen.js";
+import { erzeugeBaeche } from "./baeche.js";
 import { erzeugeDrachenVerwaltung } from "./drachen.js";
 import { erzeugeKI } from "./ki.js";
 import { erzeugeKampf } from "./kampf.js";
@@ -94,6 +95,10 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     szene, partikel, hohen: welt.hohen, stadt, strahlen,
     feuer: feuerSys, hoehlen: hoehlenSys, brennen,
   });
+  // Claude 20.12.: Bach zum See und Lavastrom zum Lavafeld – nur Zeichnung, ohne jede Wirkung aufs Spiel
+  const baeche = erzeugeBaeche({ szene, hohen: welt.hohen, hoehlen: hoehlenSys, lavaspalte: quellenSys.lavaspaltePos, lavafeldAbstand: quellenSys.feldAbstand, lavafeldWinkel: quellenSys.lavaWinkel, lavafeldGruppe: quellenSys.lavafeldGruppe,
+    gelaende: welt.gelaendeNetz, pflanzen: welt.pflanzen, bergwald: welt.zier ? welt.zier.bergwald : null, spiegel: welt.spiegelUniforms, ufer: welt.uferTiefe });
+  welt.baeche = baeche;   // für Prüfungen und Bilder (info, loeseAusbruchAus)
 
   // Drachenverwaltung + Kampfsystem
   const verwaltung = erzeugeDrachenVerwaltung({ szene, hohen: welt.hohen, stadt, hoehlen: hoehlenSys, partikel });
@@ -574,6 +579,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     if (!netzModus) modus.aktualisiere(dt);
     feuerSys.aktualisiere(dt);
     hoehlenSys.aktualisiere(dt);
+    baeche.aktualisiere(dt, typeof window !== "undefined" ? window.innerHeight : 0);   // Vulkanausbrüche takten (nur Zeichnung)
 
     // ---- Katapult (Etappe 5a): Nachladen + Feuerball + Zielmodus
     // (Netz-Modus: Katapult-Zustand + Feuerbälle kommen per uebernehme;

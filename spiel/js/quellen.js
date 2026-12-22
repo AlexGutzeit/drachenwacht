@@ -270,7 +270,7 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
 
   function reset() { brunnenVorrat = 1; }
 
-  return { aktualisiere, info, reset, feldAbstand, lavaspaltePos: lavaspalte,
+  return { aktualisiere, info, reset, feldAbstand, lavaspaltePos: lavaspalte, lavaWinkel, lavafeldGruppe: lavafeld.gruppe,
     konstanten: { QUELLE_GROSS_RATE, HEILUNG_RATE, BRUNNEN_RATE, GLUT_HAEUSER_RATE, NACHTANK_HOEHE },
     ergebnisse: () => ergebnisse,
   };

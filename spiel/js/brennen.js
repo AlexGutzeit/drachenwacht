@@ -29,11 +29,13 @@ const UEBERGRIEF_DISTANZ = 30;     // m bis zum Nachbarn (Auftrag sagt 14 m;
                                    // Übergreifen nie greifen. Siehe NOTIZEN.)
 const UEBERGRIEF_CHANCE = 0.06;    // Wahrscheinlichkeit pro Sekunde (Claude 07.12.: 0,04 → Wasser gewann immer)
 // ---- Löschen / Erholung
-const HAUS_WASSER_WIRKUNG = 0.65;  // Feuerstärke runter je Wassermenge
+// Alex 22.12.: „Die Basiswerte sollten doch gleich sein und alles andere wird über Katapult, Wiederaufbau usw. gelöst“ –
+// Löschen und Zünden/Anfachen wirken je Strahlmenge gleich stark (vorher Wasser 0,65, Feuer 1,2 beim Zünden und 2,4 am Brand).
+const HAUS_WASSER_WIRKUNG = 1.2;   // Feuerstärke runter je Wassermenge
                                    // (voller Strahl ≈ 0,3/s -> 3–4 s bis heil)
-const HAUS_FEUER_WIRKUNG = 2.4;    // Feuerstärke hoch je Flammenmenge
+const HAUS_FEUER_WIRKUNG = HAUS_WASSER_WIRKUNG;    // Feuerstärke hoch je Flammenmenge
                                    // (guter 1–2-s-Anflug entzündet sicher)
-const NAehe_FEUER_WIRKUNG = 1.1;   // Brandspray am Haus-Rand (aufs Land)
+const NAehe_FEUER_WIRKUNG = 0.55;   // Brandspray am Haus-Rand (aufs Land)
 const NAehe_FEUER_REICHweite = 4;  // m um das Haus
 const ERHOLUNG_RATE = 0.004;       // Gesundheit/s bei heil ohne Feuer (07.12.: 0,01 → 0,006; 08.12.: 0,004)
 const ERHOLUNG_VERZÖGERUNG = 10;   // s ohne Feuer
@@ -54,7 +56,9 @@ const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
 // je 200 Runden): fest 71 s → 38 % Wasser; gestreut um 71 s → 41 %; um 64 s → 44 %; um 58 s → 50 % (Stadt am Ende Ø 51,0);
 // Stadt 20 min mit 58 s: 46 % (vorher 45 %). Ein schwächeres Katapult (Nachladen 80 s, Radius 47 m) änderte nichts.
 const AUFBAU_STREUUNG = 0.5;       // Anteil: Wartezeit je Haus = AUFBAU_WARTEZEIT × (0,5 … 1,5)
-const AUFBAU_WARTEZEIT = 58;       // s (Mittel) ohne Feuer bis der Aufbau beginnt – bis 15.12. fest 71 s (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
+// Claude 22.12.: 58 → 50 s, mit gleichen Basiswerten und der KI, die im Rückzug wirklich heilt. Mit 58 s lag genau bei 5 min ein
+// Tal (27 % Wasser), mit 50 s ist die Stadt über alle Rundenlängen ausgeglichen (Zahlen: NOTIZEN.md).
+const AUFBAU_WARTEZEIT = 50;       // s (Mittel) ohne Feuer bis der Aufbau beginnt – bis 15.12. fest 71 s (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
                                    // Claude 12.12. nach den Korrekturen an Tornado (gegnerischer Strahl schwächt jetzt wirklich) und Wiederaufbau
                                    // (jedes Mal volle Bauzeit), je 36 Runden mit festem Zufall (test/bilanz.mjs): 73 → 39 % Wasser/Ø 47;
                                    // 70 → 56 %/Ø 52; gewählt 71
@@ -189,7 +193,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
         if ((haus.naesse || 0) < NAESSE_UEBERGRIEF) entzuende(haus, Math.max(0.2, haus.feuer));
       } else if (haus.zustand === "heil") {
         // Anzünden nach getroffener Menge (ein guter Anflug entzündet)
-        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * 0.5 * schutz);
+        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * schutz);
         if (haus.feuer >= 0.12) entzuende(haus, haus.feuer);
         else stadt.setzeHausBild(haus);
       } else if (haus.zustand === "brennt") {

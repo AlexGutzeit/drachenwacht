@@ -58,6 +58,7 @@ const TORNADO_PAUSE = 30;           // s nach einem Selbst-Kreis-Versuch bis zum
 const TORNADO_ALLEIN_MAX = 20;      // s: so lange wartet ein Kreis-Williger auf genug Mitstreiter, dann bricht er ab
 const TORNADO_MENSCH_NAH = 120;     // m: ein Mensch so nah an der Quelle gilt als „kommt vielleicht dazu“
 // Alex 12.12.: „Wenn nach 20 Sekunden aber gerade jemand zum Helfen entgegenkommt, gemeinsam wieder zum See fliegen“
+const GLEITPFAD = 0.28;             // Anflug aus der Höhe: je Meter Entfernung so viel über der Zielhöhe (20.12.2026, hohe Nester)
 const TORNADO_ANFLUG_WEIT = 450;    // m: ein Mensch im Anflug auf die Quelle zählt bis zu dieser Entfernung …
 const TORNADO_ANFLUG_COS = 0.906;   // … wenn er höchstens ~25° an der Quelle vorbei zielt
 const TORNADO_RUECKKEHR = 15;       // s nach dem Abbruch: kommt doch noch jemand, kehrt die KI um und kreist mit
@@ -73,8 +74,6 @@ const MAX_NICK = 38 * Math.PI / 180;
 // ---- Strahl-Konstanten (Spiegel von strahlen.js)
 // Claude 10.12.: beide Strahlen gleich (strahl-werte.js), nur die Schwerkraft gespiegelt – beide zielen gleich
 import { strahlTempo, STRAHL_SCHWERKRAFT } from "./strahl-werte.js";
-const WASSER_VERBRAUCH = 0.12;   // Tank je Sekunde voller Strahl
-const GLUT_VERBRAUCH = 0.15;
 const NACHTANK_HOEHE = 8;   // KI tankt in 8 m (Strahlen erlaubt bis 12 m)
 
 // ---- Quellen (Etappe 4)
@@ -728,7 +727,11 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       }
     } else {
       // Anflug: geradeaus auf das Haus, auf Löschhöhe über dem Dach
-      const anflugHoehe = dist < 130 ? firstY + 4 : Math.max(45, Math.min(fz.pos.y, 70));
+      // Claude 20.12.: Seit die Nester 48 m hoch am Berg liegen, kam die Wasser-KI in 57 m Höhe an, sank erst 130 m vor
+      // dem Haus ab und war dann zu steil über dem Dach, um es anzuvisieren (gemessen: Flughöhe beim Einweichen 43–52 m
+      // statt 20–26 m, in jedem zweiten Lauf nach 100 s noch kein nasses Haus). Jetzt sinkt sie auf einem Gleitpfad:
+      // je Meter Entfernung höchstens 0,28 m über der Löschhöhe (GLEITPFAD).
+      const anflugHoehe = dist < 130 ? firstY + 4 : Math.min(Math.max(45, Math.min(fz.pos.y, 70)), firstY + 4 + (dist - 130) * GLEITPFAD);
       const w = zielpunktWinkel(fz,
         _v2.set(h.position.x, anflugHoehe, h.position.z));
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw,
@@ -907,7 +910,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const halt = _v.set(zielPos.x + Math.cos(a) * r, zielPos.y, zielPos.z + Math.sin(a) * r);
       // Heil-Kreisen lädt KEINEN Tornado (tornado.js) – sonst luden zwei heilende Wasser-KIs ungewollt einen auf
       const w = zielpunktWinkel(fz, halt);
-      Object.assign(eingabe, steuere(ki, d, fz, w.yaw, w.pitch));
+      // Claude 22.12.: ohne Bodenabstand-Schutz (wie beim Tanken) – der zog die KI unter 18 m wieder hoch, geheilt wird aber
+      // nur bis 12 m über der Quelle: Drachen kreisten bis zum Rundenende im Rückzug, ohne je zu heilen
+      Object.assign(eingabe, steuere(ki, d, fz, w.yaw, w.pitch, null, true));
     }
   }
 
@@ -1046,7 +1051,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       if (wert >= TANKEN_OBEN || erschoepft) ki.tankBis = laufendeZeit;
     } else {
       // Anflug: aus der Ferne in Höhe, nah schon auf Tankhöhe senken
-      const anflugHoehe = dist < 130 ? zielHoehe + 8 : Math.max(45, Math.min(fz.pos.y, 70));
+      const anflugHoehe = dist < 130 ? zielHoehe + 8 : Math.min(Math.max(45, Math.min(fz.pos.y, 70)), zielHoehe + 8 + (dist - 130) * GLEITPFAD);   // Gleitpfad wie beim Löschen
       const w = zielpunktWinkel(fz, _v.set(zielPos.x, anflugHoehe, zielPos.z));
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw,
         dist > 60 ? clamp(w.pitch, -0.4, 0.3) : w.pitch, null, ohneTerrain));
@@ -1423,7 +1428,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const vEi = meinVorrat(d);
       if (eiR === "tragen") return "ei";
       if (eiR === "holen") {
-        if (d.art === "wasser" && vEi.tank < TANKEN_UNTEN && zeit - (ki.tankBis || 0) > 3) return "tanken";
         return "ei";
       }
       if (eiR === "schirm") {
@@ -1436,10 +1440,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         // Begleiter greifen Gegner in der Nähe des Eis/des eigenen
         // Sammlers an (Luftkampf-Logik), statt nur mitzufliegen
         if (feindEi) return "kampf";
-        if ((d.art === "wasser" && vEi.tank < TANKEN_UNTEN) ||
-            (d.art === "feuer" && vEi.glut < TANKEN_UNTEN)) {
-          if (zeit - (ki.tankBis || 0) > 3) return "tanken";
-        }
+        // Claude 22.12.: im TDM und beim Ei tankt keine Seite – Wasser hatte den Brunnen mitten in der Stadt, Feuer müsste ohne
+        // brennende Häuser bis zur Lava fliegen und fehlte so lange im Kampf
         return "ei";
       }
     }
@@ -1493,7 +1495,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Etappe 5e: TDM-Krieger (ohne „Stadt zählt mit“: jeder) – sucht Gegner,
     // tankt bei Bedarf, patrouilliert sonst. Tornado/Katapult bleiben möglich.
     if (kiFormat.tdmKrieger(d)) {
-      if (d.art === "wasser" && v.tank < TANKEN_UNTEN && zeit - (ki.tankBis || 0) > 3) return "tanken";
       if (d.art === "feuer" && katapult && katapultLohnt(ki, d)) return "katapult";
       const feindKrieger = findeFeind(ki, d);
       if (feindKrieger) return "kampf";
@@ -1544,7 +1545,12 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Katapult-Parkposition: der Katapult-Zustand wird weitergerechnet
     // (Ziel wählen + feuern); alle anderen Nicht-Flug-Phasen: keine Eingabe
     if (d.phase === "geparkt") {
-      if (ki.zustand !== "katapult") return eingabe;
+      if (ki.zustand !== "katapult") {
+        // Claude 22.12.: Katapult-Besuch ohne Schuss zu Ende (z. B. Ladung vom Wasser gelöscht) → wieder abheben. Vorher blieb der
+        // Drache bis zum Rundenende dort sitzen und hielt den Zielmodus besetzt – niemand konnte mehr schießen
+        if (!isFinite(d.abhebenZeit)) d.abhebenZeit = zeit + 1;
+        return eingabe;
+      }
     } else if (d.phase !== "flug") {
       ki.zustand = ki.zustand || "anflug";
       return eingabe;

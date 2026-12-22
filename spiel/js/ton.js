@@ -95,7 +95,7 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
   }
   const geste = () => starte();
   for (const ev of ["pointerdown", "keydown", "touchstart"]) addEventListener(ev, geste, { passive: true });
-  addEventListener("keydown", (e) => { if (e.code === "KeyM") stumm(!stummAn); });
+  addEventListener("keydown", (e) => { if (e.code === "KeyM" && !(e.target && e.target.closest && e.target.closest("input, textarea, select"))) stumm(!stummAn); });
 
   function stumm(an) {
     stummAn = !!an;

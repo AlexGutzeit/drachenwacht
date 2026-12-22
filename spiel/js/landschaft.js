@@ -301,12 +301,21 @@ export function erzeugeBergwald(szene, hv, dichte, { innen = 400, aussen = 1150,
     });
     im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
-    im.userData.voll = liste.length;
+    im.userData.voll = liste.length; im.userData.orte = liste;
     gruppe.add(im); netze.push(im); anzahl += liste.length;
   }
   szene.add(gruppe);
   return {
     gruppe, anzahl, dreieckeJeBaum: pos.length / 9,
+    /** Fichten einer Fläche wegnehmen (z. B. im Bett von Bach und Lavastrom) */
+    entferne(fn) {
+      const leer = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (const im of netze) {
+        let geaendert = false;
+        im.userData.orte.forEach((b, i) => { if (fn(b.x, b.z)) { leer.setPosition(b.x, -500, b.z); im.setMatrixAt(i, leer); geaendert = true; } });
+        if (geaendert) im.instanceMatrix.needsUpdate = true;
+      }
+    },
     /** Anteil der gezeichneten Bäume (Grafikstufe) */
     setzeAnteil(f) { for (const im of netze) im.count = Math.round(im.userData.voll * Math.max(0, Math.min(1, f))); },
     info: () => ({ anzahl, gezeichnet: netze.reduce((s, im) => s + im.count, 0), sektoren: netze.length, dreieckeJeBaum: pos.length / 9 }),
@@ -374,7 +383,11 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
     renderer.setRenderTarget(ziel); renderer.setClearColor(0x000000, 0);
     renderer.state.buffers.depth.setMask(true);   // Tiefenpuffer beschreibbar, sonst wird er nicht geleert
     renderer.clear(); durchgaenge++;
+    // Claude 22.12.: Der Fluss (baeche.js) liest dieselbe Spiegel-Textur und wird hier mitgezeichnet – er läse aus dem Bild, das gerade
+    // entsteht (GL: „Feedback loop“, der Zeichenaufruf fiel aus). Im Spiegelbild selbst spiegelt deshalb nichts.
+    uniforms.uSpiegel.value = null; uniforms.uSpiegelAn.value = 0;
     try { renderer.render(szene, kam); } finally {
+      uniforms.uSpiegel.value = ziel.texture;
       renderer.setRenderTarget(zielAlt); renderer.setClearColor(farbeAlt, alphaAlt); renderer.shadowMap.autoUpdate = schattenAlt;
       wasser.visible = true; himmel.visible = true; ausblenden.forEach((o, i) => { o.visible = sichtbar[i]; });
     }

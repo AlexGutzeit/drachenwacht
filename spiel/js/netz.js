@@ -29,14 +29,16 @@ export function erzeugeNetz() {
         // eine weitere auf; ihre Ereignisse werden abgehängt, damit ihr „close“ nichts mehr auslöst)
         if (ws) { const alt = ws; alt.onopen = alt.onerror = alt.onmessage = alt.onclose = null; try { alt.close(); } catch {} }
         try { ws = new WebSocket(url); } catch (e) { reject(e); return; }
-        ws.onopen = () => resolve(ws);
-        ws.onerror = () => reject(new Error("Verbindung fehlgeschlagen"));
+        // höchstens 10 s auf den Aufbau warten (22.12.) – sonst hinge ein Versuch im toten Netz minutenlang
+        const dieser = ws, frist = setTimeout(() => { if (dieser.readyState === WebSocket.CONNECTING) { try { dieser.close(); } catch {} } reject(new Error("Zeitüberschreitung")); }, 10000);
+        ws.onopen = () => { clearTimeout(frist); resolve(dieser); };
+        ws.onerror = () => { clearTimeout(frist); reject(new Error("Verbindung fehlgeschlagen")); };
         ws.onmessage = (m) => {
           let n = null;
           try { n = JSON.parse(m.data); } catch { return; }
           if (n && n.t) verteile(n);
         };
-        ws.onclose = () => { for (const fn of closeFns) { try { fn(); } catch {} } };
+        ws.onclose = (e) => { for (const fn of closeFns) { try { fn(e); } catch {} } };
       });
     },
     sende(o) {

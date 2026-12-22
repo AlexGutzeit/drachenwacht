@@ -48,7 +48,8 @@ const DAMPF_SCHADEN_RATE = 5;    // Gesundheit/s bei voller Stärke
 // Dampf diesen Anteil des Schadens (Stellschraube für den Ausgleich).
 // Gemessen 14./15.12. (Team-Death-Match, KI gegen KI, je 40 Runden): ohne Dampf-Regeln 40 % Wasser-Siege, mit Faktor
 // 0,5 68 %, mit 0,8 55 % (Abschüsse 10,5 : 9,3) → 0,8: Feuer bleibt leicht im Nachteil, der Luftkampf ist ausgeglichen.
-export const DAMPF_WASSER_FAKTOR = 0.8;
+// Claude 21./22.12.: 1,0 – der Dampf verbrüht beide Seiten gleich (Alex: Basiswerte gleich).
+export const DAMPF_WASSER_FAKTOR = 1.0;
 // Alex 14.12. abends: „Wenn ein Wasserdrache über dem Lavafeld fliegt, muss auch dieser Schaden nehmen“ – Gegenstück
 // zum Feuerdrachen dicht über dem See.
 // Alex 14.12. spätabends: „Mach die Lava-Hitze spiegelbildlich zum See“ → dieselben Werte wie SEE_SCHADEN_*.

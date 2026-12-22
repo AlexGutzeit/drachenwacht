@@ -15,7 +15,7 @@
 // (Stärke 0,8 in der Mitte, 0,4 zum Rand). Kein Drachenschaden.
 
 import * as THREE from "three";
-import { baueKatapult, baueFeuerball } from "./katapult-modell.js";
+import { baueKatapult, baueFeuerball, baueSplitter } from "./katapult-modell.js";
 
 const KATAPULT_LADEZEIT = 60;     // s Nachladen (Claude 10.12.: 90 → 60 → 45; abends nach Strahl-Angleichung wieder 60 – länger als Hin- + Rückflug ~35 s)
 // Alex 14.12. abends: „Kann man einen geladenen Katapult vielleicht mit Wasser löschen? → Dampf“ und „Wenn der Katapult
@@ -42,12 +42,14 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   const pos = new THREE.Vector3();
   let yawStadt = 0;
   if (h) {
-    yawStadt = Math.atan2(-h.nest.x, -h.nest.z);          // Richtung Stadt
+    // Claude 20.12.: Die Nester liegen jetzt oben am Berg; das Katapult bleibt an seinem Platz im Tal (früherer Nestplatz)
+    const anker = h.katapultAnker || h.nest;
+    yawStadt = Math.atan2(-anker.x, -anker.z);            // Richtung Stadt
     // rechts neben das Nest (seitlich versetzt, nicht im Weg des Ausgangs)
     const vorwaerts = new THREE.Vector3(Math.sin(yawStadt), 0, Math.cos(yawStadt));
     const rechts = new THREE.Vector3(vorwaerts.z, 0, -vorwaerts.x);
     for (const abstand of [26, 34, 44]) {
-      const k = h.nest.clone().addScaledVector(rechts, abstand);
+      const k = anker.clone().addScaledVector(rechts, abstand);
       k.y = Math.max(hohen.hill(k.x, k.z), 0);
       // Ebener Boden prüfen (Sample-Quadrat ±5 m)
       let min = Infinity, max = -Infinity;
@@ -64,6 +66,10 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   kat.gruppe.position.copy(pos);
   kat.gruppe.rotation.y = yawStadt;   // lokal +Z = Wurfrichtung (zur Stadt)
   szene.add(kat.gruppe);
+  // Claude 20.12.2026: Der Brocken zerplatzt beim Aufschlag, glühende Fetzen fliegen zu den Häusern (nur Zeichnung)
+  const splitter = baueSplitter((x, z) => Math.max(hohen.hill(x, z), 0));
+  szene.add(splitter.gruppe);
+  const dachPunkt = (haus, nass) => ({ x: haus.position.x, y: haus.position.y + (haus.hoehe || 6) * 0.8, z: haus.position.z, nass });
 
   // Zielkreis (Ring am Boden)
   let brandRadius = KATAPULT_RADIUS;   // änderbar über setze({radius}) – Abstimmung
@@ -134,24 +140,28 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
         x: lx + (x - lx) * a + (Math.random() - 0.5) * 1.2, y: ly + (y - ly) * a + (Math.random() - 0.5) * 1.2,
         z: lz + (z - lz) * a + (Math.random() - 0.5) * 1.2,
         vx: (Math.random() - 0.5) * 3, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 3,
-        groesse: 1.2 + Math.random() * 1.0, grow: -0.6, leben: 0.35 + Math.random() * 0.3,
-        r: 1, g: 0.75, b: 0.35, r1: 0.8, g1: 0.2, b1: 0.04, deckkraft: 0.85, fadeStart: 0.3, ohneKollision: true,
+        // (Claude 20.12., Alex: „sollte man dahinter einzelne Flämmchen sehen?“ – nein: statt großer Kerzenflammen kleine
+        //  Glutbrocken, die vom Lavabrocken abplatzen. Nur Größe und Farbe geändert; Zahl, Lebensdauer und die Folge der
+        //  Zufallszahlen bleiben, damit die Runden Zug um Zug gleich ablaufen.)
+        groesse: 0.12 + Math.random() * 0.18, grow: -0.1, leben: 0.35 + Math.random() * 0.3,
+        r: 1, g: 0.62, b: 0.2, r1: 0.7, g1: 0.1, b1: 0.02, deckkraft: 0.95, fadeStart: 0.3, ohneKollision: true,
       });
     }
     for (let s = 0; s < 2; s++) {
       partikel.feuer.spawn({
         x, y, z, vx: (Math.random() - 0.5) * 14, vy: (Math.random() - 0.3) * 10, vz: (Math.random() - 0.5) * 14,
-        groesse: 0.25 + Math.random() * 0.2, grow: 0, leben: 0.5 + Math.random() * 0.5,
+        groesse: 0.13 + Math.random() * 0.15, grow: 0, leben: 0.5 + Math.random() * 0.5,
         r: 1, g: 0.9, b: 0.5, r1: 1, g1: 0.35, b1: 0.05, deckkraft: 1, fadeStart: 0.5, ohneKollision: true,
       });
     }
     for (let s = 0; s < 2; s++) {
       const a = Math.random();
       partikel.dampf.spawn({
-        x: lx + (x - lx) * a + (Math.random() - 0.5) * 1.5, y: ly + (y - ly) * a, z: lz + (z - lz) * a + (Math.random() - 0.5) * 1.5,
+        // (Rauch entsteht erst am Ende der Flamme – einige Bildschritte hinter dem Brocken –, nicht als dunkler Fleck mittendrin)
+        x: lx + (x - lx) * (a - 6) + (Math.random() - 0.5) * 1.5, y: ly + (y - ly) * (a - 6), z: lz + (z - lz) * (a - 6) + (Math.random() - 0.5) * 1.5,
         vx: (Math.random() - 0.5) * 1.2, vy: 0.6 + Math.random() * 0.8, vz: (Math.random() - 0.5) * 1.2,
-        groesse: 1.8 + Math.random() * 1.2, grow: 2.6, leben: 2.2 + Math.random() * 1.2,
-        r: 0.22, g: 0.19, b: 0.17, r1: 0.42, g1: 0.41, b1: 0.42, deckkraft: 0.42, fadeStart: 0.25, ohneKollision: true,
+        groesse: 1.5 + Math.random() * 1.1, grow: 2.8, leben: 2.2 + Math.random() * 1.2,
+        r: 0.13, g: 0.11, b: 0.10, r1: 0.36, g1: 0.34, b1: 0.34, deckkraft: 0.62, fadeStart: 0.25, ohneKollision: true,
       });
     }
   }
@@ -241,6 +251,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       });
     }
     // Alle brennbaren Häuser im Radius: Feuer (Mitte 0,8, Rand 0,4)
+    const ziele = [];                 // für die Zeichnung: wohin die Glutfetzen fliegen (ändert nichts an der Wirkung)
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar) continue;
       if (haus.zustand === "zerstoert") continue;
@@ -248,6 +259,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       if (d > brandRadius) continue;
       if (haus.zustand === "brennt") {
         brennen.setzeHaus(haus.id, { feuer: Math.min(1, haus.feuer + 0.3) });
+        ziele.push(dachPunkt(haus, false));
         continue;
       }
       // Alex 11.12.: nasse Häuser fangen schwächer Feuer; der Einschlag trocknet sie stark
@@ -255,7 +267,9 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       if (brennen.trockne) brennen.trockne(haus, 0.6);
       const staerke = (0.8 - 0.4 * (d / brandRadius)) * schutz;
       if (staerke >= 0.12) brennen.entzuende(haus, staerke);
+      ziele.push(dachPunkt(haus, staerke < 0.12));
     }
+    splitter.starte(p, ziele);
     // Etappe 6b3: Server meldet den Einschlag als Ereignis ins Netz
     if (einschlagCb) { try { einschlagCb([p.x, p.y, p.z]); } catch { /* Anzeige darf nicht brechen */ } }
   }
@@ -337,6 +351,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
 
   // ---- Schritt
   function aktualisiere(dt) {
+    splitter.aktualisiere(dt);
     // Benutzer verschwunden (abgeschossen/entfernt)? -> Modus schließen
     // Claude 11.12.: auch „flug“ schließt – sonst blieb am Server nach dem
     // Abheben ohne Schuss der Zielmodus offen (Spucken im Flug hätte gefeuert)
@@ -458,6 +473,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
 
   function aktualisiereNetz(dt) {
     zielmodusFrist(dt);
+    splitter.aktualisiere(dt);
     for (const e of netzBaelle.values()) {
       // t folgt dem Server, läuft aber lokal mit (gleichmäßig, keine Sprünge)
       if (e.zeitT > e.t) e.t = Math.min(e.zeitT, e.t + dt / FEUERBALL_DAUER);
@@ -473,6 +489,9 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   function einschlagNetz(pos) {
     if (!Array.isArray(pos) || pos.length !== 3) return;
     const p = { x: pos[0], y: pos[1], z: pos[2] };
+    // Glutfetzen zu den Häusern im Brandradius (der Brand selbst kommt mit dem Zustand vom Server)
+    splitter.starte(p, stadt.haeuser.filter(h => h.brennbar && h.zustand !== "zerstoert" &&
+      Math.hypot(h.position.x - p.x, h.position.z - p.z) <= brandRadius).map(h => dachPunkt(h, false)));
     for (let i = 0; i < 26; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 6 + Math.random() * 14;

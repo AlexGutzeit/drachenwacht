@@ -621,18 +621,19 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         break;
     }
   });
-  netz.beiClose(() => {
+  netz.beiClose((ereignis) => {
     const warVerbunden = verbunden;
     verbunden = false;
+    const abgeloest = !!ereignis && ereignis.code === 4001;   // in einem anderen Fenster weitergespielt (22.12.) – nicht zurückholen
     // Claude 11.12.: im wartenden Raum (vor/nach der Runde) selbst zurückkehren
-    if (raumDaten && raumDaten.zustand !== "laeuft" && raumSchluessel) {
+    if (!abgeloest && raumDaten && raumDaten.zustand !== "laeuft" && raumSchluessel) {
       seitStartSichtbar = false;
       starteRueckkehr();
       return;
     }
     if (warVerbunden && (seitStartSichtbar || raumDaten)) {
       seitStartSichtbar = false;
-      beiVerbindungVerloren();
+      beiVerbindungVerloren(ereignis);
     }
   });
 
