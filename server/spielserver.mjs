@@ -419,6 +419,9 @@ function adresseVon(req) {
 const proAdresse = new Map();   // Adresse -> offene Verbindungen
 
 wss.on("connection", (ws, req) => {
+  // Claude 22.12.2026: als ERSTES – auch gleich abgelehnte Verbindungen können noch einen Fehler auslösen (z. B. Rahmen über
+  // MAX_NACHRICHTEN). Ohne Empfänger beendet Node den ganzen Server, und alle Runden sind weg.
+  ws.on("error", () => {});
   const adresse = adresseVon(req);
   // Herkunft der Seite prüfen (nur wenn DW_ORIGINS gesetzt ist): fremde Seiten sollen den Server nicht fernsteuern
   if (ERLAUBTE_HERKUNFT.length && !ERLAUBTE_HERKUNFT.includes(String(req.headers.origin || ""))) {
@@ -481,7 +484,6 @@ wss.on("connection", (ws, req) => {
     }
     trenneAnfrage(ws, verbund); verlasseRaum(ws); connectionen.delete(ws); pusheRaeume();
   });
-  ws.on("error", () => {});
 });
 
 // Lebenszeichen (siehe HERZSCHLAG_MS): ohne Antwort auf zwei Pings → trennen (löst „close“ aus)
