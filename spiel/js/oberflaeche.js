@@ -212,12 +212,12 @@ export function erzeugeOberflaeche() {
 
   // Claude 12.12.: Kurz-Steuerhilfe auf dem Startbildschirm entfernt (Alex: steht in der Anleitung)
 
-  // Kurzer Hinweis (z. B. „zu tief für Looping“), blendet nach ~1,6 s aus
+  // Kurzer Hinweis (z. B. „zu tief für Looping“), blendet nach gut 2 s aus (lange später)
   let hinweisBis = 0;
   function zeigeHinweis(text) {
     el.hinweisAnzeige.textContent = text;
     el.hinweisAnzeige.hidden = false;
-    hinweisBis = performance.now() + 1600;
+    hinweisBis = performance.now() + Math.max(2200, 900 + 55 * String(text).length);     // lange Hinweise länger (Claude 23.12.)
   }
   function pruefeHinweis() {
     if (!el.hinweisAnzeige.hidden && performance.now() > hinweisBis) {

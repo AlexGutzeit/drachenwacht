@@ -4,8 +4,11 @@
 // unregelmäßiger Bergkranz am Rand (Gipfel, Sättel, Täler).
 
 import * as THREE from "three";
+import "./sparlicht.js";
+import { LICHT, beiTageszeit, sonnenVersatz, tageszeitWerte } from "./tageszeit.js";
 import { erzeugeZufall } from "./zufall.js";
 import { erzeugeVegetation } from "./vegetation.js";
+import { RELIEF } from "./relief.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 import { erzeugeUferTextur, erzeugeUferzier, erzeugeSpiegelung, erzeugeBergwald, bodenTexturen, UFER_WEITE, UFER_TIEFE_MAX } from "./landschaft.js";
 
@@ -228,10 +231,13 @@ export function erzeugeHohenfunktion(zufall) {
   /** Höhe des Umland-Gebirges (nur Zeichnung): gratige Kämme und Täler, nach außen immer höher. */
   function umland(x, z) {
     const r = Math.hypot(x, z);
-    const k = kamm(oRausch(x / 620 + 1.7, z / 620 + 4.1)) * 0.5 + kamm(oRausch(x / 270 + 9.3, z / 270 + 2.2)) * 0.28 + kamm(oRausch(x / 115 + 5.5, z / 115 + 7.7)) * 0.15 + kamm(oRausch(x / 52 + 3.3, z / 52 + 8.8)) * 0.07;
-    const weit = THREE.MathUtils.smoothstep(r, 700, 1900);
-    // hoch 2,6: breite Täler, steile, spitze Gipfel (statt runder Kuppen)
-    const u = 55 + Math.pow(k, 2.6) * (430 + 420 * weit) + 40 * weit;
+    // Claude 23.12.: Gratlinien statt einzelner Nadeln. Die Lage wird erst verbogen (Kämme schwingen und verzweigen sich), feinere Rippen sitzen nur
+    // auf den hohen Kämmen, und die höchsten Stellen werden zu Schultern gedrückt (vorher Potenz 2,6: überall, wo sich zwei Kämme kreuzten, stand ein Zuckerhut).
+    const vx = x + 150 * (oRausch(x / 330 + 31.2, z / 330 + 2.4) - 0.5) + 46 * (oRausch(x / 95 + 12.7, z / 95 + 8.1) - 0.5), vz = z + 150 * (oRausch(x / 330 + 5.8, z / 330 + 44.6) - 0.5) + 46 * (oRausch(x / 95 + 3.9, z / 95 + 27.5) - 0.5);
+    const k1 = kamm(oRausch(vx / 620 + 1.7, vz / 620 + 4.1)), k2 = kamm(oRausch(vx / 270 + 9.3, vz / 270 + 2.2)), k3 = kamm(oRausch(vx / 115 + 5.5, vz / 115 + 7.7)), k4 = kamm(oRausch(x / 52 + 3.3, z / 52 + 8.8));
+    const k = k1 * 0.50 + k2 * (0.16 + 0.16 * k1) + k3 * (0.05 + 0.13 * k2) + k4 * (0.02 + 0.06 * k3);
+    const weit = THREE.MathUtils.smoothstep(r, 700, 1900), p = Math.pow(k, 1.9), schulter = p < 0.42 ? p : 0.42 + (1 - Math.exp(-(p - 0.42) / 0.34)) * 0.34;
+    const u = 55 + schulter * (500 + 500 * weit) + 40 * weit;
     const g = gletscher(x, z);
     if (g) return u + (g.h(u) - u) * g.w;
     const v = vulkan(x, z);
@@ -353,19 +359,17 @@ export function erzeugeWelt({ szene, seed }) {
   const hohen = erzeugeHohenfunktion(zufall);
 
   // ---- Himmel (Verlaufskuppel) + Nebel
-  const HIMMEL_ZENNIT = new THREE.Color(0x3a6db4);
-  const HIMMEL_HORIZONT = new THREE.Color(0xd3deea);
   const himmel = new THREE.Mesh(
     new THREE.SphereGeometry(3200, 24, 12),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      defines: { FEIN: 1 },
       uniforms: {
-        uZennit: { value: HIMMEL_ZENNIT.clone().convertSRGBToLinear() },
-        uHorizont: { value: HIMMEL_HORIZONT.clone().convertSRGBToLinear() },
-        uZeit: { value: 0 },
-        uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() },
+        uZennit: LICHT.uZennit, uHorizont: LICHT.uHorizont, uSonne: LICHT.uSonne, uSchein: LICHT.uSchein, uScheinWeit: LICHT.uScheinWeit,   // tageszeit.js
+        uWolkeHell: LICHT.uWolkeHell, uWolkeDunkel: LICHT.uWolkeDunkel,
+        uZeit: { value: 0 }, uWolken: LICHT.uWolken, uSterne: LICHT.uSterne, uBlitz: LICHT.uBlitz, uVulkan: LICHT.uVulkan, uVRicht: { value: new THREE.Vector3(hohen.vulkanOrt ? hohen.vulkanOrt.x : 0, 260, hohen.vulkanOrt ? hohen.vulkanOrt.z : -1000).normalize() },
       },
       vertexShader: `
         varying vec3 vRichtung;
@@ -377,7 +381,7 @@ export function erzeugeWelt({ szene, seed }) {
         uniform vec3 uZennit;
         uniform vec3 uHorizont;
         uniform float uZeit;
-        uniform vec3 uSonne;
+        uniform vec3 uSonne; uniform vec3 uSchein; uniform float uScheinWeit; uniform vec3 uWolkeHell; uniform vec3 uWolkeDunkel; uniform float uWolken; uniform float uSterne; uniform float uBlitz; uniform float uVulkan; uniform vec3 uVRicht;
         varying vec3 vRichtung;
         // ACES-Filmic (Näherung), passend zum Tonemapping der Szenenmaterialien
         vec3 aces(vec3 x) {
@@ -396,30 +400,55 @@ export function erzeugeWelt({ szene, seed }) {
           vec3 c = mix(uHorizont, uZennit, pow(max(h, 0.0), 0.6));
           // Sonne: Scheibe + weiter Schein
           float sd = max(dot(dir, uSonne), 0.0);
-          c += vec3(1.0, 0.86, 0.6) * (pow(sd, 900.0) * 6.0 + pow(sd, 40.0) * 0.35 + pow(sd, 6.0) * 0.10);
+          c += uSchein * (pow(sd, 900.0) * 6.0 + pow(sd, 40.0) * (0.25 + uScheinWeit) + pow(sd, 6.0) * uScheinWeit);
+          // Claude 23.12.: Sterne (funkeln leicht, Milchstraße als zarter Schleier) und der Mond an der Stelle der Lichtquelle
+          if (uSterne > 0.0 && h > -0.02) {
+            vec3 a = abs(dir); vec2 st = a.y > max(a.x, a.z) ? dir.xz / a.y : a.x > a.z ? dir.yz / a.x + 3.0 : dir.xy / a.z + 7.0; float band = exp(-pow(dot(dir, normalize(vec3(0.6, 0.35, -0.7))) * 3.2, 2.0));
+            for (int k = 0; k < 2; k++) { vec2 q = st * (k == 0 ? 70.0 : 150.0), i = floor(q), f = fract(q) - 0.5; float z = hHash(i + float(k) * 91.0); if (z > (k == 0 ? 0.955 : 0.93 - 0.05 * band)) { vec2 o = vec2(hHash(i + 5.0), hHash(i + 9.0)) * 0.6 - 0.3; float g = smoothstep(k == 0 ? 0.13 : 0.17, 0.0, length(f - o)) * (0.35 + 0.65 * hHash(i + 13.0)) * (0.75 + 0.25 * sin(uZeit * (1.5 + 3.0 * z) + z * 900.0)); c += mix(vec3(0.7, 0.82, 1.0), vec3(1.0, 0.86, 0.68), hHash(i + 21.0)) * g * (k == 0 ? 0.9 : 0.4) * uSterne * smoothstep(0.0, 0.25, h); } }
+            c += vec3(0.020, 0.024, 0.040) * band * (0.4 + 0.9 * hFbm(dir.xz * 5.0 + dir.y * vec2(4.0, -3.0))) * uSterne * smoothstep(0.0, 0.3, h);
+            vec3 mx = normalize(cross(uSonne, vec3(0.0, 1.0, 0.0))), my = cross(mx, uSonne); vec2 m = vec2(dot(dir, mx), dot(dir, my)) / 0.034; float mr = length(m); if (sd > 0.9 && mr < 1.0) { float kugel = sqrt(1.0 - mr * mr), meer = hFbm(m * 1.7 + 4.0) * 0.65 + hRausch(m * 6.0) * 0.35; c = mix(c, vec3(0.95, 0.93, 0.84) * (0.62 + 0.55 * smoothstep(0.62, 0.35, meer)) * (0.7 + 0.3 * kugel), smoothstep(1.0, 0.94, mr)); }
+          }
           // Wolken auf einer gedachten Ebene über der Welt; zum Horizont hin lösen sie sich im Dunst auf
+          // Claude 23.12.: verwirbelte Haufenwolken mit Eigenschatten – Dichte in Richtung Sonne noch einmal gemessen: dort dicht = Schattenseite
           if (h > 0.03) {
             vec2 w = dir.xz / (dir.y + 0.18) * 1.5 + vec2(uZeit * 0.006, uZeit * 0.0025);
-            float dichte = hFbm(w) * 0.78 + hRausch(w * 5.3 + 4.0) * 0.22;
-            float wolke = smoothstep(0.50, 0.74, dichte) * smoothstep(0.03, 0.22, h);
-            float licht = 0.72 + 0.28 * smoothstep(0.4, 0.8, hRausch(w * 1.3 + uSonne.xz * 0.3));   // sonnenzugewandte Seite heller
-            vec3 wolkenFarbe = mix(vec3(0.62, 0.68, 0.78), vec3(1.0, 0.99, 0.96), licht) * (0.95 + 0.5 * pow(sd, 8.0));
-            c = mix(c, wolkenFarbe, wolke * 0.85);
+            vec2 wirbel = vec2(hRausch(w * 1.7 + 3.0), hRausch(w * 1.7 + 11.0)) - 0.5; w += wirbel * 0.20;
+#if FEIN
+            float fein = hRausch(w * 5.3 + 4.0) * 0.55 + hRausch(w * 11.7 + uZeit * 0.02) * 0.30 + hRausch(w * 25.0 - uZeit * 0.03) * 0.15, dichte = hFbm(w) * 0.70 + fein * 0.30, ab0 = mix(0.72, 0.16, uWolken);
+            vec2 zurSonne = uSonne.xz / (abs(uSonne.y) + 0.35) * 0.16; float davor = hFbm(w + zurSonne) * 0.70 + hRausch((w + zurSonne) * 5.3 + 4.0) * 0.30;
+#else       // sparsam (Mittel, Niedrig): halb so viel Rauschen, Schattenseite aus einer groben Probe
+            float fein = hRausch(w * 5.3 + 4.0), dichte = hFbm(w) * 0.74 + fein * 0.26, ab0 = mix(0.72, 0.16, uWolken), davor = hRausch(w + uSonne.xz / (abs(uSonne.y) + 0.35) * 0.16) * 0.5 + 0.25;
+#endif
+            float dick = smoothstep(ab0 - 0.02, ab0 + 0.34, dichte), wolke = smoothstep(ab0, ab0 + 0.17, dichte) * smoothstep(0.03, 0.20, h);
+            float licht = clamp(0.58 + (dichte - davor) * 3.4 - dick * 0.34, 0.0, 1.0); float saum = (1.0 - dick) * pow(sd, 5.0);        // dünner Rand vor der Sonne leuchtet
+            vec3 wolkenFarbe = mix(uWolkeDunkel, uWolkeHell, licht) * (0.92 + 0.22 * fein) + uSchein * saum * 0.9;
+            c = mix(c, wolkenFarbe, wolke * mix(0.88, 0.97, uWolken));
+            c += vec3(0.42, 0.48, 0.62) * uBlitz * (0.25 + 0.9 * wolke * hRausch(w * 0.8 + 20.0));
           }
+          // Ausbruch: der Himmel über dem Vulkan glüht, die übrigen Wolken fangen den Widerschein
+          if (uVulkan > 0.003) { float v = max(dot(dir, uVRicht), 0.0); c = mix(c, c * vec3(1.05, 0.62, 0.50), min(uVulkan, 1.0) * 0.55); c += vec3(0.62, 0.13, 0.025) * uVulkan * (pow(v, 9.0) * 0.75 + pow(v, 2.5) * 0.16) * (0.92 + 0.08 * sin(uZeit * 9.0)); }
           c = mix(unten, c, smoothstep(-0.1, 0.02, h));
           c = pow(aces(c), vec3(0.4545));
           gl_FragColor = vec4(c, 1.0);
         }`,
     })
   );
-  szene.add(himmel);
+  himmel.renderOrder = 3; szene.add(himmel);                 // zuletzt: Wolken nur dort rechnen, wo wirklich Himmel zu sehen ist
+  // Claude 23.12.: Regenbogen (vulkanregie.js) – 42° um den Gegenpunkt der Sonne, in der Regenwand vor den Bergen, innen etwas heller
+  if (typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node)) nurOptik(() => {
+    const bogen = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ uniforms: { uBogen: LICHT.uBogen, uSonne: LICHT.uSonne }, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending,
+      vertexShader: "varying vec3 vD; uniform float uBogen; void main() { vD = position; gl_Position = uBogen > 0.004 ? projectionMatrix * viewMatrix * vec4(cameraPosition + position * 430.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }",
+      fragmentShader: `varying vec3 vD; uniform float uBogen; uniform vec3 uSonne; vec3 spek(float t) { vec3 c = mix(vec3(0.42, 0.10, 0.85), vec3(0.10, 0.35, 1.0), smoothstep(0.04, 0.24, t)); c = mix(c, vec3(0.08, 0.72, 0.30), smoothstep(0.26, 0.44, t)); c = mix(c, vec3(1.0, 0.82, 0.12), smoothstep(0.46, 0.62, t)); c = mix(c, vec3(1.0, 0.36, 0.05), smoothstep(0.64, 0.78, t)); return mix(c, vec3(0.95, 0.06, 0.05), smoothstep(0.80, 0.94, t)); }
+        void main() { vec3 d = normalize(vD), g = -normalize(vec3(uSonne.x, min(uSonne.y, 0.34), uSonne.z)); float a = acos(clamp(dot(d, normalize(g)), -1.0, 1.0)), t = (a - 0.700) / 0.052, u = (0.955 - a) / 0.075; vec3 c = vec3(0.0); if (t > 0.0 && t < 1.0) c += spek(t) * pow(sin(t * 3.1416), 0.6) * 0.33; if (u > 0.0 && u < 1.0) c += spek(u) * sin(u * 3.1416) * 0.09; c += vec3(0.05) * smoothstep(0.70, 0.45, a); float s = uBogen * smoothstep(-0.03, 0.10, d.y); gl_FragColor = vec4(c * s, 1.0); }` }));
+    bogen.frustumCulled = false; bogen.renderOrder = 7; szene.add(bogen);
+  });
   // Claude 19.12. (Alex: natürlichere Optik): Dunst, der mit der Entfernung stetig dichter wird (vorher linear ab 380 m) –
   // nahe Dinge bleiben klar, ferne Berge werden blass und bläulich (Luftperspektive)
-  szene.fog = new THREE.FogExp2(0xc6d4e3, 0.00047);
+  szene.fog = new THREE.FogExp2(tageszeitWerte().dunst, tageszeitWerte().dunstDichte);
 
   // ---- Sonne (warm) mit weichen Schatten + Hemisphärenlicht
   const sonne = new THREE.DirectionalLight(0xffe6c4, 2.65);
-  sonne.position.set(320, 520, 180);
+  sonne.position.copy(sonnenVersatz);
   sonne.castShadow = true;
   sonne.shadow.mapSize.set(2048, 2048);
   sonne.shadow.camera.near = 50;
@@ -429,10 +458,17 @@ export function erzeugeWelt({ szene, seed }) {
   sonne.shadow.camera.right = SCHATTEN_WEITE;
   sonne.shadow.camera.top = SCHATTEN_WEITE;
   sonne.shadow.camera.bottom = -SCHATTEN_WEITE;
-  sonne.shadow.bias = -0.0006;
+  sonne.shadow.bias = -0.0006; sonne.shadow.normalBias = 0.35;       // tiefe Sonne: sonst Punktmuster auf schräg beschienenen Rundungen
   szene.add(sonne);
   // Himmel bläulich, Boden grünlich -> räumlicheres Licht
-  szene.add(new THREE.HemisphereLight(0xc6daf5, 0x7b8662, 1.0));
+  const himmelslicht = new THREE.HemisphereLight(0xc6daf5, 0x7b8662, 1.0); let lichtBasis = 1; const lichtFarbe = new THREE.Color(0xc6daf5), bodenFarbe = new THREE.Color(0x7b8662), GLUTLICHT = new THREE.Color(1.0, 0.26, 0.08);
+  szene.add(himmelslicht);
+  // Farben je Tageszeit (tageszeit.js); die Abmeldung hängt an der Himmelskuppel – ein Weltwechsel gibt sie frei
+  const nebel = szene.fog || new THREE.FogExp2(0, 0.0005);
+  himmel.geometry.addEventListener("dispose", beiTageszeit((t) => {
+    sonne.color.setHex(t.sonnenFarbe); sonne.intensity = t.sonnenKraft; lichtFarbe.setHex(t.himmelLicht); bodenFarbe.setHex(t.bodenLicht); himmelslicht.color.copy(lichtFarbe); himmelslicht.groundColor.copy(bodenFarbe); himmelslicht.intensity = lichtBasis = t.lichtKraft;
+    nebel.color.setHex(t.dunst); nebel.density = t.dunstDichte;
+  }));
 
   // ---- Gelände (Mesh + Höhen-/Flächenfarben)
   const GROESSE = WELT_RADIUS * 2 + 200;
@@ -562,7 +598,7 @@ export function erzeugeWelt({ szene, seed }) {
   const bodenU = nurOptik(() => bodenTexturen());   // Gras-/Fels-/Sandtextur (landschaft.js), von allen Welten geteilt
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
-    Object.assign(shader.uniforms, bodenU);
+    Object.assign(shader.uniforms, bodenU, { uHelle: LICHT.uHelle, uRelief: RELIEF.uRelief, uRGras: RELIEF.uRGras, uRFels: RELIEF.uRFels, uRSand: RELIEF.uRSand });
     shader.uniforms.uHoehlenOrte = { value: new THREE.Vector4(HÖHLEN_ORTE.wasser.x, HÖHLEN_ORTE.wasser.z, HÖHLEN_ORTE.feuer.x, HÖHLEN_ORTE.feuer.z) };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFarbH;\nattribute vec2 aEis;\nvarying float vFarbH;\nvarying vec2 vEis;\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
@@ -573,7 +609,7 @@ export function erzeugeWelt({ szene, seed }) {
         varying float vFarbH;
         varying vec2 vEis;
         varying float vWeltNormalY;${SPUR_GLSL}
-        uniform sampler2D uTexGras, uTexFels, uTexSand;
+        uniform sampler2D uTexGras, uTexFels, uTexSand, uRGras, uRFels, uRSand; uniform float uRelief; uniform float uHelle; float sandRelief = 0.0;
         uniform vec4 uHoehlenOrte;
         uniform vec3 uMittelGras, uMittelFels, uMittelSand;
         float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -641,7 +677,7 @@ export function erzeugeWelt({ szene, seed }) {
             if (sand > 0.01) sandFarbe *= mix(vec3(1.0), mix(texture2D(uTexSand, q / 23.0).rgb, texture2D(uTexSand, q / 3.1).rgb, texNah) / uMittelSand, 0.85);
             diffuseColor.rgb = mix(diffuseColor.rgb, sandFarbe, sand);
             gruen *= 1.0 - sand;
-            sandAnteil = sand;
+            sandAnteil = sand; sandRelief = sand;
           }
           // Claude 12.12.: Berge – statt einer einheitlich braunen Fläche Felsbänder (Schichtung entlang der Höhe),
           // Grasflecken auf flachen Stellen im unteren Teil (bricht die Farbkante zur Wiese auf) und Schnee auf
@@ -732,6 +768,18 @@ export function erzeugeWelt({ szene, seed }) {
             dW += vec3(f0 - fx, 0.0, f0 - fz) * 2.4 * bNah;
           }
           normal = normalize(normal + (viewMatrix * vec4(dW * bergFuell, 0.0)).xyz);
+        }
+        // Claude 23.12.: Relief aus den Karten der Texturen (relief.js) – Risse und Absätze im Fels, Halme, Sandrippeln
+        if (uRelief > 0.0) {
+          vec2 q = vWeltPos.xz; float rD = distance(cameraPosition, vWeltPos), rN = 1.0 - smoothstep(50.0, 230.0, rD), rM = gRausch(q / 11.0 + 7.3), seite = 1.0 - smoothstep(0.55, 0.86, vWeltNormalY);
+          vec2 qd = vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799), uvS = vec2(dot(q, vec2(0.7071)), vWeltPos.y);
+          vec3 rG = texture2D(uRGras, q / 4.3).rgb, rO = texture2D(uRFels, q / 9.0).rgb, rS = texture2D(uRFels, uvS / 9.0).rgb, rF = texture2D(uRFels, uvS / 57.0).rgb, rZ = texture2D(uRFels, qd / 57.0 + 0.2).rgb, rD2 = texture2D(uRSand, q / 3.1).rgb;
+          vec2 nG = rG.xy * 2.0 - 1.0, nO = rO.xy * 2.0 - 1.0, nS = rS.xy * 2.0 - 1.0, nF = rF.xy * 2.0 - 1.0, nZ = rZ.xy * 2.0 - 1.0, nD = rD2.xy * 2.0 - 1.0;
+          float boden = (1.0 - bergFuell) * rN; vec3 dR = vec3(nG.x, 0.0, nG.y) * boden * (1.0 - sandRelief) * 0.75 + vec3(nD.x, 0.0, nD.y) * boden * sandRelief * 0.9;
+          vec3 oben = vec3(nO.x, 0.0, nO.y) * rN * 1.1 + vec3(nZ.x, 0.0, nZ.y) * 0.8, wand = vec3(nS.x * 0.7071, nS.y, nS.x * 0.7071) * rN * 1.3 + vec3(nF.x * 0.7071, nF.y, nF.x * 0.7071) * 1.2;
+          dR += mix(oben, wand, seite) * bergFuell; normal = normalize(normal + (viewMatrix * vec4(dR, 0.0)).xyz * uRelief);
+          float tief = mix(mix(rG.b, rD2.b, sandRelief), mix(rO.b, rS.b, seite), bergFuell), fernT = mix(rZ.b, rF.b, seite);
+          diffuseColor.rgb *= mix(1.0, 0.62 + 0.76 * tief, rN * mix(0.55, 0.9, bergFuell)) * mix(1.0, 0.70 + 0.60 * fernT, bergFuell * 0.8);
         }`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.5, spurNass);
@@ -739,13 +787,13 @@ export function erzeugeWelt({ szene, seed }) {
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(1.0, 0.3, 0.04) * spurGlut * 1.3;
         // Berghänge im eigenen Schatten waren fast schwarz: etwas Streulicht vom Himmel dazu
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.92, 0.98, 1.1) * bergFuell * 0.22;
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.92, 0.98, 1.1) * bergFuell * 0.22 * uHelle;
         if (spurPfuetze > 0.0) {   // Pfützen spiegeln den Himmel, flach gesehen stärker
           float fres = 0.2 + 0.8 * pow(1.0 - abs(normalize(cameraPosition - vWeltPos).y), 3.0);
           totalEmissiveRadiance += vec3(0.42, 0.55, 0.7) * fres * spurPfuetze * 0.55;
         }`);
   };
-  const gelände = new THREE.Mesh(geoOptik, geländeMat);
+  const gelände = new THREE.Mesh(geoOptik, geländeMat); gelände.renderOrder = 1;      // nach Häusern, Bäumen, Drachen: verdeckter Boden wird gar nicht erst berechnet
   // Höhe des GEZEICHNETEN feinen Netzes, genau so, wie seine Dreiecke liegen (baeche.js legt Wasser und Lava darauf
   // und tieft ihr Bett in dieses Netz ein; das gespielte Gelände hill() bleibt davon unberührt)
   const netzHoehe = (x, z) => {
@@ -797,7 +845,7 @@ export function erzeugeWelt({ szene, seed }) {
       const a = p.getY(iz * n + ix), b = p.getY((iz + 1) * n + ix), c = p.getY((iz + 1) * n + ix + 1), d = p.getY(iz * n + ix + 1);
       return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
     };
-    const umlandNetz = new THREE.Mesh(g, geländeMat);
+    const umlandNetz = new THREE.Mesh(g, geländeMat); umlandNetz.renderOrder = 2;
     umlandNetz.name = "umland";
     szene.add(umlandNetz);
   });
@@ -820,7 +868,7 @@ export function erzeugeWelt({ szene, seed }) {
     }
     return n ? summe / n : 0;
   })();
-  const wasserUniforms = { uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: { value: new THREE.Vector3(320, 520, 180).normalize() },
+  const wasserUniforms = { uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: LICHT.uSonne, uSpHorizont: LICHT.uSpHorizont, uSpZenit: LICHT.uSpZenit, uGlanz: LICHT.uGlanz, uWasserLicht: LICHT.uWasserLicht,
     // Claude 12.12.: See-Mitte/-Radius/-Tiefe für Tiefenfarbe und Uferschaum
     uSee: { value: new THREE.Vector4(hohen.see.x, hohen.see.z, hohen.see.radius, hohen.see.tiefe + 3.5) },
     // Claude 19.12.: gezeichnete Wassertiefe rund um den See (das Ufer ist kein Kreis mehr) + Spiegelung (landschaft.js)
@@ -849,7 +897,7 @@ export function erzeugeWelt({ szene, seed }) {
           gl_Position = projectionMatrix * viewMatrix * welt;
         }`,
       fragmentShader: `
-        uniform vec3 uSonne;
+        uniform vec3 uSonne; uniform vec3 uSpHorizont; uniform vec3 uSpZenit; uniform vec3 uGlanz; uniform vec3 uWasserLicht;
         uniform float uZeit;
         uniform vec4 uSee;
         uniform float uUfer;
@@ -896,13 +944,13 @@ export function erzeugeWelt({ szene, seed }) {
           vec2 uu = (p - uUferOrt.xy) / uUferOrt.z * 0.5 + 0.5;
           if (uu.x > 0.0 && uu.x < 1.0 && uu.y > 0.0 && uu.y < 1.0) tiefe = texture2D(uUferTex, uu).r * ${UFER_TIEFE_MAX.toFixed(1)};
           float t = 1.0 - exp(-tiefe * 0.38);
-          vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.008, 0.07, 0.16), t);
+          vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.008, 0.07, 0.16), t) * uWasserLicht;
           // Himmel spiegelt sich: flach gesehen stark, von oben kaum
           // Claude 19.12.: flach gesehen spiegelt ein See fast vollständig (vorher höchstens 70 % und hoch 4 – die Spiegelung
           // der Landschaft war kaum zu sehen)
           float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(viewDir, normal), 0.0), 3.2);
           vec3 r = reflect(-viewDir, normal);
-          vec3 himmel = mix(vec3(0.75, 0.80, 0.86), vec3(0.19, 0.38, 0.70), pow(clamp(r.y, 0.0, 1.0), 0.6));
+          vec3 himmel = mix(uSpHorizont, uSpZenit, pow(clamp(r.y, 0.0, 1.0), 0.6));
           // Claude 19.12.: Berge, Bäume, Drachen spiegeln sich (zweiter Zeichendurchgang, nur bei hoher Grafikstufe am See);
           // die Wellen verzerren das Spiegelbild
           if (uSpiegelAn > 0.5) {
@@ -917,11 +965,11 @@ export function erzeugeWelt({ szene, seed }) {
           // Sonne: scharfer Glanz + breites Glitzern auf den Wellenkämmen
           vec3 halbe = normalize(uSonne + viewDir);
           float nh = max(dot(normal, halbe), 0.0);
-          c += vec3(1.0, 0.92, 0.75) * (pow(nh, 260.0) * 2.2 + pow(nh, 36.0) * 0.16);
+          c += uGlanz * (pow(nh, 260.0) * 2.2 + pow(nh, 36.0) * 0.16);
           // Uferschaum: schmaler, atmender Saum
           float saum = 1.0 - smoothstep(0.0, 0.9, tiefe);
           float schaum = saum * smoothstep(0.35, 0.7, wRausch(p * 0.9 + vec2(uZeit * 0.25, 0.0)) * 0.55 + 0.25 * sin(uZeit * 1.3 + tiefe * 9.0) + 0.3);
-          c = mix(c, vec3(0.92, 0.96, 0.98), clamp(schaum, 0.0, 1.0) * 0.75);
+          c = mix(c, vec3(0.92, 0.96, 0.98) * min(vec3(1.0), uWasserLicht * 1.7), clamp(schaum, 0.0, 1.0) * 0.75);
           c = pow(aces(c), vec3(0.4545));
           // am Ufer durchscheinend (Sandgrund), in der Mitte deckend
           gl_FragColor = vec4(c, max(mix(0.55, 0.97, smoothstep(0.0, 1.6, tiefe)), min(0.97, fresnel * 0.95)));   // wo es spiegelt, scheint der Grund nicht durch
@@ -948,11 +996,12 @@ export function erzeugeWelt({ szene, seed }) {
   // Schattenkamera an den Spieler koppeln
   function aktualisiere(dt, zielPos) {
     wasserUniforms.uZeit.value += dt;
-    himmel.material.uniforms.uZeit.value += dt;
+    himmel.material.uniforms.uZeit.value += dt; himmelslicht.intensity = lichtBasis + LICHT.uBlitz.value * 2.4 + LICHT.uVulkan.value * 0.55;      // Blitz (wetter.js), Glutschein (vulkanregie.js)
+    { const v = Math.min(1, LICHT.uVulkan.value) * (0.42 + 0.08 * Math.sin(himmel.material.uniforms.uZeit.value * 7.0)); himmelslicht.color.copy(lichtFarbe).lerp(GLUTLICHT, v); himmelslicht.groundColor.copy(bodenFarbe).lerp(GLUTLICHT, v * 0.5); }
     pflanzen.aktualisiere(dt, zielPos);
     const sx = Math.round(zielPos.x / 4) * 4;
     const sz = Math.round(zielPos.z / 4) * 4;
-    sonne.position.set(sx + 320, zielPos.y + 520, sz + 180);
+    sonne.position.set(sx + sonnenVersatz.x, zielPos.y + sonnenVersatz.y, sz + sonnenVersatz.z);
     sonne.target.position.set(sx, zielPos.y, sz);
     sonne.target.updateMatrixWorld();
   }
@@ -967,7 +1016,7 @@ export function erzeugeWelt({ szene, seed }) {
     aktualisiere,
     setzeSchattenQualitaet,
     // 0 niedrig … 2 hoch, 3 sehr hoch; die Spiegelung im See gibt es ab „hoch“ (512 px) bzw. „sehr hoch“ (1024 px)
-    setzePflanzenQualitaet: (stufe) => { pflanzen.setzeQualitaet(stufe); zier.spiegel.setzeGroesse(stufe >= 3 ? 1024 : stufe >= 2 ? 512 : 0);
+    setzePflanzenQualitaet: (stufe) => { pflanzen.setzeQualitaet(stufe); const fein = stufe >= 2 ? 1 : 0; if (himmel.material.defines.FEIN !== fein) { himmel.material.defines.FEIN = fein; himmel.material.needsUpdate = true; } zier.spiegel.setzeGroesse(stufe >= 3 ? 1024 : stufe >= 2 ? 512 : 0);
       if (zier.bergwald) zier.bergwald.setzeAnteil(stufe >= 2 ? 1 : stufe === 1 ? 0.6 : 0.35); },
     zier,         // für Tests (Anzahl Halme, Spiegelgröße)
     /** vor jedem Hauptbild aufrufen (main.js): zeichnet bei Bedarf das Spiegelbild für den See */
@@ -981,5 +1030,6 @@ export function erzeugeWelt({ szene, seed }) {
     // Tiefenkarte des Sees (Seewasser-Schattierer): baeche.js trägt die Rinne der Flussmündung nach (nur Zeichnung)
     uferTiefe: { textur: wasserUniforms.uUferTex.value, x: hohen.see.x, z: hohen.see.z, weite: UFER_WEITE, tiefeMax: UFER_TIEFE_MAX },
     wasserHoehe: WASSER_HOEHE,
+    sonnenRichtung: himmel.material.uniforms.uSonne.value,   // Einheitsvektor zur Sonne (nachbild.js: Sonnenstrahlen)
   };
 }

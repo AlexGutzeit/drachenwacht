@@ -12,6 +12,7 @@
 // weiß-gelb -> orange -> rot -> Rauch-Verlauf der Flammen).
 
 import * as THREE from "three";
+import { LICHT } from "./tageszeit.js";
 
 // Weiche Punkt-Sprites: pikselwechtes GAUSS-Abklingen (Mitte am hellsten,
 // exponentiell weich) – Canvas-Radialgradienten mit Farbstopps erzeugen
@@ -92,7 +93,7 @@ const VERTEX = `
   }`;
 
 const FRAGMENT = `
-  uniform sampler2D uSprite;
+  uniform sampler2D uSprite; uniform float uHelle;
   varying vec4 vColor;
   varying float vWinkel;
   void main() {
@@ -101,7 +102,7 @@ const FRAGMENT = `
     uv = mat2(c, -s, s, c) * uv + 0.5;
     float a = texture2D(uSprite, uv).a * vColor.a;
     if (a < 0.004) discard;
-    gl_FragColor = vec4(vColor.rgb, a);
+    gl_FragColor = vec4(vColor.rgb * mix(uHelle, 1.0, smoothstep(0.15, 0.40, vColor.r - vColor.b)), a);   // nachts leuchtet nur, was glüht
   }`;
 
 const QUALITAETS_STUFEN = [1.0, 0.75, 0.55, 0.4];
@@ -152,7 +153,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
 
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uSprite: { value: sprite }, uScale: { value: 620 } },
+    uniforms: { uSprite: { value: sprite }, uScale: { value: 620 }, uHelle: LICHT.uHelle },
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
     transparent: true, depthWrite: tiefeSchreiben, depthTest: true,
     blending: additiv ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -325,5 +326,8 @@ export function erzeugePartikelSystem({ szene }) {
     for (const p of alle) p.mat.uniforms.uScale.value = s;
   };
 
-  return { wasser, feuer, dampf, gischt, schreibeAlle, setzeQualitaet, setzeViewport };
+  /** Tiefe der Tropfen nicht festhalten – die Kontaktschatten (nachbild.js) hielten sie sonst für feste Kugeln und umrandeten sie dunkel. */
+  const setzeTiefe = (an) => { for (const p of alle) if (p.tiefeWar) p.mat.depthWrite = an; };
+  for (const p of alle) p.tiefeWar = p.mat.depthWrite;
+  return { wasser, feuer, dampf, gischt, schreibeAlle, setzeQualitaet, setzeViewport, setzeTiefe };
 }

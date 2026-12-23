@@ -250,8 +250,11 @@ Code: [MIT](LICENSE).
 - **Texturen** (`spiel/texturen/`): „Leafy Grass“, „Rock Face 03“, „Sand 01“, „Clay Roof Tiles 02“,
   „White Rough Plaster“, „Medieval Blocks 03“, „Weathered Brown Planks“, „Roof Slates 02“, „Thatch Roof Angled“
   und „Medieval Red Brick“ von
-  [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (verkleinert auf 1024 bzw. 512 px).
+  [Poly Haven](https://polyhaven.com), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (verkleinert auf 1024 bzw. 512 px). In `texturen/relief/` liegen die
+  zugehörigen Reliefkarten (Neigung und Höhe in einem Bild zusammengefasst).
+- **Klänge und Musik** (`spiel/klang/`): Aufnahmen von freesound.org, OpenGameArt und Wikimedia Commons, alle CC0 oder gemeinfrei –
+  jede Datei mit Herkunft in `spiel/klang/QUELLEN.md`.
 - **Bauteile der einfachen Häuser** (ohne Browser und als Rückfall): Kenney (www.kenney.nl), CC0 · **Mauer und
-  Türme:** KayKit Medieval Builder Pack von Kay Lousberg (www.kaylousberg.com), CC0 · **Natur:** Quaternius
+  Türme:** KayKit Medieval Builder Pack von Kay Lousberg (www.kaylousberg.com), CC0 · **Natur und Dorfbewohner:** Quaternius
   (quaternius.com), CC0 – Lizenzdateien in `spiel/modelle/`.
 - **three.js:** © three.js authors, MIT.

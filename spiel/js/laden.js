@@ -52,7 +52,7 @@ export async function beendeLaden({ renderer, szene, kamera }) {
   } catch (e) { console.warn("Shader-Vorbereitung:", e); }
   zeige(0.96, "Gleich geht's los");
   // ein paar echte Bilder zeichnen lassen (Schatten-Shader, Puffer), dann weich ausblenden
-  for (let i = 0; i < 20; i++) await naechstesBild();
+  for (let i = 0; i < 6; i++) await naechstesBild();
   zeige(1);
   if (!el.wurzel) return;
   el.wurzel.classList.add("weg");

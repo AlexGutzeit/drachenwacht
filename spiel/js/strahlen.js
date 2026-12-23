@@ -437,6 +437,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   }
 
   function emitWasser(q) {
+    const unsichtbar = !!partikel.strahlBild;   // gezeichnet wird in strahlbild.js; hier nur noch die Wirkung (Claude 23.12.)
     const v = vorratHole(q.id);
     const leer = v.tank <= 0.001;
     const speed = strahlTempo(q.tempo) * (leer ? 0.45 : 1);   // gleich wie Feuer (strahl-werte.js)
@@ -471,7 +472,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
           groesse: 0.55 + gross * gross * 1.1, grow: 1.5,
           leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
           r: 0.22, g: 0.56, b: 1.0, r1: 0.55, g1: 0.82, b1: 1.0,
-          deckkraft: 0.85 + gross * 0.15, fadeStart: 0.75,
+          deckkraft: unsichtbar ? 0 : 0.85 + gross * 0.15, fadeStart: 0.75,
           // Claude 12.12.: leerer Tank tröpfelt nur noch zur Schau (vorher ~4 % Restwirkung; Feuer ohne Glut hat keine)
           menge: leer ? 0 : tropfenMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
         });
@@ -492,7 +493,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
           groesse: 0.35 + Math.random() * 0.4, grow: 2.6,
           leben: 0.5 + Math.random() * 0.5,
           r: 0.66, g: 0.8, b: 0.94, r1: 0.88, g1: 0.93, b1: 0.98,
-          deckkraft: 0.3, fadeStart: 0.15, ohneKollision: true,
+          deckkraft: unsichtbar ? 0 : 0.3, fadeStart: 0.15, ohneKollision: true,
         });
       }
       // Sprühschleier: löst sich entlang der Bahn ab (ab dem Aufreißen), fliegt langsamer, zieht nach und verweht
@@ -514,13 +515,14 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
           groesse: 0.6 + t * 1.2 + Math.random() * 0.5, grow: 2.4,
           leben: 0.7 + Math.random() * 0.7,
           r: 0.72, g: 0.84, b: 0.95, r1: 0.9, g1: 0.94, b1: 0.98,
-          deckkraft: 0.26 + Math.random() * 0.12, fadeStart: 0.1, ohneKollision: true,
+          deckkraft: (0.26 + Math.random() * 0.12) * (unsichtbar ? 0 : 1), fadeStart: 0.1, ohneKollision: true,
         });
       }
     }
   }
 
   function emitFeuer(q) {
+    const unsichtbar = !!partikel.strahlBild;
     const dir = q.richtung;
     const vel = q.vel || null;
     // Reichweite ~30–42 m; hoher Rate + kurze Lebenszeit = dichter Kegel
@@ -544,7 +546,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         groesse: 0.9 + Math.random() * 0.6, grow: 2.8,
         leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
         r: 1.0, g: 0.92, b: 0.62, r1: 0.62, g1: 0.1, b1: 0.02,
-        deckkraft: 0.34, fadeStart: 0.3,
+        deckkraft: unsichtbar ? 0 : 0.34, fadeStart: 0.3,
         menge: wirkMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
       });
     }
@@ -569,7 +571,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         groesse: 0.9 + Math.random() * 0.6, grow: 2.8,
         leben: 0.6 + Math.random() * 0.3,
         r: 1.0, g: 0.92, b: 0.62, r1: 0.62, g1: 0.1, b1: 0.02,
-        deckkraft: 0.34, fadeStart: 0.3, ohneKollision: true,   // Zierflamme: keine Wirkung
+        deckkraft: unsichtbar ? 0 : 0.34, fadeStart: 0.3, ohneKollision: true,   // Zierflamme: keine Wirkung
       });
     }
     // dunkler Rauch am Ende des Kegels – NICHT additiv (Dampf-Pool);
@@ -588,7 +590,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         groesse: 0.7 + Math.random() * 0.5, grow: 2.6,
         leben: 1.2 + Math.random() * 1.0,
         r: 0.45, g: 0.44, b: 0.44, r1: 0.55, g1: 0.55, b1: 0.58,
-        deckkraft: 0.13, fadeStart: 0.2, ohneKollision: true,
+        deckkraft: unsichtbar ? 0 : 0.13, fadeStart: 0.2, ohneKollision: true,
       });
     }
   }
@@ -771,7 +773,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
 
     // Strahlrohr: nur für den Spieler-Wasserstrahl, solange Tank reicht
     const qRohr = (z.quellen || []).find(qu => qu.aktiv && qu.art === "wasser" && qu.spieler);
-    if (qRohr) rohrAktualisiere(qRohr); else rohrSichtbar(false);
+    if (qRohr && !partikel.strahlBild) rohrAktualisiere(qRohr); else rohrSichtbar(false);
 
     // Partikel-Simulation
     // gespiegelte Flugbahn (Alex 10.12.): Wasser sinkt, Feuer steigt gleich stark; gleiches Bremsen

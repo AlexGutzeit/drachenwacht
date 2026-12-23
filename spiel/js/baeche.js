@@ -13,6 +13,7 @@
 // entfernt und keine Zufallszahlen des Spiels verbraucht; nur Gras und gezeichnete Fichten weichen dem Bett.
 
 import * as THREE from "three";
+import { LICHT, DUNST_ADDITIV } from "./tageszeit.js";
 import { nurOptik } from "./welt.js";
 import { lavafeldRissSpitzen, LAVAFELD_HALBACHSEN } from "./lavaspalte.js";
 
@@ -138,10 +139,11 @@ function glaette(punkte, hill, frei, vor = 0) {
 }
 
 const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
+const VULKANBILD = IM_BROWSER ? await import("./vulkanbild.js") : null;       // sichtbarer Ausbruch (Claude 23.12.)
 
 export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbstand, lavafeldWinkel, lavafeldGruppe, gelaende, pflanzen, bergwald, spiegel, ufer }) {
   const info = {};
-  const ausbruch = { start: { value: -1e6 }, staerke: { value: 0 }, naechster: 30, laeuft: false, anzahl: 0 };   // Vulkan (nur Zeichnung)
+  const ausbruch = { start: { value: -1e6 }, staerke: { value: 0 }, naechster: 30, laeuft: false, anzahl: 0, wucht: { value: 1 }, zufall: true };   // Vulkan (nur Zeichnung)
   const gruppe = new THREE.Group(); gruppe.name = "baeche";
   szene.add(gruppe);
   const wa = hoehlen.hoehlen.wasser, fe = hoehlen.hoehlen.feuer, see = hohen.see;
@@ -372,6 +374,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         fragmentShader: `
           uniform float zeit; uniform float uEnde; uniform float uUferBei;
           uniform sampler2D uSpiegel; uniform mat4 uSpiegelMatrix; uniform float uSpiegelAn;
+          uniform vec3 uSonne; uniform vec3 uSpHorizont; uniform vec3 uSpZenit; uniform vec3 uGlanz; uniform vec3 uWasserLicht;
           varying vec2 vUv; varying float vSteil; varying vec3 vWelt;
           #include <common>
           #include <fog_pars_fragment>
@@ -393,10 +396,10 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
             vec3 viewDir = normalize(cameraPosition - vWelt);
             float tiefe = 1.5 * smoothstep(0.0, 0.85, mitte);                       // Bach: höchstens 1,5 m tief
             float t = 1.0 - exp(-tiefe * 0.55);
-            vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.02, 0.16, 0.26), t);
+            vec3 wasser = mix(vec3(0.13, 0.46, 0.47), vec3(0.02, 0.16, 0.26), t) * uWasserLicht;
             float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(viewDir, normal), 0.0), 3.2);
             vec3 r = reflect(-viewDir, normal);
-            vec3 himmel = mix(vec3(0.75, 0.80, 0.86), vec3(0.19, 0.38, 0.70), pow(clamp(r.y, 0.0, 1.0), 0.6));
+            vec3 himmel = mix(uSpHorizont, uSpZenit, pow(clamp(r.y, 0.0, 1.0), 0.6));
             // Alex 20.12.: „noch die Spiegelungen wie im See“ – dasselbe Spiegelbild (Berge, Bäume, Drachen), das der See
             // zeichnet. Es gilt für die Höhe des Seespiegels: im Tal nahe dem See passt es, weiter oben blendet es aus.
             if (uSpiegelAn > 0.5) {
@@ -409,15 +412,15 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
             }
             vec3 c = mix(wasser, himmel, clamp(fresnel * 0.92, 0.0, 1.0));
             c *= 0.9 + 0.2 * h0;
-            vec3 halbe = normalize(normalize(vec3(320.0, 520.0, 180.0)) + viewDir);
+            vec3 halbe = normalize(uSonne + viewDir);
             float nh = max(dot(normal, halbe), 0.0);
-            c += vec3(1.0, 0.92, 0.75) * (pow(nh, 260.0) * 1.2 + pow(nh, 36.0) * 0.06);
+            c += uGlanz * (pow(nh, 260.0) * 1.2 + pow(nh, 36.0) * 0.06);
             // Schaumsaum am Ufer (wie am See) und Gischt an Gefällstrecken
             float imSee = smoothstep(uUferBei - 16.0, uUferBei + 2.0, vUv.y);       // draußen im See: kein Ufer mehr, die Strömung verläuft sich
             float saum = (1.0 - smoothstep(0.0, 0.32, mitte)) * (1.0 - imSee);
             float schaum = saum * smoothstep(0.35, 0.7, bRausch(vec2(vUv.x * 3.0, vUv.y * 0.9 - zug * 0.6)) * 0.55 + 0.3);
             schaum += smoothstep(0.22, 0.85, vSteil) * smoothstep(0.32, 0.72, bRausch(vec2(vUv.x * 6.0, vUv.y * 0.8 - zug * 1.5)));
-            c = mix(c, vec3(0.92, 0.96, 0.98), clamp(schaum, 0.0, 1.0) * 0.8);
+            c = mix(c, vec3(0.92, 0.96, 0.98) * min(vec3(1.0), uWasserLicht * 1.7), clamp(schaum, 0.0, 1.0) * 0.8);     // Gischt nachts nicht leuchtend weiß
             c = pow(aces(c), vec3(0.4545));
             float alpha = smoothstep(0.0, mix(0.16, 0.75, imSee), mitte) * max(mix(0.5, 0.95, smoothstep(0.0, 1.1, tiefe)), min(0.95, fresnel * 0.9));
             alpha *= 1.0 - smoothstep(uEnde - 26.0, uEnde - 2.0, vUv.y);             // draußen im tiefen Wasser geht der Fluss im See auf
@@ -430,6 +433,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
       mat.uniforms.uSpiegel = spiegel ? spiegel.uSpiegel : { value: null };
       mat.uniforms.uSpiegelMatrix = spiegel ? spiegel.uSpiegelMatrix : { value: new THREE.Matrix4() };
       mat.uniforms.uSpiegelAn = spiegel ? spiegel.uSpiegelAn : { value: 0 };
+      for (const u of ["uSonne", "uSpHorizont", "uSpZenit", "uGlanz", "uWasserLicht"]) mat.uniforms[u] = LICHT[u];   // Tageszeit (gemeinsame Objekte)
       (wa.zeitMaterialien ??= []).push(mat);                        // hoehlen.js führt die Zeit dieser Materialien nach
       return mat; };
       const mat = wasserMaterial(false);
@@ -790,7 +794,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
             float atem = 0.8 + 0.2 * sin(zeit * 0.6 + vUv.y * 0.11) + 0.06 * sin(zeit * 5.3 + vUv.y * 0.9);
             float a = pow(mitte, 2.2) * 0.42 * atem * (1.0 + 0.5 * vSteil);
             gl_FragColor = vec4(vec3(1.0, 0.34, 0.06) * a, a);
-            #include <fog_fragment>
+            ${DUNST_ADDITIV}
           }`,
         transparent: true, depthWrite: false, fog: true, blending: THREE.AdditiveBlending,
       });
@@ -1165,7 +1169,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
               vec3 c = mix(vec3(1.0, 0.93, 0.6), vec3(1.0, 0.42, 0.06), smoothstep(0.0, 0.35, vAlter));
               c = mix(c, vec3(0.55, 0.06, 0.0), smoothstep(0.4, 0.95, vAlter));
               gl_FragColor = vec4(c * a * (1.6 - 1.1 * vAlter), a);
-              #include <fog_fragment>
+              ${DUNST_ADDITIV}
             }`,
           transparent: true, depthWrite: false, fog: true, blending: THREE.AdditiveBlending,
         });
@@ -1224,6 +1228,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         (fe.zeitMaterialien ??= []).push(fontMat, rauchMat);
         ausbruch.massstab = [fontMat.uniforms.uMass, rauchMat.uniforms.uMass];
         ausbruch.zeit = fontMat.uniforms.zeit;
+        if (VULKANBILD) { fontaene.visible = rauch.visible = false; ausbruch.bild = VULKANBILD.baueVulkanbild({ ort: new THREE.Vector3(vk.x, spiegelY, vk.z), krater: vk.krater, start: ausbruch.start, wucht: ausbruch.wucht }); gruppe.add(ausbruch.bild.gruppe); }
         info.vulkan = { x: Math.round(vk.x), z: Math.round(vk.z), lavasee: +spiegelY.toFixed(0) };
       }
       (fe.zeitMaterialien ??= []).push(mat);
@@ -1234,16 +1239,21 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
   function aktualisiere(dt, renderHoehe) {
     if (!IM_BROWSER || !ausbruch.zeit) return;
     const zeit = ausbruch.zeit.value, seit = zeit - ausbruch.start.value;
-    if (zeit > ausbruch.naechster) {
+    if (zeit > ausbruch.naechster && (ausbruch.zufall || ausbruch.gewollt)) {
+      ausbruch.wucht.value = ausbruch.gewollt || 0.8; ausbruch.gewollt = 0;
       ausbruch.start.value = zeit; ausbruch.anzahl++;
       const h = Math.sin(ausbruch.anzahl * 12.9898) * 43758.5453;
       ausbruch.naechster = zeit + 80 + (h - Math.floor(h)) * 70;
     }
     // Stärke: schnell an, hält, klingt langsam ab (Glut im Krater und im Strom)
     ausbruch.staerke.value = seit < 0 ? 0 : seit < 1.5 ? seit / 1.5 : seit < 12 ? 1 : Math.max(0, 1 - (seit - 12) / 14);
+    if (ausbruch.bild) ausbruch.bild.aktualisiere(zeit);
     if (renderHoehe && ausbruch.massstab) for (const m of ausbruch.massstab) m.value = renderHoehe * 1.2;
   }
-  return { gruppe, info: () => ({ ...info, ausbruch: { anzahl: ausbruch.anzahl, staerke: ausbruch.staerke.value, naechster: ausbruch.naechster } }), aktualisiere,
+  return { gruppe, info: () => ({ ...info, ausbruch: { anzahl: ausbruch.anzahl, staerke: ausbruch.staerke.value, wucht: ausbruch.wucht.value, naechster: ausbruch.naechster } }), aktualisiere,
+    zeit: () => (ausbruch.zeit ? ausbruch.zeit.value : 0),
     /** Prüfhilfe: sofort einen Ausbruch auslösen */
-    loeseAusbruchAus() { if (ausbruch.zeit) ausbruch.naechster = ausbruch.zeit.value; } };
+    loeseAusbruchAus(wucht = 1) { if (ausbruch.zeit) { ausbruch.naechster = ausbruch.zeit.value; ausbruch.gewollt = wucht; } },
+    /** vulkanregie.js: Zufallsausbrüche an/aus; Ausbruch zu Ende gehen lassen */
+    setzeZufall(an) { ausbruch.zufall = an; }, beruhige() { if (ausbruch.zeit) ausbruch.start.value = Math.min(ausbruch.start.value, ausbruch.zeit.value - 14); } };
 }

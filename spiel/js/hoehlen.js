@@ -17,6 +17,7 @@
 // Start-/Wiedereinstiegspunkt liegt IM Höhlenmaul, Blick Richtung Stadt.
 
 import * as THREE from "three";
+import { LICHT, dunstAdditiv } from "./tageszeit.js";
 import { mergeGeometries } from "../vendor/addons/utils/BufferGeometryUtils.js";
 import { HÖHLEN_ORTE, HÖHLEN_RADIUS, HÖHLEN_RADIUS_ALT, nurOptik } from "./welt.js";
 import { texturiereFels } from "./landschaft.js";
@@ -414,10 +415,10 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     scheinGeo.translate(sp.x, y0 + MAUL_HÖHE / 2 - 2, sp.z);
     const leuchten = new THREE.Mesh(
       scheinGeo.toNonIndexed(),
-      new THREE.MeshBasicMaterial({
+      dunstAdditiv(new THREE.MeshBasicMaterial({
         map: feuerscheinFarbe(feuer), color: feuer ? 0xff7838 : 0x86c8ff,
         transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false,
-      })
+      }))
     );
     leuchten.renderOrder = 9;
     gruppe.add(leuchten);
@@ -449,7 +450,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       // ---- Wasserfall: drei gewölbte Schleier (eigener Shader), fällt im Bogen von der Kante ins Becken
       const fallUniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]);
       const fallMaterial = (tempo, helligkeit, versatz) => new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.merge([fallUniforms, { tempo: { value: tempo }, hell: { value: helligkeit }, versatz: { value: versatz } }]),
+        uniforms: Object.assign(THREE.UniformsUtils.merge([fallUniforms, { tempo: { value: tempo }, hell: { value: helligkeit }, versatz: { value: versatz } }]), { uHelle: LICHT.uHelle }),       // nachts nicht leuchtend
         vertexShader: `
           uniform float zeit; uniform float versatz;
           varying vec2 vUv;
@@ -463,7 +464,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
             #include <fog_vertex>
           }`,
         fragmentShader: `
-          uniform float zeit; uniform float tempo; uniform float hell; uniform float versatz;
+          uniform float zeit; uniform float tempo; uniform float hell; uniform float versatz; uniform float uHelle;
           varying vec2 vUv;
           #include <fog_pars_fragment>
           float h(float n) { return fract(sin(n) * 43758.5453); }
@@ -476,7 +477,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
             float schliere = rausch(q) * 0.6 + rausch(q * vec2(2.3, 1.7) + 4.0) * 0.4;
             float schaum = smoothstep(0.82, 1.0, y) + smoothstep(0.22, 0.0, y);    // oben Abbruchkante, unten Aufprall
             float weiss = clamp(schliere * 0.9 + schaum * 0.9, 0.0, 1.0);
-            vec3 farbe = mix(vec3(0.42, 0.66, 0.86), vec3(0.95, 0.98, 1.0), weiss) * hell;
+            vec3 farbe = mix(vec3(0.42, 0.66, 0.86), vec3(0.95, 0.98, 1.0), weiss) * hell * mix(vec3(0.20, 0.26, 0.38), vec3(1.0), uHelle);
             float rand = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);   // weiche Seiten
             float alpha = (0.45 + 0.5 * weiss) * rand * (0.7 + 0.3 * schliere);
             gl_FragColor = vec4(farbe, alpha);
@@ -515,20 +516,20 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       const beckenGeo = new THREE.CircleGeometry(12.5, 36);
       beckenGeo.rotateX(-Math.PI / 2);
       const beckenMat = new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]),
+        uniforms: Object.assign(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]), { uHelle: LICHT.uHelle }),
         vertexShader: `varying vec2 vUv;
           #include <fog_pars_vertex>
           void main() { vUv = uv; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
           }`,
-        fragmentShader: `uniform float zeit; varying vec2 vUv;
+        fragmentShader: `uniform float zeit; uniform float uHelle; varying vec2 vUv;
           #include <fog_pars_fragment>
           void main() { vec2 c = vUv - 0.5; c.y += 0.32;                     // Aufprallpunkt Richtung Fels
             float r = length(c); float ring = 0.5 + 0.5 * sin(r * 42.0 - zeit * 4.0);
             float schaum = smoothstep(0.22, 0.0, r);
             vec3 farbe = mix(vec3(0.12, 0.42, 0.58), vec3(0.75, 0.9, 0.98), ring * 0.25 * smoothstep(0.7, 0.0, r) + schaum * 0.8);
             float rand = smoothstep(0.5, 0.44, length(vUv - 0.5));
-            gl_FragColor = vec4(farbe, 0.9 * rand);
+            gl_FragColor = vec4(farbe * mix(vec3(0.20, 0.26, 0.38), vec3(1.0), uHelle), 0.9 * rand);
             #include <fog_fragment>
           }`,
         transparent: true, depthWrite: false, fog: true,

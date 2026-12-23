@@ -281,6 +281,15 @@ function tor(b, g, zufall) {
 // Boden-Überlagerung: Marktplatz, Gassen, Ringstraßen.
 // Feines Gitter über dem Gelände (y = hill + Versatz), VertexColors MIT Alpha: nur Wege/Pflaster sind deckend, dazwischen
 // scheint das Gelände durch (früher eigene „Stadtwiese“ → sichtbares Quadrat mit Ecke um die Stadt, Alex 07.12.).
+const PFLASTER_GLSL = `
+float pHoehe = 0.0;
+vec2 pHash(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+float pRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(pHash(i).x, pHash(i + vec2(1, 0)).x, f.x), mix(pHash(i + vec2(0, 1)).x, pHash(i + vec2(1, 1)).x, f.x), f.y); }
+// Steine in versetzten Reihen (Zellen): x = Höhe (0 Fuge … 1 Kuppe), y/z = Kennzahlen des Steins
+vec4 pflaster(vec2 p) { vec2 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; vec2 wer = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(float(x), float(y)); vec2 o = pHash(i + g) * 0.56 + 0.22; float d = length(g + o - f); if (d < a) { b = a; a = d; wer = i + g; } else if (d < b) b = d; }
+  vec2 k = pHash(wer + 31.0); return vec4(smoothstep(0.02, 0.30, b - a) * (1.0 - 0.35 * a), k.x, k.y, 0.0); }
+`;
 function baueStadtboden({ szene, hohen, markt, zufall }) {
   const GROESSE = (MAUER_RADIUS + 40) * 2;
   const SEG = 200;                 // ~1,9 m Raster: Ringstraßen ohne Treppenstufen
@@ -332,6 +341,7 @@ function baueStadtboden({ szene, hohen, markt, zufall }) {
   const boden = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.95, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,      // Halm-Kennung im Alphakanal stehen lassen (nachbild.js)
   }));
   boden.position.set(markt.x, 0, markt.z);
   boden.receiveShadow = true;
@@ -342,13 +352,24 @@ function baueStadtboden({ szene, hohen, markt, zufall }) {
       .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWeltPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;" + SPUR_GLSL)
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWeltPos;" + PFLASTER_GLSL + SPUR_GLSL)
       .replace("#include <color_fragment>", `#include <color_fragment>
+        // Claude 23.12.: Pflaster – runde Steine auf dem Markt, grobes Katzenkopfpflaster mit Erde in den Fugen auf den Wegen; ausgefranster Rand
+        vec2 pO = vWeltPos.xz - vec2(${markt.x.toFixed(2)}, ${markt.z.toFixed(2)}); float pR = length(pO), pPlatz = 1.0 - smoothstep(${(MARKT_RADIUS - 2.5).toFixed(1)}, ${(MARKT_RADIUS - 0.5).toFixed(1)}, pR);
+        float pN = pRausch(vWeltPos.xz * 0.45) * 0.6 + pRausch(vWeltPos.xz * 1.7) * 0.4; vec4 pS = pflaster(vWeltPos.xz * mix(2.5, 3.3, pPlatz) + (pN - 0.5) * 0.5);
+        float pFuss = max(length(dFdx(vWeltPos.xz)), length(dFdy(vWeltPos.xz))), pNah = 1.0 - smoothstep(0.07, 0.32, pFuss);
+        float pBelag = mix(smoothstep(0.30, 0.62, pRausch(vWeltPos.xz * 0.16 + 7.0) * 0.6 + pN * 0.45 + 0.10), 1.0, pPlatz);              // stellenweise nur festgetretene Erde
+        pHoehe = mix(pN * 0.25, pS.x, pBelag) * pNah;
+        vec3 pStein = mix(vec3(0.235, 0.220, 0.195), vec3(0.36, 0.335, 0.29), pS.y) * mix(vec3(1.0), vec3(1.10, 0.96, 0.80), pS.z * 0.7) * mix(0.42, 1.12, mix(0.62, pS.x, pNah)), pErde = mix(vec3(0.20, 0.145, 0.09), vec3(0.34, 0.26, 0.17), pN);
+        diffuseColor.rgb = mix(mix(pErde, pErde * 0.72, pBelag), pStein, pBelag * mix(0.74, 1.0, pPlatz) * mix(0.75, smoothstep(0.10, 0.34, pS.x), pNah));
+        diffuseColor.a = smoothstep(0.30, 0.62, diffuseColor.a + (pN - 0.5) * 0.85 * (1.0 - pPlatz) + (pS.x - 0.5) * 0.25 * pNah) * 0.97;
         vec4 spB = spurBei(vWeltPos.xz);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.016, 0.015), smoothstep(0.25, 0.7, spB.r) * 0.85);
         diffuseColor.rgb *= 1.0 - 0.4 * smoothstep(0.1, 0.5, spB.g);`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.3, smoothstep(0.1, 0.5, spB.g));`);
+        roughnessFactor = mix(roughnessFactor, 0.3, smoothstep(0.1, 0.5, spB.g));`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        { vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1); vec3 gr = sign(det) * (dFdx(pHoehe) * r1 + dFdy(pHoehe) * r2) * 0.020; normal = normalize(abs(det) * normal - gr); }`);
   };
   szene.add(boden);
   return boden;
@@ -663,6 +684,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
   // Material ändern!).
   // Gerüst passend zum Grundriss (haus.kasten): Stangen an Ecken und alle ~3 m, Laufbretter je Stockwerk, Streben
   function baueGerüst(haus) {
+    if (typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node)) return baueHolzgerüst(haus);          // ohne Browser das alte, schlichte (gleich viele Zufallszahlen)
     const b = new Bauteile();
     const h = haus.hoehe * 0.95;
     const hb = (haus.kasten ? haus.kasten.hb : haus.halbmesser * 0.7) + 0.8;
@@ -696,6 +718,27 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     mesh.castShadow = true;
     g.add(mesh);
     return g;
+  }
+
+  // Gezeichnetes Baugerüst: frisch geschälte Rundhölzer mit Überstand, lose Bohlen, Querhölzer in die Wand, Seilbünde an den Kreuzungen, Leiter
+  function baueHolzgerüst(haus) {
+    const b = new Bauteile(), h = haus.hoehe * 0.95, hb = (haus.kasten ? haus.kasten.hb : haus.halbmesser * 0.7) + 0.8, ht = (haus.kasten ? haus.kasten.ht : haus.halbmesser * 0.7) + 0.8;
+    let saat = haus.id * 7919 + 13; const z = () => { saat = (saat * 16807 + 11) % 2147483647; return saat / 2147483647; }, um = (s) => (z() - 0.5) * 2 * s;
+    const holz = () => [0xc79c62, 0xb98d55, 0xd2aa72, 0xa98050][Math.floor(z() * 4)], auf = new THREE.Vector3(0, 1, 0), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), q = new THREE.Quaternion(), m = new THREE.Matrix4(), eins = new THREE.Vector3(1, 1, 1);
+    const stange = (x1, y1, z1, x2, y2, z2, r, farbe = holz()) => { v1.set(x1, y1, z1); v2.set(x2, y2, z2).sub(v1); const l = v2.length(); q.setFromUnitVectors(auf, v2.normalize()); m.compose(v1.addScaledVector(v2, l / 2), q, eins); b.add(new THREE.CylinderGeometry(r * 0.82, r, l, 7).applyMatrix4(m), farbe); };
+    const bund = (x, y, zz) => b.add(verschiebe(new THREE.CylinderGeometry(0.105, 0.105, 0.16, 7), x, y, zz), 0x7d6a48);
+    const ebenen = []; for (let y = 2.6; y < h; y += 2.8) ebenen.push(y);
+    for (const [quer, L, T] of [[false, hb, ht], [true, ht, hb]]) for (const s of [-1, 1]) {
+      const o = (l, t) => quer ? [s * t, l] : [l, s * t], A = T + 0.42, n = Math.max(2, Math.round(L * 2 / 2.9)), xs = Array.from({ length: n + 1 }, (_, i) => -L - 0.3 + (2 * L + 0.6) * i / n);
+      for (const l of xs) { const [x, zz] = o(l + um(0.05), A), [x2, z2] = o(l + um(0.09), A + um(0.05)); stange(x, -0.3, zz, x2, h + 0.5 + z() * 1.1, z2, 0.085); for (const y of ebenen) { bund(x, y - 0.12, zz); const [xi, zi] = o(l, T - 0.85); stange(xi, y - 0.12, zi, ...[o(l, A + 0.35)].flatMap(p => [p[0], y - 0.12 + um(0.02), p[1]]), 0.055); } }
+      for (const y of ebenen) { const strecke = (yy, t, r) => { const [x1, z1] = o(-L - 0.7 - z() * 0.4, t), [x2, z2] = o(L + 0.7 + z() * 0.4, t); stange(x1, yy + um(0.05), z1, x2, yy + um(0.05), z2, r); }; strecke(y + 1.0, A - 0.1, 0.05); strecke(y - 0.2, A + 0.1, 0.06);
+        for (let k = 0; k < 3; k++) { let l = -L - 0.35 - z() * 0.3; while (l < L + 0.2) { const lang = Math.min(3 + z() * 1.6, L + 0.6 - l), [x, zz] = o(l + lang / 2, T - 0.27 + k * 0.265 + um(0.015)), g = new THREE.BoxGeometry(lang, 0.05, 0.245); g.rotateY((quer ? Math.PI / 2 : 0) + um(0.006)); b.add(verschiebe(g, x, y - 0.02 + um(0.012), zz), holz()); l += lang + 0.02; } } }
+      for (let i = 0; i < n; i += 2) { const [x1, z1] = o(xs[i], A + 0.12), [x2, z2] = o(xs[i + 1], A + 0.12); stange(x1, 0.2, z1, x2, Math.min(h, 5.2), z2, 0.055); }
+    }
+    ebenen.forEach((y, e) => { const s = e % 2 ? -1 : 1, x = s * hb * 0.35, u = e ? ebenen[e - 1] : 0, zz = ht + 0.72; for (const d of [-0.22, 0.22]) stange(x + d, u, zz + (e ? 0 : 0.75), x + d, y + 0.9, zz - 0.12, 0.04); for (let k = 1; k < 9; k++) { const w = k / 9.6, hy = u + (y + 0.9 - u) * w, hz = zz + (e ? 0 : 0.75) * (1 - w) - 0.12 * w; stange(x - 0.25, hy, hz, x + 0.25, hy, hz, 0.024); } });
+    // Zwei Balkenstapel, von denen die Träger holen (gleiche Stellen wie `werkOrt` in stadtleben.js, Träger 0 und 1)
+    for (const nr of [0, 1]) { const sx = (nr ? -1 : 1) * hb * 1.9 + (nr ? -0.6 : 0.6), sz = (((nr * 0.37 + haus.id * 0.21) % 1) * 1.3 - 0.65) * ht * 1.9; for (let k = 0; k < 9; k++) { const r = k < 4 ? 0 : k < 7 ? 1 : 2, i = k < 4 ? k : k < 7 ? k - 4 : k - 7, g = new THREE.BoxGeometry(0.17, 0.17, 3.1 + z() * 0.5); g.rotateY(um(0.03)); b.add(verschiebe(g, sx + (i - (3 - r) / 2) * 0.21, 0.1 + r * 0.18, sz + um(0.12)), holz()); } }
+    const g = new THREE.Group(), mesh = new THREE.Mesh(b.baue(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })); mesh.castShadow = mesh.receiveShadow = true; g.add(mesh); return g;
   }
 
   // Aussehen eines Hauses je Zustand (Ruß, Ruine, Gerüst). Häuser teilen sich Materialien: für Ruß und das Nachwachsen
@@ -793,8 +836,8 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
   const bauwerke = setzeBauwerke({ haeuser, markt, hohen });
 
   // Claude 12.12.: Zierwerk (Marktstände, Gärten, Fässer, Karren) – nur Optik, eigener Zufall
-  baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRadius: MAUER_RADIUS });
+  const zierde = baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRadius: MAUER_RADIUS });
 
   return { haeuser, gruppe, kollidiert, zustandsUebersicht, markt, brunnen,
-    setzeHausBild, zuruecksetzen, bauwerke };
+    setzeHausBild, zuruecksetzen, bauwerke, zierde, aufWeg };
 }

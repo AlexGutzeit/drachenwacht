@@ -5,24 +5,29 @@
 import * as THREE from "three";
 import { erzeugeZufall } from "./zufall.js";
 
+// Claude 23.12.: Im Browser zeichnet stadtleben.js echte Bäume und Gartenpflanzen an dieselben Stellen; hier werden dann nur die Orte
+// gesammelt (Ablauf und Zufallsfolge bleiben gleich, die alten Kugeln und Würfel kommen nicht ins Netz).
+const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
+
 const HOLZ = 0xb08a58, HOLZ_DUNKEL = 0x8f6e46, ERDE = 0x4f3b28, STROH = 0xcdb25a, EISEN = 0x3d3d40;
 const TUCH = [[0xc2402e, 0xf1e9d8], [0x2f6fa8, 0xf1e9d8], [0x3f8a4a, 0xf1e9d8], [0xd9a52b, 0x8a3a22], [0x7a4a9a, 0xf1e9d8]];
 const GRUEN = [0x4f8a3a, 0x6aa04a, 0x3f7a35, 0x8aa84a, 0xb04a3a, 0xd8c24a];
 
 export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRadius = 145 }) {
-  const z = erzeugeZufall(90210);
+  const z = erzeugeZufall(90210), baeume = [], kraut = [];
   const pos = [], norm = [], farbe = [];
   const c = new THREE.Color(), m = new THREE.Matrix4(), v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
   const q = new THREE.Quaternion(), e = new THREE.Euler();
 
   /** Geometrie mit Lage und Farbe in die Sammel-Listen schreiben. */
-  function hinzu(geo, x, y, zz, rotY, hex, kipp = 0, schatten = 1) {
+  function hinzu(geo, x, y, zz, rotY, hex, kipp = 0, schatten = 1, nurOrt = false) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     e.set(kipp, rotY, 0, "YXZ"); q.setFromEuler(e);
     m.compose(v.set(x, y, zz), q, new THREE.Vector3(1, 1, 1));
     nm.getNormalMatrix(m);
     c.setHex(hex).convertSRGBToLinear();
     const f = 0.92 + z.naechste() * 0.16;                       // leichte Helligkeitsstreuung je Teil
+    if (nurOrt && IM_BROWSER) return;
     const p = g.attributes.position, nn = g.attributes.normal;
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i).applyMatrix4(m); pos.push(v.x, v.y, v.z);
@@ -107,7 +112,8 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
           const lz = -t / 2 + 1.1 + i * 0.75;
           if (z.naechste() < 0.15) continue;
           const px = mx + lx * cs + lz * sn, pz = mz - lx * sn + lz * cs;
-          hinzu(G_KRAUT, px, boden(px, pz) + 0.28, pz, z.naechste() * 3, sorte);
+          const dreh = z.naechste() * 3; hinzu(G_KRAUT, px, boden(px, pz) + 0.28, pz, dreh, sorte, 0, 1, true);
+          kraut.push({ x: px, y: boden(px, pz) + 0.1, z: pz, g: 0.8 + (dreh % 0.5), dreh: dreh * 2, sorte: GRUEN.indexOf(sorte) });
         }
       }
       return true;
@@ -142,9 +148,11 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
   const LAUB = [0x6aa84a, 0x7ab656, 0x5c9a44, 0x88bd5c, 0x9cc468];
   function obstbaum(x, zz) {
     const y = boden(x, zz), r = 1.6 + z.naechste() * 0.8;
-    hinzu(G_STAMM, x, y + 0.85, zz, 0, HOLZ);
+    hinzu(G_STAMM, x, y + 0.85, zz, 0, HOLZ, 0, 1, true);
     const krone = G_KRONE.clone().scale(r, r * (0.8 + z.naechste() * 0.25), r);
-    hinzu(krone, x, y + 1.5 + r * 0.75, zz, z.naechste() * 6, z.naechste() < 0.12 ? 0xe9b9c4 : LAUB[Math.floor(z.naechste() * LAUB.length)]);
+    const dreh = z.naechste() * 6, bluete = z.naechste() < 0.12;
+    hinzu(krone, x, y + 1.5 + r * 0.75, zz, dreh, bluete ? 0xe9b9c4 : LAUB[Math.floor(z.naechste() * LAUB.length)], 0, 1, true);
+    baeume.push({ x, y: y - 0.1, z: zz, r, dreh, bluete });
   }
   function schuppen(x, zz, rot) {
     const y = boden(x, zz), cs = Math.cos(rot), sn = Math.sin(rot);
@@ -184,15 +192,25 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
     }
   }
 
-  if (!pos.length) return { netz: null, gaerten };
+  if (!pos.length) return { netz: null, gaerten, baeume, kraut };
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(farbe, 3));
   geo.computeBoundingSphere();
   const netz = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }));
+  // Claude 23.12.: feine Maserung, Bretterfugen und Schmutz am Boden – vorher glatte Farbflächen
+  netz.material.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vZo; varying vec3 vZn;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvZo = position; vZn = normal;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
+varying vec3 vZo; varying vec3 vZn; float zH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float zR(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(zH(i), zH(i + vec2(1, 0)), f.x), mix(zH(i + vec2(0, 1)), zH(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+  { vec3 n = abs(vZn); vec2 q = n.y > 0.6 ? vZo.xz : vec2(vZo.x * n.z + vZo.z * n.x, vZo.y); float weit = max(length(dFdx(q)), length(dFdy(q))), nah = 1.0 - smoothstep(0.02, 0.12, weit);
+    float ma = zR(vec2(q.x * 34.0, q.y * 3.0)) * 0.6 + zR(vec2(q.x * 80.0, q.y * 7.0)) * 0.4, fleck = zR(q * 2.3) * 0.6 + zR(q * 6.0) * 0.4, br = abs(fract(q.x * 5.0) - 0.5) * 2.0;
+    diffuseColor.rgb *= mix(1.0, (0.72 + 0.56 * ma) * mix(1.0, 0.55, smoothstep(0.90, 0.97, br)), nah) * (0.78 + 0.40 * fleck); float grau = dot(diffuseColor.rgb, vec3(0.33)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(grau) * vec3(1.05, 0.98, 0.88), 0.28 + 0.25 * fleck); }`);
+  };
   netz.castShadow = true; netz.receiveShadow = true;
   netz.name = "stadt-zierde";
   gruppe.add(netz);
-  return { netz, gaerten, dreiecke: pos.length / 9 };
+  return { netz, gaerten, dreiecke: pos.length / 9, baeume, kraut };
 }

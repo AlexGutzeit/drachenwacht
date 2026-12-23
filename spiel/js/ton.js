@@ -11,16 +11,21 @@
 //   lage = { laeuft, spieler, drachen, kamera, haeuser, flug, erschuetterung,
 //            tornados, katapult, ei, dampf, runde: {rest}, feedback, ruf, orte: {see, wasserfall, lava} }
 
-const SPEICHER = "drachenwacht-ton", SPEICHER_LAUT = "drachenwacht-lautstaerke";
+import { tageszeitWerte } from "./tageszeit.js";
+import { erzeugeKlang } from "./klang.js";   // echte Aufnahmen + Musik (Claude 22.12.); fehlt eine Datei, spielt der alte, gerechnete Klang
+
+const SPEICHER = "drachenwacht-ton", SPEICHER_LAUT = "drachenwacht-lautstaerke", SPEICHER_MUSIK = "drachenwacht-musik";
 
 export function erzeugeTon({ strahlen: strahlenStart }) {
   let strahlen = strahlenStart;
-  let ctx = null, master = null, hall = null, messer = null, bereit = false;
+  let ctx = null, master = null, hall = null, messer = null, bereit = false, klang2 = null;
+  let musikLaut = 0.5, kampfZeit = 0;
   let stummAn = false;
   let lautstaerke = 0.9;
   try {
     stummAn = localStorage.getItem(SPEICHER) === "aus";
     const l = parseFloat(localStorage.getItem(SPEICHER_LAUT)); if (l >= 0 && l <= 1) lautstaerke = l;
+    const mu = parseFloat(localStorage.getItem(SPEICHER_MUSIK)); if (mu >= 0 && mu <= 1) musikLaut = mu;
   } catch {}
   const pegel = () => (stummAn ? 0 : lautstaerke);
   const S = {};                    // Dauerschleifen
@@ -41,7 +46,10 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     komp.threshold.value = -16; komp.ratio.value = 5; komp.attack.value = 0.004; komp.release.value = 0.22;
     master = ctx.createGain(); master.gain.value = pegel();
     messer = ctx.createAnalyser(); messer.fftSize = 2048;
-    master.connect(komp); komp.connect(messer); messer.connect(ctx.destination);
+    const grenze = ctx.createDynamicsCompressor();          // letzte Stufe: fängt Spitzen ab (Einschlag + Ruf + Musik zugleich), nichts übersteuert
+    grenze.threshold.value = -5; grenze.knee.value = 2; grenze.ratio.value = 20; grenze.attack.value = 0.001; grenze.release.value = 0.12;
+    const aus = ctx.createGain(); aus.gain.value = 0.72;    // der Verdichter hebt von selbst an (makeup) – wieder zurücknehmen
+    master.connect(komp); komp.connect(grenze); grenze.connect(aus); aus.connect(messer); messer.connect(ctx.destination);
     // Rauschen: weiß (Zischen), rosa (Wind, Wasser – klingt natürlicher als weiß), braun (Grollen, Feuer)
     const n = ctx.sampleRate * 3;
     weiss = ctx.createBuffer(1, n, ctx.sampleRate); braun = ctx.createBuffer(1, n, ctx.sampleRate); rosa = ctx.createBuffer(1, n, ctx.sampleRate);
@@ -91,6 +99,7 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     S.see = schleife(rosa, "lowpass", 700, 0.5, true);
     S.fall = schleife(rosa, "bandpass", 1100, 0.3, true);
     S.lava = schleife(braun, "lowpass", 150, 1.2, true);
+    klang2 = erzeugeKlang({ ctx, ziel: master, hall }); klang2.musik.setzeLaut(musikLaut); klang2.ladeAlle();
     bereit = true;
   }
   const geste = () => starte();
@@ -112,15 +121,17 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
   // Bedienung: Knopf im Pausenmenü (#pause-ton), Schalter + Regler in den Einstellungen (#schalter-ton, #ton-lautstaerke)
   const knopfPause = document.getElementById("pause-ton");
   const schalter = document.getElementById("schalter-ton");
-  const regler = document.getElementById("ton-lautstaerke");
+  const regler = document.getElementById("ton-lautstaerke"), musikRegler = document.getElementById("musik-lautstaerke");
   function zeigeKnoepfe() {
     if (knopfPause) { knopfPause.textContent = stummAn ? "Ton: aus" : "Ton: an"; knopfPause.setAttribute("aria-checked", String(!stummAn)); }
     if (schalter) { schalter.textContent = stummAn ? "Aus" : "An"; schalter.setAttribute("aria-checked", String(!stummAn)); }
     if (regler) regler.value = Math.round(lautstaerke * 100);
+    if (musikRegler) musikRegler.value = Math.round(musikLaut * 100);
   }
   knopfPause?.addEventListener("click", () => { starte(); stumm(!stummAn); });
   schalter?.addEventListener("click", () => { starte(); stumm(!stummAn); });
   regler?.addEventListener("input", () => { starte(); setzeLautstaerke(regler.value / 100); if (stummAn && regler.value > 0) stumm(false); });
+  musikRegler?.addEventListener("input", () => { starte(); musikLaut = musikRegler.value / 100; try { localStorage.setItem(SPEICHER_MUSIK, String(musikLaut)); } catch {} if (klang2) klang2.musik.setzeLaut(musikLaut); });
   zeigeKnoepfe();
 
   const ziel = (param, wert, zeit = 0.08) => param.setTargetAtTime(wert, ctx.currentTime, zeit);
@@ -188,13 +199,13 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
   }
 
   // ---------------------------------------------------------------- Gedächtnis für Zustandswechsel
-  const hausVor = new Map(), lebtVor = new Map(), tornadoVor = new Map();
+  const hausVor = new Map(), lebtVor = new Map(), tornadoVor = new Map(), nassVor = new Map(), jetztS = () => performance.now() / 1000;
   let ersterBlick = true;          // beim ersten Bild nur merken, nichts abspielen
   let fluegelVor = 0, fluegelRichtung = 0, erschVor = 0, hissZeit = 0;
   let wasserAn = false, feuerAn = false, leerZeit = 0;
   let boeZiel = 0, boe = 0, boeZeit = 0;
   let lebenVor = null, trefferSperre = 0, herzZeit = 0, markeVor = false;
-  let fbVor = 0, fbZiel = null, eiVor = null, restVor = null, liefVor = false, rufVor = false, boostVor = false;
+  let fbVor = 0, fbZiel = null, eiVor = null, restVor = null, liefVor = false, rufVor = {}, boostVor = false;
   let hammerZeit = 0, vogelZeit = 2, blubbZeit = 1, knisterZeit = 0, tropfZeit = 0, phaseVor = null;
   const _r = { x: 0, z: 0 };
 
@@ -216,10 +227,13 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     const aktiv = laeuft && spieler && !stummAn;
     if (!aktiv) {
       for (const s of Object.values(S)) ziel(s.g.gain, 0, 0.15);
+      klang2.alleSchleifenAus(); klang2.musik.setze(null);
       liefVor = false; wasserAn = feuerAn = false;
       return;
     }
-    const kp = kamera.position;
+    const kp = kamera.position; klang2.setzeOhr(kamera);
+    /** Dauergeräusch: Aufnahme, wenn geladen – sonst bleibt der gerechnete Klang (gibt 1/0 als Faktor für den alten zurück) */
+    const statt = (name, o) => (klang2.schleife(name, o) ? 0 : 1);
     // Kamera-Rechts (für Links/Rechts-Verteilung)
     const e = kamera.matrixWorld.elements; _r.x = e[0]; _r.z = e[2];
     const pan = (x, z) => { const dx = x - kp.x, dz = z - kp.z, l = Math.hypot(dx, dz) || 1; return (dx * _r.x + dz * _r.z) / l; };
@@ -236,18 +250,19 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     if (boeZeit <= 0) { boeZiel = Math.random(); boeZeit = zuf(1.2, 3.5); }
     boe += (boeZiel - boe) * Math.min(1, dt * 0.9);
     const w = klemme((tempo - 8) / 40, 0, 1);
-    ziel(S.wind.g.gain, 0.035 + (0.20 * w * w + (fz.boostAktiv ? 0.05 : 0)) * (0.75 + 0.5 * boe) + 0.02 * boe, 0.12);
+    const altWind = statt("wind", { laut: 0.10 + (0.62 * w * w + (fz.boostAktiv ? 0.18 : 0)) * (0.75 + 0.5 * boe) + 0.05 * boe, tempo: 0.86 + 0.34 * w + 0.05 * boe, hell: 900 + tempo * 150 });
+    ziel(S.wind.g.gain, altWind * (0.035 + (0.20 * w * w + (fz.boostAktiv ? 0.05 : 0)) * (0.75 + 0.5 * boe) + 0.02 * boe), 0.12);
     ziel(S.wind.f.frequency, 330 + tempo * 20 + boe * 140, 0.15);
     ziel(S.windTief.g.gain, 0.045 + 0.17 * w * (0.8 + 0.4 * boe), 0.15);
     const pfeif = klemme((tempo - 34) / 16, 0, 1);
-    ziel(S.pfeifen.g.gain, 0.018 * pfeif * pfeif * (0.6 + 0.8 * boe), 0.2);
+    ziel(S.pfeifen.g.gain, altWind * 0.018 * pfeif * pfeif * (0.6 + 0.8 * boe), 0.2);
     ziel(S.pfeifen.f.frequency, 1700 + tempo * 22 + boe * 260, 0.25);
     if (fz.boostAktiv && !boostVor && !merkenNur) { zaehle("boost"); stoss({ puffer: rosa, von: 300, bis: 2400, q: 0.7, dauer: 0.5, lautst: 0.16, angriff: 0.12 }); }
     boostVor = !!fz.boostAktiv;
     if ((fz.rolleGeloest || fz.loopGeloest) && !merkenNur) { zaehle("manoever"); stoss({ puffer: rosa, von: 1800, bis: 260, q: 0.6, dauer: fz.loopGeloest ? 0.9 : 0.45, lautst: 0.2, angriff: 0.08 }); }
 
     // ---- Strahlen: eigener voll, andere Drachen nach Entfernung; Einsatz-Geräusch und „leer“ für den eigenen
-    let wasserL = 0, feuerL = 0, eigenLeer = false, eigenSpuckt = false;
+    let wasserL = 0, feuerL = 0, eigenLeer = false, eigenSpuckt = false, wOrt = null, fOrt = null, wBest = 0, fBest = 0;
     for (const d of drachen) {
       if (!d.lebt || !d.eingabe || !d.eingabe.spucken) continue;
       const p = d.gruppe.position, ab = abstand(p.x, p.y, p.z);
@@ -256,13 +271,14 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       const v = d === spieler ? strahlen.vorrat(d.id) : null;
       const leer = !!v && (d.art === "wasser" ? v.tank : v.glut) <= 0.01;
       if (d === spieler) { eigenSpuckt = true; eigenLeer = leer; }
-      if (d.art === "wasser") wasserL += f * (leer ? 0.05 : 1); else feuerL += f * (leer ? 0.05 : 1);
+      if (d.art === "wasser") { wasserL += f * (leer ? 0.05 : 1); if (f > wBest) { wBest = f; wOrt = [p.x, p.y, p.z]; } } else { feuerL += f * (leer ? 0.05 : 1); if (f > fBest) { fBest = f; fOrt = [p.x, p.y, p.z]; } }
     }
     const flattern = 0.82 + 0.18 * Math.sin(zeitJetzt * 53) * Math.sin(zeitJetzt * 7.3);   // Fauchen: schnelles Flattern
-    ziel(S.wasser.g.gain, Math.min(0.33, wasserL * 0.2), 0.05);
-    ziel(S.wasserTief.g.gain, Math.min(0.26, wasserL * 0.15), 0.05);
-    ziel(S.feuer.g.gain, Math.min(0.6, feuerL * 0.42) * flattern, 0.03);
-    ziel(S.feuerHell.g.gain, Math.min(0.2, feuerL * 0.1), 0.05);
+    const altW = statt("wasserstrahl", { laut: Math.min(1.1, wasserL * 0.8), ort: wOrt || [kp.x, kp.y, kp.z], tempo: 0.92, zeit: 0.06 }), altF = statt("feuerstrahl", { laut: Math.min(1.5, feuerL * 1.15) * (0.9 + 0.1 * flattern), ort: fOrt || [kp.x, kp.y, kp.z], tempo: 0.88, zeit: 0.05 });
+    ziel(S.wasser.g.gain, altW * Math.min(0.33, wasserL * 0.2), 0.05);
+    ziel(S.wasserTief.g.gain, altW * Math.min(0.26, wasserL * 0.15), 0.05);
+    ziel(S.feuer.g.gain, altF * Math.min(0.6, feuerL * 0.42) * flattern, 0.03);
+    ziel(S.feuerHell.g.gain, altF * Math.min(0.2, feuerL * 0.1), 0.05);
     if (feuerL > 0) ziel(S.feuer.f.frequency, 520 + Math.random() * 320, 0.03);
     if (wasserL > 0) ziel(S.wasser.f.frequency, 2300 + Math.random() * 700, 0.05);
     const eigenWasser = eigenSpuckt && !eigenLeer && spieler.art === "wasser", eigenFeuer = eigenSpuckt && !eigenLeer && spieler.art !== "wasser";
@@ -271,7 +287,7 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     wasserAn = eigenWasser; feuerAn = eigenFeuer;
     // Spritzer im Wasserstrahl (einzelne Tropfen-Schwälle)
     tropfZeit -= dt;
-    if (wasserL > 0.2 && tropfZeit <= 0) { tropfZeit = zuf(0.04, 0.13); stoss({ von: zuf(1500, 5200), q: 4, dauer: zuf(0.03, 0.07), lautst: 0.04 * Math.min(1, wasserL), pan: zuf(-0.3, 0.3) }); }
+    if (altW && wasserL > 0.2 && tropfZeit <= 0) { tropfZeit = zuf(0.04, 0.13); stoss({ von: zuf(1500, 5200), q: 4, dauer: zuf(0.03, 0.07), lautst: 0.04 * Math.min(1, wasserL), pan: zuf(-0.3, 0.3) }); }
     // Vorrat leer: trockenes Husten statt Strahl
     leerZeit -= dt;
     if (eigenSpuckt && eigenLeer && leerZeit <= 0) {
@@ -289,12 +305,14 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
           const f = naehe(ab, 420), p = pan(h.position.x, h.position.z);
           if (h.zustand === "zerstoert" && f > 0.01) {                       // Einsturz: Grollen + polterndes Gebälk
             zaehle("einsturz");
+            if (klang2.einmal("einsturz", { ort: [h.position.x, h.position.y + 4, h.position.z], laut: 1.15, weite: 190, verzoegert: true, hallA: 0.35, genau: true, tempo: h.art === "kirche" ? 0.82 : 1 })) { klang2.musik.ducke(0.7 * f + 0.1); } else {
             dumpf(0.55 * f, 44, p, 0.9);
             stoss({ puffer: braun, typ: "lowpass", von: 900, bis: 90, dauer: 1.3, lautst: 0.5 * f, pan: p, hallA: 0.5 });
             for (let k = 0; k < 6; k++) stoss({ puffer: braun, typ: "bandpass", von: zuf(300, 900), bis: zuf(120, 300), q: 2, dauer: zuf(0.08, 0.2), lautst: 0.28 * f, pan: p, ab: zuf(0.05, 1.0) });
+            }
           } else if (h.zustand === "brennt" && vor === "heil" && f > 0.05) {     // fängt Feuer: „wumm“
             zaehle("zuenden");
-            stoss({ puffer: braun, typ: "lowpass", von: 300, bis: 1300, dauer: 0.5, lautst: 0.3 * f, pan: p, angriff: 0.2 });
+            if (!klang2.einmal("zuenden", { ort: [h.position.x, h.position.y + 5, h.position.z], laut: 0.9, weite: 110 })) stoss({ puffer: braun, typ: "lowpass", von: 300, bis: 1300, dauer: 0.5, lautst: 0.3 * f, pan: p, angriff: 0.2 });
           } else if (h.zustand === "heil" && vor === "aufbau" && f > 0.05) {     // wieder aufgebaut: zwei helle Töne
             zaehle("fertig");
             klang({ von: 784, dauer: 0.5, lautst: 0.07 * f, pan: p, hallA: 0.5 }); klang({ von: 1175, dauer: 0.7, lautst: 0.07 * f, pan: p, ab: 0.14, hallA: 0.5 });
@@ -307,10 +325,11 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       brand += h.feuer / (1 + (ab / 35) ** 2);
       if (ab < naechstAb) { naechstAb = ab; naechster = h; }
     }
-    ziel(S.brand.g.gain, Math.min(0.4, brand * 0.25) * (0.85 + 0.15 * Math.sin(zeitJetzt * 2.3)), 0.3);
+    const altB = naechster || brand <= 0.01 ? statt("brand", { laut: Math.min(1.3, brand * 1.0), ort: naechster ? [naechster.position.x, naechster.position.y + 5, naechster.position.z] : [kp.x, kp.y - 20, kp.z], zeit: 0.35 }) : 1;
+    ziel(S.brand.g.gain, (altB || 0.35) * Math.min(0.4, brand * 0.25) * (0.85 + 0.15 * Math.sin(zeitJetzt * 2.3)), 0.3);   // etwas gerechnetes Grollen bleibt darunter
     if (naechster && S.brand.p) ziel(S.brand.p.pan, pan(naechster.position.x, naechster.position.z) * 0.7, 0.3);
     knisterZeit -= dt;
-    if (naechster && brand > 0.01 && knisterZeit <= 0) {
+    if (altB && naechster && brand > 0.01 && knisterZeit <= 0) {
       knisterZeit = zuf(0.5, 1.6) / Math.min(14, 1 + brand * 14);
       stoss({ von: zuf(1800, 5500), q: 3, dauer: zuf(0.015, 0.06), lautst: 0.05 + Math.random() * Math.min(0.25, brand * 0.15), pan: pan(naechster.position.x, naechster.position.z) });
       if (Math.random() < 0.08) stoss({ puffer: braun, typ: "bandpass", von: zuf(250, 500), bis: 160, q: 2, dauer: 0.12, lautst: Math.min(0.2, brand * 0.2), pan: pan(naechster.position.x, naechster.position.z) });   // Balken knackt
@@ -321,6 +340,7 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       const f = naehe(bauAb, 170), p = pan(bauHaus.position.x, bauHaus.position.z), schlaege = 2 + Math.floor(Math.random() * 3), takt = zuf(0.2, 0.3);
       zaehle("hammer");
       for (let k = 0; k < schlaege; k++) {
+        if (klang2.einmal("hammer", { ort: [bauHaus.position.x, bauHaus.position.y + 3, bauHaus.position.z], laut: 0.8, weite: 60, ab: k * takt, streuung: 0.06, hallA: 0.25 })) continue;
         klang({ form: "triangle", von: zuf(950, 1150), bis: 420, dauer: 0.07, lautst: 0.16 * f, pan: p, ab: k * takt, angriff: 0.002, hallA: 0.3 });
         stoss({ von: 2600, bis: 900, q: 1.5, dauer: 0.03, lautst: 0.12 * f, pan: p, ab: k * takt });
       }
@@ -337,16 +357,16 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       hissWarte.length = 0;
       hissZeit = 0.12;
     }
-    let dampfL = 0, dampfPan = 0;
+    let dampfL = 0, dampfPan = 0, dampfOrt = null;
     for (const f of lage.dampf || []) {
       const l = f.staerke * naehe(abstand(f.pos[0], f.pos[1], f.pos[2]), 60 + f.radius * 2);
-      if (l > dampfL) { dampfL = l; dampfPan = pan(f.pos[0], f.pos[2]); }
+      if (l > dampfL) { dampfL = l; dampfPan = pan(f.pos[0], f.pos[2]); dampfOrt = f.pos; }
     }
-    ziel(S.dampf.g.gain, Math.min(0.12, dampfL * 0.16) * (0.8 + 0.2 * Math.sin(zeitJetzt * 5.1)), 0.25);
+    ziel(S.dampf.g.gain, statt("dampf", { laut: Math.min(0.7, dampfL * 0.8), ort: dampfOrt || [kp.x, kp.y, kp.z], zeit: 0.25 }) * Math.min(0.12, dampfL * 0.16) * (0.8 + 0.2 * Math.sin(zeitJetzt * 5.1)), 0.25);
     if (S.dampf.p) ziel(S.dampf.p.pan, dampfPan * 0.8, 0.3);
 
     // ---- Tornados: Wasser heult und rauscht, Feuer faucht und grollt; Entstehen mit Aufbrausen
-    let tw = 0, tf = 0, twPan = 0, tfPan = 0;
+    let tw = 0, tf = 0, twPan = 0, tfPan = 0, tOrt = null, tOrtW = null, tOrtF = null, tBest = 0;
     const gesehen = new Set();
     for (const t of lage.tornados || []) {
       const schl = t.art + "|" + Math.round(t.alter < 1 ? 0 : 1);   // Kennung reicht: je Art höchstens einer
@@ -359,10 +379,15 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
         dumpf(0.45 * f, 42, p, 1.4, 0.2);
       }
       tornadoVor.set(t.art, schl);
+      if (l > tBest) { tBest = l; tOrt = [t.x, 25, t.z]; }
+      if (t.art === "wasser") tOrtW = [t.x, 25, t.z]; else tOrtF = [t.x, 25, t.z];
       if (t.art === "wasser") { if (l > tw) { tw = l; twPan = pan(t.x, t.z); } } else if (l > tf) { tf = l; tfPan = pan(t.x, t.z); }
     }
     for (const a of [...tornadoVor.keys()]) if (!gesehen.has(a)) tornadoVor.delete(a);
     const dreh = Math.sin(zeitJetzt * 4.6), dreh2 = Math.sin(zeitJetzt * 2.9 + 1);
+    // Alex 23.12.: „Tornado Geräusch ist für Feuer? Wasser würde nicht passen“ – Feuer: tiefer Sturm; Wasser: reißender Fluss im Sturm
+    const mitF = statt("tornado", { laut: Math.min(1.4, tf * 1.5 + tw * 0.25) * (0.9 + 0.1 * dreh2), ort: tOrtF || tOrtW || [kp.x, kp.y, kp.z], tempo: tf > 0 ? 0.82 : 1.05, zeit: 0.2 }), mitW = statt("tornado-wasser", { laut: Math.min(1.4, tw * 1.5) * (0.9 + 0.1 * dreh), ort: tOrtW || [kp.x, kp.y, kp.z], tempo: 1, zeit: 0.2 });
+    if (!mitF && !mitW) { tw *= 0.35; tf *= 0.35; }   // Aufnahme trägt, der gerechnete Klang färbt nur
     ziel(S.tornadoW.g.gain, Math.min(0.42, tw * 0.5) * (0.78 + 0.22 * dreh), 0.12);
     ziel(S.tornadoW.f.frequency, 330 + 150 * dreh2 + 120 * tw, 0.15);
     ziel(S.tornadoWHell.g.gain, Math.min(0.16, tw * 0.2) * (0.7 + 0.3 * dreh2), 0.12);
@@ -376,17 +401,22 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     if (fb.length > fbVor && !merkenNur) {
       zaehle("katapultSchuss");
       const k = lage.katapult, f = 0.3 + 0.7 * naehe(Math.hypot((k.x || 0) - kp.x, (k.z || 0) - kp.z), 500), p = pan(k.x || 0, k.z || 0);
+      if (!klang2.einmal("katapult", { ort: [k.x || 0, (k.y || 0) + 4, k.z || 0], laut: 1.3, weite: 200, verzoegert: true, hallA: 0.35 })) {
       klang({ form: "triangle", von: 170, bis: 55, dauer: 0.28, lautst: 0.5 * f, pan: p, angriff: 0.003, hallA: 0.5 });      // Wurfarm schlägt an
       stoss({ von: 2400, bis: 500, q: 1.2, dauer: 0.07, lautst: 0.3 * f, pan: p });
       klang({ form: "sawtooth", von: 85, bis: 150, dauer: 0.35, lautst: 0.1 * f, pan: p, filter: 700, vibrato: 14, vibTempo: 23, ab: 0.05 });   // Holz knarrt
       stoss({ puffer: rosa, von: 500, bis: 1800, q: 0.8, dauer: 0.9, lautst: 0.2 * f, pan: p, angriff: 0.3, ab: 0.05 });  // Feuerball zischt davon
+      }
     }
     if (fb.length < fbVor && !merkenNur && fbZiel) {
       zaehle("einschlag");
       const f = 0.3 + 0.7 * naehe(abstand(fbZiel[0], fbZiel[1], fbZiel[2]), 600), p = pan(fbZiel[0], fbZiel[2]);
+      klang2.musik.ducke(1);
+      if (!klang2.einmal("einschlag", { ort: fbZiel, laut: 1.5, weite: 330, verzoegert: true, hallA: 0.5, genau: true })) {
       dumpf(0.8 * f, 38, p, 1.1);
       stoss({ puffer: braun, typ: "lowpass", von: 2200, bis: 70, dauer: 1.6, lautst: 0.7 * f, pan: p, angriff: 0.005, hallA: 0.7 });
       stoss({ von: 3000, bis: 700, q: 0.7, dauer: 0.5, lautst: 0.25 * f, pan: p, angriff: 0.004 });
+      }
     }
     if (fb.length) { const b = fb[fb.length - 1]; fbZiel = b.n || fbZiel; }   // n = Zielpunkt [x, y, z] (katapult.js fluegeInfo)
     fbVor = fb.length;
@@ -401,7 +431,7 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       zaehle("getroffen"); trefferSperre = 0.4;
       const wucht = klemme((lebenVor - leben) / 12, 0.4, 1);
       dumpf(0.3 * wucht, 85, 0, 0.18);
-      klang({ form: "sawtooth", von: 150, bis: 85, dauer: 0.28, lautst: 0.12 * wucht, filter: 600, vibrato: 12, vibTempo: 31 });
+      if (wucht < 0.7 || !klang2.einmal("knurren", { laut: 0.55 * wucht, tempo: spieler.art === "wasser" ? 1.18 : 0.88, streuung: 0.1 })) klang({ form: "sawtooth", von: 150, bis: 85, dauer: 0.28, lautst: 0.12 * wucht, filter: 600, vibrato: 12, vibTempo: 31 });
     }
     lebenVor = leben;
     herzZeit -= dt;
@@ -414,15 +444,21 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       if (vor === true && !d.lebt && !merkenNur) {
         const p = d.gruppe.position, eigen = d === spieler, f = eigen ? 1 : naehe(abstand(p.x, p.y, p.z), 330);
         if (f > 0.01) {
-          zaehle("schrei");
+          zaehle("schrei"); const echt = klang2.einmal("schrei", { ort: eigen ? null : [p.x, p.y, p.z], laut: 1.1, weite: 160, verzoegert: !eigen, tempo: d.art === "wasser" ? 1.22 : 0.84, hallA: 0.5, genau: true });
           const hoch = d.art === "wasser" ? 1.25 : 0.85, pp = eigen ? 0 : pan(p.x, p.z);
-          klang({ form: "sawtooth", von: 420 * hoch, bis: 110 * hoch, dauer: 1.0, lautst: 0.2 * f, pan: pp, filter: 1500, vibrato: 26, vibTempo: 17, angriff: 0.03, hallA: 0.7 });
+          if (!echt) { klang({ form: "sawtooth", von: 420 * hoch, bis: 110 * hoch, dauer: 1.0, lautst: 0.2 * f, pan: pp, filter: 1500, vibrato: 26, vibTempo: 17, angriff: 0.03, hallA: 0.7 });
           klang({ form: "square", von: 640 * hoch, bis: 150 * hoch, dauer: 0.8, lautst: 0.05 * f, pan: pp, filter: 2200, vibrato: 40, vibTempo: 23, hallA: 0.7 });
-          stoss({ puffer: rosa, von: 2000, bis: 500, q: 1.2, dauer: 0.7, lautst: 0.1 * f, pan: pp, angriff: 0.05 });
+          stoss({ puffer: rosa, von: 2000, bis: 500, q: 1.2, dauer: 0.7, lautst: 0.1 * f, pan: pp, angriff: 0.05 }); }
           if (eigen) dumpf(0.4, 46, 0, 0.9, 0.15);
         }
       }
       lebtVor.set(d.id, !!d.lebt);
+      // Platschen, wenn ein Drache ins Wasser taucht (Claude 23.12.)
+      if (lage.wasserBei && d.lebt && d.gruppe.visible) {
+        const p = d.gruppe.position, w = lage.wasserBei(p.x, p.z), nass = w !== null && w !== undefined && w !== false && p.y - (typeof w === "number" ? w : 0) < 1.7, v = nassVor.get(d.id);
+        if (nass && v && !v.nass && jetztS() - v.zeit > 1.5 && !merkenNur) { klang2.einmal("platsch", { ort: d === spieler ? null : [p.x, p.y, p.z], laut: 0.75, weite: 70, verzoegert: d !== spieler, hallA: 0.2 }); zaehle("platsch"); nassVor.set(d.id, { nass, zeit: jetztS() }); }
+        else nassVor.set(d.id, { nass, zeit: v ? v.zeit : -9 });
+      }
     }
 
     // ---- Flügelschlag: Abschlag (oben umkehren) kräftig, Aufschlag (unten umkehren) leise; im schnellen Gleitflug leiser
@@ -431,11 +467,12 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
       const y = fp[2].y, dy = y - fluegelVor;
       const richtung = dy > 0.02 ? 1 : dy < -0.02 ? -1 : fluegelRichtung;
       const kraft = 1 - 0.45 * w;
-      if (fluegelRichtung === 1 && richtung === -1 && y > 1.5) {
+      if (fluegelRichtung === 1 && richtung === -1 && y > 1.5 && klang2.einmal(w > 0.72 ? "gleiten" : "fluegel", { laut: 1.0 * kraft, streuung: 0.07, hallA: 0.05 })) { /* Aufnahme gespielt */ }
+      else if (fluegelRichtung === 1 && richtung === -1 && y > 1.5) {
         stoss({ puffer: braun, typ: "lowpass", von: zuf(820, 980), bis: 150, q: 0.6, dauer: 0.34, lautst: 0.32 * kraft, angriff: 0.04 });
         stoss({ puffer: rosa, typ: "bandpass", von: 420, bis: 240, q: 1.4, dauer: 0.16, lautst: 0.1 * kraft, angriff: 0.02 });   // Flughaut spannt sich
         dumpf(0.12 * kraft, 55);
-      } else if (fluegelRichtung === -1 && richtung === 1) {
+      } else if (!klang2.hat("fluegel-1") && fluegelRichtung === -1 && richtung === 1) {
         stoss({ puffer: rosa, typ: "bandpass", von: 500, bis: 1100, q: 0.7, dauer: 0.24, lautst: 0.07 * kraft, angriff: 0.09 });
       }
       fluegelRichtung = richtung; fluegelVor = y;
@@ -485,14 +522,22 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     } else if (rest !== null && restVor === null && !ersterBlick) { zaehle("rundenstart"); horn(196, 0.5, 0.15); horn(294, 1.0, 0.17, 0.5); }
     restVor = rest;
     // Tornado-Ruf des eigenen Teams: zwei kurze Hornstöße
-    if (lage.ruf && !rufVor && !merkenNur) { zaehle("ruf"); horn(330, 0.22, 0.14); horn(330, 0.22, 0.14, 0.3); horn(440, 0.5, 0.15, 0.6); }
-    rufVor = !!lage.ruf;
+    // Tornado-Ruf (Alex 22.12.): ein Drachenschrei über die ganze Karte – Feuer tief und rau, Wasser hoch und klar; auch die Gegner hören ihn
+    for (const [art, r] of Object.entries(lage.rufe || {})) {
+      if (r && !rufVor[art] && !merkenNur) {
+        zaehle("ruf"); if (!r.eigen) zaehle("rufGegner");
+        klang2.musik.ducke(0.8);
+        if (!klang2.einmal("ruf-" + art, { ort: r.ort, laut: 1.15, weite: 520, verzoegert: true, hallA: 0.55, genau: true, streuung: 0.03 }) && r.eigen) { horn(330, 0.22, 0.14); horn(330, 0.22, 0.14, 0.3); horn(440, 0.5, 0.15, 0.6); }
+      }
+      rufVor[art] = !!r;
+    }
 
     // ---- Umgebung: Vögel (nur wenn es ruhig ist), Seeufer, Wasserfall, Lava
     const o = lage.orte || {};
     const ruhe = klemme(1 - brand * 4 - tw - tf, 0, 1) * klemme(1 - (kp.y - 60) / 80, 0, 1) * (1 - 0.6 * w);
     vogelZeit -= dt;
-    if (ruhe > 0.3 && vogelZeit <= 0) {
+    const altV = statt("voegel", { laut: 0.55 * ruhe * ruhe, zeit: 1.2 });
+    if (altV && ruhe > 0.3 && vogelZeit <= 0) {
       vogelZeit = zuf(1.5, 6) / ruhe; zaehle("vogel");
       const p = zuf(-0.9, 0.9), grund = zuf(2300, 4600), n = 2 + Math.floor(Math.random() * 4), art = Math.random();
       for (let k = 0; k < n; k++)
@@ -505,19 +550,29 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     }
     if (o.wasserfall) {
       const l = naehe(abstand(o.wasserfall.x, o.wasserfall.y || 20, o.wasserfall.z), 190);
-      ziel(S.fall.g.gain, 0.2 * l, 0.3); ziel(S.fall.f.frequency, 900 + 500 * l, 0.3);
+      ziel(S.fall.g.gain, statt("wasserfall", { laut: 1.1 * l, ort: [o.wasserfall.x, o.wasserfall.y || 20, o.wasserfall.z], zeit: 0.3 }) * 0.2 * l, 0.3); ziel(S.fall.f.frequency, 900 + 500 * l, 0.3);
       if (S.fall.p) ziel(S.fall.p.pan, pan(o.wasserfall.x, o.wasserfall.z) * 0.8, 0.3);
     }
     if (o.lava) {
       const ab = abstand(o.lava.x, o.lava.y || 5, o.lava.z), l = naehe(ab, 150);
-      ziel(S.lava.g.gain, 0.3 * l * (0.8 + 0.2 * Math.sin(zeitJetzt * 1.7)), 0.3);
+      const altL = statt("lava", { laut: 1.1 * l, ort: [o.lava.x, o.lava.y || 5, o.lava.z], tempo: 0.8, zeit: 0.3 });
+      ziel(S.lava.g.gain, (altL || 0.4) * 0.3 * l * (0.8 + 0.2 * Math.sin(zeitJetzt * 1.7)), 0.3);
       if (S.lava.p) ziel(S.lava.p.pan, pan(o.lava.x, o.lava.z) * 0.8, 0.3);
       blubbZeit -= dt;
-      if (l > 0.03 && blubbZeit <= 0) {
+      if (altL && l > 0.03 && blubbZeit <= 0) {
         blubbZeit = zuf(0.25, 1.3);
         klang({ von: zuf(70, 130), bis: zuf(150, 260), dauer: zuf(0.1, 0.22), lautst: 0.2 * l, pan: pan(o.lava.x, o.lava.z), angriff: 0.03 });   // Blase platzt
       }
     }
+
+    // ---- Musik: ruhig im Flug, Kampf sobald etwas los ist (Strahl nah, Treffer, Gegner nah, viele Brände) und in der Schlussminute
+    let gegnerNah = 1e9;
+    for (const d of drachen) if (d.lebt && d.team !== spieler.team && !d.unverwundbar) { const p = d.gruppe.position; gegnerNah = Math.min(gegnerNah, abstand(p.x, p.y, p.z)); }
+    const hitzig = eigenSpuckt || (lage.feedback && lage.feedback.wackeln > 0.3) || gegnerNah < 90 || brand > 0.9 || tw + tf > 0.25 || (rest !== null && rest <= 60);
+    kampfZeit = hitzig ? Math.min(14, kampfZeit + dt * 3) : Math.max(0, kampfZeit - dt);            // träge: kein Hin und Her
+    klang2.musik.setze(kampfZeit > 6 ? "kampf" : kampfZeit <= 0 || klang2.musik.info().stimmung !== "kampf" ? "ruhig" : "kampf");
+    klang2.musik.aktualisiere(dt);
+    klang2.schleife("regen", { laut: (tageszeitWerte().regen || 0) * 0.42, zeit: 1.2 });          // Gewitter (Claude 23.12.)
 
     ersterBlick = false; liefVor = true;
   }
@@ -529,8 +584,29 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     let spitze = 0, sum = 0;
     for (const v of d) { const a = Math.abs(v); if (a > spitze) spitze = a; sum += v * v; }
     const pegelS = {}; for (const [n, s] of Object.entries(S)) pegelS[n] = +s.g.gain.value.toFixed(3);
-    return { spitze: +spitze.toFixed(3), mittel: +Math.sqrt(sum / d.length).toFixed(4), zustand: ctx.state, zaehler: { ...zaehler }, schleifen: pegelS };
+    return { spitze: +spitze.toFixed(3), mittel: +Math.sqrt(sum / d.length).toFixed(4), zustand: ctx.state, zaehler: { ...zaehler }, schleifen: pegelS, klang: klang2 ? klang2.info() : null, musik: klang2 ? klang2.musik.info() : null };
   }
 
-  return { aktualisiere, ereignis, stumm, setzeLautstaerke, setzeStrahlen, messung, istStumm: () => stummAn };
+  /** Prüfung: den Ausgang einige Sekunden aufnehmen (WebM/Opus als Base64) – zum Nachmessen und für die Geräuscherkennung. */
+  async function aufnahme(sek) {
+    if (!messer) return null;
+    const z = ctx.createMediaStreamDestination(); messer.connect(z); const r = new MediaRecorder(z.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 128000 }), teile = [];
+    r.ondataavailable = (e) => teile.push(e.data); const fertig = new Promise((ok) => { r.onstop = ok; }); r.start(); await new Promise((ok) => setTimeout(ok, sek * 1000)); r.stop(); await fertig; messer.disconnect(z);
+    const a = new Uint8Array(await new Blob(teile).arrayBuffer()); let t = ""; for (let i = 0; i < a.length; i += 8192) t += String.fromCharCode(...a.subarray(i, i + 8192)); return btoa(t);
+  }
+
+  /** Donner nach einem Blitz (wetter.js): kommt nach der Laufzeit des Schalls, nah kräftig, fern als Grollen. */
+  function donner(sek, weit, ort) { if (ctx && klang2 && !stummAn) klang2.einmal("donner", { ort: [ort.x, ort.y, ort.z], laut: 1.5, weite: 1500, ab: Math.min(6, sek), hallA: 0.3, streuung: 0.12 }); }
+
+  /** Vulkanausbruch (vulkanregie.js): der Boden bebt sofort, der Knall kommt nach der Laufzeit des Schalls, danach langes Grollen. */
+  function vulkan(staerke = 1, sturmglocke = false) {
+    if (!ctx || !klang2 || stummAn) return; const o = tonVulkan || [230, 330, -1000];
+    dumpf(0.55 * staerke, 34, 0, 2.6); klang2.einmal("vulkan-knall", { ort: o, laut: 1.5 * staerke, weite: 1500, ab: 1.6, hallA: 0.5, streuung: 0.03 }); klang2.einmal("vulkan-grollen", { ort: o, laut: 1.15 * staerke, weite: 1500, ab: 2.2, hallA: 0.4, streuung: 0.03 });
+    if (sturmglocke) klang2.einmal("glocken", { ort: tonKirche, laut: 0.75, weite: 330, ab: 0.8, hallA: 0.45, streuung: 0 });
+  }
+  function glocken() { if (ctx && klang2 && !stummAn) klang2.einmal("glocken", { ort: tonKirche, laut: 0.9, weite: 400, ab: 0.4, hallA: 0.45, streuung: 0, tempo: 1.12 }); }
+  let tonVulkan = null, tonKirche = null;
+  function setzeOrte(v, k) { tonVulkan = v; tonKirche = k; }
+
+  return { vulkan, glocken, setzeOrte, donner, aufnahme, aktualisiere, ereignis, stumm, setzeLautstaerke, setzeStrahlen, messung, istStumm: () => stummAn };
 }

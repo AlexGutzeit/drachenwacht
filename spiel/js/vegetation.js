@@ -7,6 +7,8 @@
 // Büsche wachsen in Lagen bis ~650 m um die Kamera (festes Raster, außen gröber); Übergänge sind weich überblendet.
 
 import * as THREE from "three";
+import { LUFT, LUFT_ANZAHL } from "./luftzug.js";
+import { LICHT } from "./tageszeit.js";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 
@@ -75,10 +77,11 @@ function pflanzenMaterial(material, uRing, uLod, art) {
     shader.uniforms.uRing = uRing;
     shader.uniforms.uLod = uLod;
     shader.uniforms.uKamera = KAMERA_UNIFORM;
+    shader.uniforms.uLuft = LUFT; shader.uniforms.uHelle = LICHT.uHelle;
     spurUniformsEinhaengen(shader);
     shader.vertexShader = shader.vertexShader
       .replace("void main() {", `uniform vec3 uRing;\nuniform vec4 uLod;\nuniform vec3 uKamera;\nvarying vec2 vLod;
-varying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;${SPUR_GLSL}\nvoid main() {`)
+varying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;\nuniform vec4 uLuft[${LUFT_ANZAHL}];${SPUR_GLSL}\nvoid main() {`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
   vLokal = position;
 #ifdef USE_INSTANCING
@@ -99,6 +102,15 @@ varying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;${SPUR_GLSL}\nvoid
       float wind = sin(uSpurZeit * 1.15 + ip.x * 0.11 + ip.z * 0.07 + zufall * 6.28) + 0.5 * sin(uSpurZeit * 2.6 + ip.z * 0.23);
       transformed.xz += vec2(0.6, 0.35) * wind * ${art === "bewuchs" ? "0.02 * clamp(position.y, 0.0, 2.0)" : "0.004 * clamp(position.y, 0.0, 12.0)"};
     }
+    // Claude 23.12.: Luftzug tief fliegender Drachen – Gras legt sich in Wellen nach außen, Kronen biegen sich weg (luftzug.js)
+    for (int i = 0; i < ${LUFT_ANZAHL}; i++) {
+      vec4 lu = uLuft[i]; if (lu.z < 0.01) continue;
+      vec2 weg = ip.xz - lu.xy; float ra = length(weg), kr = lu.z * exp(-ra * ra / (lu.w * lu.w)); if (kr < 0.01) continue;
+      vec3 welt = vec3(weg.x, 0.0, weg.y) / max(ra, 0.5) * kr * (0.75 + 0.35 * sin(uSpurZeit * 13.0 - ra * 1.5 + zufall * 2.0));
+      mat3 im = mat3(instanceMatrix); vec3 lokal = (transpose(im) * welt) / max(dot(im[0], im[0]), 1e-4);
+      transformed += lokal * ${art === "bewuchs" ? "0.75 * clamp(position.y * length(im[1]), 0.0, 1.6)" : "0.16 * clamp(position.y * length(im[1]) - 1.0, 0.0, 9.0)"};
+      ${art === "bewuchs" ? "transformed.y *= 1.0 - 0.42 * kr;" : ""}
+    }
 #if ${art === "bewuchs" ? 1 : 0}
     transformed *= 1.0 - vSpur.x;
     transformed.y *= 1.0 - 0.45 * smoothstep(0.1, 0.4, sp.g);
@@ -110,7 +122,7 @@ varying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;${SPUR_GLSL}\nvoid
   vTon = 0.5;
 #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("void main() {", `varying vec2 vLod;\nvarying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;\nuniform float uSpurZeit;
+      .replace("void main() {", `varying vec2 vLod;\nvarying vec3 vSpur;\nvarying vec3 vLokal;\nvarying float vTon;\nuniform float uSpurZeit; uniform float uHelle;
 float spurHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main() {`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
@@ -118,10 +130,13 @@ void main() {`)
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if (n < 1.0 - vLod.x || n >= vLod.y) discard;
   }
-#if ${art === "laub" ? 1 : 0}
+#if ${art === "laub" || art === "bluete" ? 1 : 0}
   if (vSpur.x > 0.001 && spurHash(floor(vLokal * 2.5)) < vSpur.x * 1.05) discard;
 #endif`)
       .replace("#include <color_fragment>", `#include <color_fragment>
+#if ${art === "bluete" ? 1 : 0}
+  { float he = dot(diffuseColor.rgb, vec3(0.35, 0.5, 0.15)); float b = step(0.30, spurHash(floor(vLokal * 5.0))); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.98, 0.72, 0.76), vec3(1.0, 0.93, 0.92), fract(vTon * 5.0)) * (0.30 + he * 2.6), b * 0.86); }
+#endif
 #if ${art === "laub" ? 1 : 0}
   // Claude 19.12. (Stufe 4): natürlichere Kronen – je Baum ein etwas anderer Ton, nach oben heller und gelblicher,
   // einzelne Bäume leicht herbstlich
@@ -131,14 +146,14 @@ void main() {`)
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 0.98, 0.70), smoothstep(0.78, 1.0, vTon) * 0.5);
   }
 #endif
-#if ${art === "stamm" || art === "laub" ? 1 : 0}
+#if ${art !== "bewuchs" ? 1 : 0}
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.35, 0.18), smoothstep(0.0, 0.25, vSpur.x));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.01, 0.009), smoothstep(0.25, 0.8, vSpur.x));
 #endif`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 #if ${art !== "stamm" ? 1 : 0}
   // Durchlicht: Laub ist nicht deckend – die Schattenseite war fast schwarz, sie bekommt einen Teil der Blattfarbe
-  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.85, 1.0, 0.5) * 0.2;
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.85, 1.0, 0.5) * 0.2 * uHelle;
 #endif
 #if ${art === "stamm" ? 1 : 0}
   totalEmissiveRadiance += vec3(1.0, 0.28, 0.03) * vSpur.z * vSpur.x * step(0.7, spurHash(floor(vLokal * 6.0)))
@@ -151,9 +166,9 @@ void main() {`)
 }
 // Teile (geometrie, material) → mit Pflanzen-Shader; optional Tiefenmaterial für den Schatten (gleiche Überblendung)
 // baum: Teile mit Laub-Material (Name „Leaves…“) brennen weg, die übrigen sind Stamm; sonst alles Bewuchs
-function pflanzenTeile(teile, uRing, uLod, schatten, baum = false) {
+function pflanzenTeile(teile, uRing, uLod, schatten, baum = false, bluete = false) {
   return teile.map(t => {
-    const art = !baum ? "bewuchs" : /^Leaves/.test(t.material.name) ? "laub" : "stamm";
+    const art = !baum ? "bewuchs" : /^Leaves/.test(t.material.name) ? (bluete ? "bluete" : "laub") : "stamm";
     return {
       geometrie: t.geometrie,
       material: pflanzenMaterial(t.material, uRing, uLod, art),
@@ -161,6 +176,22 @@ function pflanzenTeile(teile, uRing, uLod, schatten, baum = false) {
         map: t.material.map, alphaTest: t.material.alphaTest, side: THREE.DoubleSide }), uRing, uLod, art) : null,
     };
   });
+}
+
+/** Feste Gruppe von Pflanzen (Obstwiesen, Gärten der Stadt – stadtleben.js): liste = [{ x, y, z, g, dreh }], Höhe in m bei g = 1.
+ *  Nah die mittlere, fern die einfache Fassung; Wind, Luftzug der Drachen und Brandspuren wie bei allen Pflanzen. Nur Zeichnung. */
+export function pflanzeGruppe(szene, liste, { arten, hoehe, baum = false, bluete = false, lodAb = 110, nurBis = 0 }) {
+  const stufen = baum ? ["_LOD1", "_LOD2"] : ["", "_LOD"], u = 12, m = new THREE.Matrix4(), q = new THREE.Quaternion(), oben = new THREE.Vector3(0, 1, 0);
+  const nahLod = { value: new THREE.Vector4(0, 0, lodAb - u, lodAb + u) }, fernLod = { value: new THREE.Vector4(lodAb - u, lodAb + u, 1e9, 2e9) }, ring = nurBis ? { value: new THREE.Vector3(0, nurBis, 40) } : OHNE_RING;
+  const sorten = arten.map((name, a) => {
+    const stuecke = liste.filter((_, i) => i % arten.length === a).map(o => ({ x: o.x, z: o.z, m: Float32Array.from(m.compose(new THREE.Vector3(o.x, o.y, o.z), q.setFromAxisAngle(oben, o.dreh || 0), new THREE.Vector3(o.g, o.g, o.g)).elements) }));
+    const netze = stufen.map((st, k) => { const teile = modellTeile(name + st, hoehe, name) || modellTeile(name, hoehe, name); const art = erzeugeArt(szene, pflanzenTeile(teile, ring, k ? fernLod : nahLod, !k, baum, bluete), Math.max(1, stuecke.length), !k); if (baum) for (const im of art.meshes) im.receiveShadow = true; return art; });
+    return { stuecke, netze };
+  });
+  return { setzeLodAb(w) { if (w === lodAb) return; lodAb = w; nahLod.value.set(0, 0, w - u, w + u); fernLod.value.set(w - u, w + u, 1e9, 2e9); },       // Grafikstufe
+    aktualisiere(kp) {
+    for (const s of sorten) { const n = [0, 0]; for (const p of s.stuecke) { const d = Math.hypot(p.x - kp.x, p.z - kp.z); if (nurBis && d > nurBis) continue; for (const k of d < lodAb - u - 3 ? [0] : d > lodAb + u + 3 ? [1] : [0, 1]) { for (const im of s.netze[k].meshes) im.instanceMatrix.array.set(p.m, n[k] * 16); n[k]++; } } s.netze.forEach((a, k) => a.anzahl(n[k])); }
+  } };
 }
 const UEBERBLENDUNG = 15;            // halbe Breite der Überblendzone zwischen Detailstufen (m)
 
@@ -508,5 +539,5 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   function sperreBewuchs(fn) { sperren.push(fn); zellCache.clear(); for (const r of RINGE) r.mitte = null; }
   /** Standorte von Bäumen und Felsen mit Platzbedarf (baeche.js lässt Bach und Lava darum herumfließen). */
   const hindernisOrte = () => hindernisse.map(o => ({ x: o.x, z: o.z, r: o.art === "baum" ? 5 : Math.max(o.rx, o.rz || o.rx) + 3 }));
-  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte };
+  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte, istGesperrt: gesperrt };
 }

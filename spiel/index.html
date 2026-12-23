@@ -126,6 +126,7 @@
     text-shadow: 0 2px 8px rgba(0,0,0,.9); text-align: center;
     background: rgba(8,16,28,.6); border-radius: 8px; padding: 5px 14px;
     max-width: min(92vw, 400px); box-sizing: border-box; }   /* lange Hinweise umbrechen statt Balken/Meldungen zu überdecken */
+  @media (max-height: 500px) and (orientation: landscape) { #hinweis-anzeige { max-width: max(240px, min(400px, calc(100vw - 490px))); } }   /* Handy quer: zwischen Balken und Radar bleiben */
   #feind-balken-wurzel { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
   .feind-balken { position: absolute; width: 54px; height: 6px; margin-left: -27px;
     border-radius: 3px; background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.35);
@@ -314,6 +315,9 @@
   /* Claude 11.12.: Ende/Zwischenrunde auf niedrigen Bildschirmen (Handy quer) scrollbar – vorher waren
      Titel und „Nochmal“/„Hauptmenü“ abgeschnitten und unerreichbar */
   #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; justify-content: safe center; }
+  body.schlussbild #hud, body.schlussbild #hud-balken, body.schlussbild #radar, body.schlussbild #runden-zeit, body.schlussbild #schubhebel, body.schlussbild #tornado-ruf, body.schlussbild #tornado-anzeige, body.schlussbild #katapult-anzeige, body.schlussbild #fadenkreuz { visibility: hidden; }
+  /* Claude 23.12.: Schlussbild – hinter der Siegertafel sieht man die Welt (main.js endszene) */
+  #ende-bildschirm { background: radial-gradient(ellipse at 50% 52%, rgba(8,14,24,.80) 0%, rgba(8,14,24,.62) 42%, rgba(8,14,24,.16) 78%); text-shadow: 0 1px 4px rgba(0,0,0,.85); }
   @media (max-height: 500px) {
     .wertung-tabelle { font-size: 12px; }
     .wertung-tabelle th, .wertung-tabelle td { padding: 1px 8px; }
@@ -525,9 +529,12 @@
         Drachenmodell: <a href="https://sketchfab.com/3d-models/dragon-flying-cycle-ae0831702eac462a9969ff4f8bd57710" target="_blank" rel="noopener" style="color:inherit">„Dragon Flying Cycle“</a>
         von <a href="https://sketchfab.com/RedCoreTimber" target="_blank" rel="noopener" style="color:inherit">RedCoreTimber</a>,
         Lizenz <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>
-        (Feuerdrache: umgefärbt). Häuser, Kirche und Rathaus: Modelle von McUles, mit freundlicher Erlaubnis.
+        (Feuerdrache: umgefärbt). Häuser, Kirche und Rathaus: Modelle von McUles, mit freundlicher Erlaubnis. Bewohner, Bäume und Pflanzen: <a href="https://quaternius.com" target="_blank" rel="noopener" style="color:inherit">Quaternius</a>, CC0.
         Texturen (Gras, Fels, Sand, Dachziegel, Putz, Mauerwerk, Holz, Schiefer, Stroh, Backstein):
         <a href="https://polyhaven.com" target="_blank" rel="noopener" style="color:inherit">Poly Haven</a>, CC0.
+        Klänge: Aufnahmen von freesound.org, OpenGameArt und Wikimedia Commons (CC0 bzw. gemeinfrei); Musik: nene, Joth, Emma_MA,
+        Juhani Junkala und cynicmusic (<a href="https://opengameart.org" target="_blank" rel="noopener" style="color:inherit">OpenGameArt</a>, CC0) –
+        <a href="klang/QUELLEN.md" target="_blank" rel="noopener" style="color:inherit">alle Quellen</a>.
       </p>
     </div>
     <!-- Claude 12.12.: Einzelspieler-Wahl (Modus, Team, Schwierigkeit …) -->
@@ -608,8 +615,16 @@
       <button id="schalter-ton" class="schalter" role="switch" aria-checked="true">An</button>
     </div>
     <div class="einstellungs-zeile">
-      <span class="einstellungs-text">Grafik<small>Automatisch richtet sich nach der Bildrate (bis „Sehr hoch“) · Sehr hoch: feinere Auflösung, schärfere Schatten, mehr Bäume im Detail – für starke Rechner</small></span>
+      <span class="einstellungs-text">Musik<small>Ruhig im Flug, dramatisch im Kampf · ganz links = aus</small></span>
+      <input id="musik-lautstaerke" type="range" min="0" max="100" value="50" aria-label="Lautstärke der Musik">
+    </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Grafik<small>Automatisch richtet sich nach der Bildrate (bis „Sehr hoch“) · Sehr hoch: feinere Auflösung, schärfere Schatten, mehr Bäume im Detail, weiche Schatten in allen Ecken – für starke Rechner · Extrem: dieselben Schatten in voller Auflösung, nur für sehr schnelle Grafikkarten (nie automatisch)</small></span>
       <button id="schalter-qualitaet" class="schalter">Automatisch</button>
+    </div>
+    <div class="einstellungs-zeile">
+      <span class="einstellungs-text">Tageszeit<small>Abend: tief stehende Sonne, lange Schatten, Feuer und Lava leuchten stärker · Tag: helles Mittagslicht</small></span>
+      <button id="schalter-tageszeit" class="schalter">Abend</button>
     </div>
     <div class="einstellungs-zeile">
       <span class="einstellungs-text">Bildrate anzeigen<small>Bilder je Sekunde und laufende Grafikstufe, klein oben links</small></span>

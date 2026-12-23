@@ -1,0 +1,4 @@
+Dorfbewohner: zusammengesetzt aus „Modular Character Outfits – Fantasy“, „Universal Base Characters“ und
+„Universal Animation Library“ (jeweils Standard-Fassung) von Quaternius – https://quaternius.com
+Lizenz: CC0 1.0 Universal (Public Domain) – https://creativecommons.org/publicdomain/zero/1.0/
+Bearbeitet für Drachenwacht: Teile zusammengefügt, vereinfacht, Bilder auf eine Tafel gelegt, Bewegungen als Tabelle gespeichert.

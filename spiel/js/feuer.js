@@ -232,7 +232,8 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
             leben: 0.45 + Math.random() * 0.45,
             rot: (Math.random() - 0.5) * 0.35, rotV: (Math.random() - 0.5) * 0.5,
             r: 1.0, g: 0.78, b: 0.32, r1: 0.85, g1: 0.18, b1: 0.03,
-            deckkraft: 0.75, fadeStart: 0.35, ohneKollision: true,
+            // Hausflammen gehören zum Spiel (sie schlucken Löschwasser); im Browser zeichnet braende.js das Feuer, hier bleiben sie durchsichtig
+            deckkraft: f.fest && partikel.brandBild ? 0 : 0.75, fadeStart: 0.35, ohneKollision: true,
           });
         }
         // Glut-Schein am Fuß (wenige große, weiche Teilchen → Volumen statt Einzelzungen)
@@ -241,7 +242,7 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
             x: p.x, y: p.y + 0.6, z: p.z, vx: 0, vy: 0.8, vz: 0,
             groesse: 3.5 + s * 3, grow: 0.3, leben: 0.5, rot: Math.PI, rotV: 0,
             r: 0.9, g: 0.35, b: 0.06, r1: 0.6, g1: 0.12, b1: 0.02,
-            deckkraft: 0.28, fadeStart: 0.2, ohneKollision: true,
+            deckkraft: f.fest && partikel.brandBild ? 0 : 0.28, fadeStart: 0.2, ohneKollision: true,
           });
         }
         // Rauch
@@ -255,7 +256,7 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
             vx: (Math.random() - 0.5) * 0.9, vy: 2.0 + Math.random() * 1.6, vz: (Math.random() - 0.5) * 0.9,
             groesse: 1.4 + Math.random() * 1.1, grow: 3.0, leben: 2.4 + Math.random() * 1.6,
             r: 0.3, g: 0.29, b: 0.28, r1: 0.6, g1: 0.61, b1: 0.64,
-            deckkraft: 0.4, fadeStart: 0.25, ohneKollision: true,
+            deckkraft: f.fest && partikel.brandBild ? 0 : 0.4, fadeStart: 0.25, ohneKollision: true,
           });
         }
       } else if (!f.fest) {

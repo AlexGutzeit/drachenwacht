@@ -7,6 +7,7 @@
 // Alles wird in welt.js innerhalb von nurOptik() angelegt (verbraucht keine Zufallszahlen des Spiels).
 
 import * as THREE from "three";
+import { RELIEF, RELIEF_GLSL } from "./relief.js";
 
 /** Eigener kleiner Zufall (unabhängig vom Welt-Zufall). */
 function eigenerZufall(start) {
@@ -61,14 +62,14 @@ function ladeTexturen(mittel) {
 export function texturiereBau(material, art = "haus") {
   const u = bauTexturen();
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u);
+    Object.assign(shader.uniforms, u, { uRelief: RELIEF.uRelief, uRZiegel: RELIEF.uRZiegel, uRPutz: RELIEF.uRPutz, uRStein: RELIEF.uRStein });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vBauPos;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvBauPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec3 vBauPos;
-        uniform sampler2D uTexZiegel, uTexPutz, uTexStein;
+        varying vec3 vBauPos; vec2 reliefUv; vec3 reliefArt;${RELIEF_GLSL}
+        uniform sampler2D uTexZiegel, uTexPutz, uTexStein, uRZiegel, uRPutz, uRStein;
         uniform vec3 uMittelZiegel, uMittelPutz, uMittelStein;`)
       .replace("#include <map_fragment>", `#include <map_fragment>
         {
@@ -87,10 +88,17 @@ export function texturiereBau(material, art = "haus") {
           float dachF = (1.0 - steinF) * schraeg;
           float sonstF = 0.15;` : `
           float dachF = 0.0, steinF = 1.0, sonstF = 0.42;`}
+          reliefUv = uvW; reliefArt = vec3(steinF, dachF, sonstF);
           vec3 det = mix(texture2D(uTexPutz, uvW / 3.1).rgb / uMittelPutz, texture2D(uTexStein, uvW / 3.6).rgb / uMittelStein, steinF);
           det = mix(det, texture2D(uTexZiegel, uvW / 2.4).rgb / uMittelZiegel, dachF);
           float nahB = 1.0 - smoothstep(160.0, 420.0, distance(cameraPosition, vBauPos));   // in der Ferne flimmerfrei
           diffuseColor.rgb *= mix(vec3(1.0), det, mix(sonstF, 0.9, max(steinF, dachF)) * (0.35 + 0.65 * nahB));
+        }`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        if (uRelief > 0.0) {   // Claude 23.12.: Fugen, Quader und Ziegel mit echtem Relief (relief.js)
+          vec3 rP = texture2D(uRPutz, reliefUv / 3.1).rgb, rS = texture2D(uRStein, reliefUv / 3.6).rgb, rZ = texture2D(uRZiegel, reliefUv / 2.4).rgb;
+          vec3 rW = mix(mix(rP, rS, reliefArt.x), rZ, reliefArt.y); float rN = (1.0 - smoothstep(90.0, 300.0, distance(cameraPosition, vBauPos))) * uRelief, rK = mix(reliefArt.z, 1.0, max(reliefArt.x, reliefArt.y));
+          normal = reliefNormale(normal, -vViewPosition, reliefUv, (rW.xy * 2.0 - 1.0) * 1.5 * rN * rK); diffuseColor.rgb *= mix(1.0, 0.58 + 0.72 * rW.b, rN * rK * 0.75);
         }`);
   };
   material.customProgramCacheKey = () => "bau-" + art;
@@ -103,12 +111,12 @@ export function texturiereBau(material, art = "haus") {
 export function texturiereFels(material) {
   const u = bodenTexturen();
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTexFels = u.uTexFels; shader.uniforms.uMittelFels = u.uMittelFels;
+    shader.uniforms.uTexFels = u.uTexFels; shader.uniforms.uMittelFels = u.uMittelFels; shader.uniforms.uRelief = RELIEF.uRelief; shader.uniforms.uRFels = RELIEF.uRFels;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vFelsPos;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvFelsPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vFelsPos;\nuniform sampler2D uTexFels;\nuniform vec3 uMittelFels;")
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFelsPos;\nuniform float uRelief; uniform sampler2D uRFels;\nuniform sampler2D uTexFels;\nuniform vec3 uMittelFels;")
       .replace("#include <color_fragment>", `#include <color_fragment>
         {
           vec3 nF = abs(normalize(cross(dFdx(vFelsPos), dFdy(vFelsPos))));   // Flächennormale (auch bei flacher Schattierung)
@@ -117,7 +125,11 @@ export function texturiereFels(material) {
           vec3 fernT = texture2D(uTexFels, vFelsPos.zy / 31.0 + 0.3).rgb * nF.x + texture2D(uTexFels, vFelsPos.xz / 31.0 + 0.3).rgb * nF.y + texture2D(uTexFels, vFelsPos.xy / 31.0 + 0.3).rgb * nF.z;
           float nahF = 1.0 - smoothstep(50.0, 280.0, distance(cameraPosition, vFelsPos));
           diffuseColor.rgb *= mix(vec3(1.0), mix(fernT, nahT, nahF) / uMittelFels, 0.9);
-        }`);
+        }`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        if (uRelief > 0.0) { vec3 nF = abs(normalize(cross(dFdx(vFelsPos), dFdy(vFelsPos)))); nF /= (nF.x + nF.y + nF.z); vec3 a = texture2D(uRFels, vFelsPos.zy / 7.5).rgb, b = texture2D(uRFels, vFelsPos.xz / 7.5).rgb, c = texture2D(uRFels, vFelsPos.xy / 7.5).rgb;
+          vec2 na = a.xy * 2.0 - 1.0, nb = b.xy * 2.0 - 1.0, nc = c.xy * 2.0 - 1.0; float rN = (1.0 - smoothstep(60.0, 240.0, distance(cameraPosition, vFelsPos))) * uRelief; vec3 dR = vec3(0.0, na.y, na.x) * nF.x + vec3(nb.x, 0.0, nb.y) * nF.y + vec3(nc.x, nc.y, 0.0) * nF.z;
+          normal = normalize(normal + (viewMatrix * vec4(dR * 1.5 * rN, 0.0)).xyz); diffuseColor.rgb *= mix(1.0, 0.58 + 0.76 * dot(vec3(a.b, b.b, c.b), nF), rN * 0.85); }`);
   };
   material.customProgramCacheKey = () => "fels-textur";
   material.needsUpdate = true;

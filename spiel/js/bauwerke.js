@@ -12,6 +12,7 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
+import { RELIEF, RELIEF_GLSL } from "./relief.js";
 
 const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
 const ABGESCHALTET = IM_BROWSER && /[?&]haeuser=alt\b/.test(location.search);   // Vergleich/Notfall: bisherige Häuser
@@ -105,21 +106,23 @@ function ladeOberflaechen() {
   })).catch(() => { /* Bilder fehlen: die Bauwerke bleiben einfarbig (Grundfarbe × Farbton des Bauteils) */ });
 }
 
+/** Licht hinter den Fenstern (0 = Tag, um 0,5 = Abend, 1 und mehr = Nacht); setzt stadtleben.js nach der Tageszeit. */
+export const FENSTERLICHT = { value: 0 };
 let material = null;
 function bauwerkMaterial() {
   if (material) return material;
   material = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms); shader.uniforms.uFensterLicht = FENSTERLICHT; shader.uniforms.uRelief = RELIEF.uRelief; shader.uniforms.uRBau = RELIEF.uRBau;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
         attribute vec4 aBwFarbe;
-        varying vec3 vBwFarbe; varying float vBwArt; varying vec2 vBwUv;`)
+        varying vec3 vBwFarbe; varying float vBwArt; varying vec2 vBwUv; varying vec3 vBwOrt; varying float vBwHaus;`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         {
           float bwCode = floor(aBwFarbe.a * 255.0 + 0.5);
           vBwArt = floor(bwCode / 8.0);
-          vBwUv = uv;
+          vBwUv = uv; vBwOrt = position; vBwHaus = fract(sin(dot(vec2(modelMatrix[3].x, modelMatrix[3].z), vec2(12.9898, 78.233))) * 43758.5453);
           vBwFarbe = aBwFarbe.rgb;
           // je Haus ein etwas anderer Putzton (aus dem Standort, bleibt also bei jedem Bild gleich)
           if (vBwArt < 1.5) {
@@ -129,23 +132,35 @@ function bauwerkMaterial() {
         }`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        uniform highp sampler2DArray uBwTex;
+        uniform highp sampler2DArray uBwTex; uniform highp sampler2DArray uRBau;${RELIEF_GLSL}
         uniform vec3 uBwMittel[${LAGEN_ZAHL}]; uniform vec3 uBwGrund[${ARTEN.length}]; uniform vec4 uBwLage[${ARTEN.length}];
-        varying vec3 vBwFarbe; varying float vBwArt; varying vec2 vBwUv;`)
+        varying vec3 vBwFarbe; varying float vBwArt; varying vec2 vBwUv; varying vec3 vBwOrt; varying float vBwHaus; uniform float uFensterLicht;`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         int bwArt = int(clamp(floor(vBwArt + 0.5), 0.0, 11.0));
-        vec4 bwL = uBwLage[bwArt];
+        vec4 bwL = uBwLage[bwArt]; vec3 bwT;
         {
           int bwLage = int(bwL.x + 0.5);
-          vec3 bwT = pow(texture(uBwTex, vec3(vBwUv * bwL.y, bwL.x)).rgb, vec3(2.2));
+          bwT = pow(texture(uBwTex, vec3(vBwUv * bwL.y, bwL.x)).rgb, vec3(2.2));
           vec3 bwF = uBwGrund[bwArt] * vBwFarbe * 1.5 * mix(vec3(1.0), bwT / uBwMittel[bwLage], bwL.z);
           if (bwLage == ${FENSTER_LAGE}) bwF = bwT * (0.55 + 1.6 * vBwFarbe);
           diffuseColor.rgb *= bwF;
         }`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor *= bwL.w;`);
+        roughnessFactor *= bwL.w;`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        if (uRelief > 0.0) {   // Claude 23.12.: Ziegelkanten, Balken, Fugen (relief.js)
+          vec3 rB = texture(uRBau, vec3(vBwUv * bwL.y, bwL.x)).rgb; float rN = (1.0 - smoothstep(70.0, 260.0, length(vViewPosition))) * uRelief * (bwL.x > 6.5 ? 0.0 : 1.0);
+          normal = reliefNormale(normal, -vViewPosition, vBwUv, (rB.xy * 2.0 - 1.0) * faceDirection * 1.35 * rN); diffuseColor.rgb *= mix(1.0, 0.62 + 0.66 * rB.b, rN * 0.7 * step(0.5, bwL.x));
+        }`)
+      // Licht in den Fenstern: je Fenster (Zelle von 1,4 m am Haus) an oder aus, flackert leicht wie Kerzen; verrußte Häuser bleiben dunkel
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        if (int(bwL.x + 0.5) == ${FENSTER_LAGE} && uFensterLicht > 0.0) {
+          vec3 bwZ = floor(vBwOrt / vec3(1.4, 2.4, 1.4)); float bwH = fract(sin(dot(bwZ, vec3(12.9898, 78.233, 37.719)) + vBwHaus * 91.7) * 43758.5453);
+          float bwAn = step(1.0 - clamp(0.34 + 0.38 * uFensterLicht, 0.0, 0.85), bwH), bwHeil = smoothstep(0.45, 0.85, diffuse.r);
+          totalEmissiveRadiance += mix(vec3(1.0, 0.40, 0.10), vec3(1.0, 0.60, 0.24), fract(bwH * 7.0)) * bwAn * bwHeil * uFensterLicht * (0.35 + 2.4 * bwT.g);
+        }`);
   };
-  material.customProgramCacheKey = () => "bauwerke-1";
+  material.customProgramCacheKey = () => "bauwerke-3";
   return material;
 }
 

@@ -10,7 +10,8 @@ const STANDARD = {
   flugzeug: false,   // Höhensteuerung wie Flugzeug (Knüppel ziehen = steigen)
   zielhilfe: true,   // dezente Markierung, wo der eigene Strahl auftrifft
   schubhebel: true,  // Schubhebel rechts statt Boost-Knopf, Schweben möglich (Alex 08.12.: „genau so lassen“ → Standard)
-  qualitaet: "auto", // Grafik: auto | niedrig | mittel | hoch | ultra (Claude 12.12.)
+  qualitaet: "auto", // Grafik: auto | niedrig | mittel | hoch | ultra (Claude 12.12.) | extrem (22.12., nur von Hand)
+  tageszeit: "abend", // Licht und Wetter: tag | abend | morgen | nacht | gewitter (tageszeit.js, Claude 22./23.12.)
   fps: false,        // Bildrate oben links anzeigen (Alex 12.12.)
   radar: true,       // Rundbild mit Stadt/Nest/Quelle/Gefährten oben rechts
 };

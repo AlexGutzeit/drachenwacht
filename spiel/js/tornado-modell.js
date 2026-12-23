@@ -7,6 +7,9 @@
 
 import * as THREE from "three";
 import { spur } from "./spur.js";
+// Claude 23.12.: Im Browser zeichnet tornadobild.js; die Trichter unten bleiben für Server/Messungen (gleiche Zufallsfolge) und als Rückfall.
+const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
+const BILD = IM_BROWSER ? await import("./tornadobild.js") : null;
 
 // Partikel (main.js setzt sie einmal): Funken/Rauch bzw. Gischt/Nebel um den Trichter – nur Optik, ohne Kollision
 let PARTIKEL = null;
@@ -101,6 +104,7 @@ export function baueTornado(art = "wasser") {
   if (feuer) { licht = new THREE.PointLight(0xff6a20, 0, 120, 1.6); licht.position.y = 15; gruppe.add(licht); }
 
   let kraft = 1, zeit = 0, letzteSpur = null;
+  const bild = BILD ? BILD.baueTornadoBild(art) : null; if (bild) { for (const m of schichten) m.visible = false; ring.visible = false; bild.gruppe.matrixAutoUpdate = false; gruppe.add(bild.gruppe); }
   const rest = [0, 0];
   // Anzahl für diese Bildzeit (Bruchteile werden mitgenommen)
   function anzahl(k, rate, dt) { rest[k] += rate * kraft * dt; const n = Math.floor(rest[k]); rest[k] -= n; return n; }
@@ -153,7 +157,7 @@ export function baueTornado(art = "wasser") {
     for (const m of schichten) m.material.uniforms.uZeit.value += dt;
     ring.rotation.z += dt * (feuer ? 2.2 : 1.8);
     if (licht) licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft;
-    partikelErzeugen(dt);
+    if (bild) { bild.aktualisiere(dt); bild.setze(gruppe.position, radiusBoden(), hoehe(), kraft); } else partikelErzeugen(dt);
     // Brandschneise bzw. nasse Spur am Boden (spur.js)
     // (große Sprünge, z. B. Ruckler: Zwischenstücke mitmalen, damit die Spur keine Lücken hat)
     if (gruppe.parent) {

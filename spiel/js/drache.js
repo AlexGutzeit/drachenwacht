@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
 import { clone as klonSkelett } from "../vendor/addons/utils/SkeletonUtils.js";
+import { bekleideHaut, baueMaulschein } from "./drachenhaut.js";   // Schuppen, Durchlicht, nass/rußig (Claude 23.12., nur Zeichnung)
 
 const MASSSTAB = 6;               // Modell ~2,15 m lang → ~13 m
 const CLIP_HZ = 1 / 2.5;          // ein Flügelschlag pro Clip-Durchlauf
@@ -58,6 +59,9 @@ function texturFuer(art, original) {
   return t;
 }
 
+/** Zeichen-Objekte anlegen, ohne Zufallszahlen des Spiels zu verbrauchen (three zieht je Objekt eine Kennung). */
+function nurZeichnung(fn) { const alt = Math.random; let z = 4711; Math.random = () => { z = (Math.imul(z, 1664525) + 1013904223) >>> 0; return z / 4294967296; }; try { return fn(); } finally { Math.random = alt; } }
+
 // ---------------------------------------------------------------- Drache erzeugen
 export function erzeugeDrache({ art = "wasser" } = {}) {
   const feuer = art === "feuer";
@@ -71,7 +75,7 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
   inhalt.add(modell);
 
   const knochen = {};
-  const materialien = [];
+  const materialien = [], haut = { nass: 0, russ: 0, regler: [] };
   modell.traverse(o => {
     if (o.isBone) knochen[o.name.replace(/_\d+$/, "")] = o;
     if (o.isMesh) {
@@ -83,6 +87,7 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
       m.roughness = 0.62;
       m.side = THREE.DoubleSide;
       if (feuer) { m.emissive = new THREE.Color(0xff5a1a); m.emissiveIntensity = 0.12; }
+      haut.regler.push(bekleideHaut(m, art));
       o.material = m;
       materialien.push(m);
     }
@@ -103,7 +108,7 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
 
   // ---- Maul-Anker am Kopf (Spitze der Schnauze, +Z zeigt aus dem Maul)
   modell.updateMatrixWorld(true);
-  const kopf = K("head1");
+  const kopf = K("head1"), maulSchein = nurZeichnung(() => baueMaulschein(art));
   const maulAnker = new THREE.Object3D();
   kopf.add(maulAnker);
   {
@@ -114,6 +119,7 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
     maulAnker.position.copy(spitzeLokal);
     const schnauze = spitzeLokal.clone().normalize();
     maulAnker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), schnauze);
+    if (maulSchein) { maulAnker.add(maulSchein); maulAnker.updateMatrixWorld(true); const g = maulAnker.getWorldScale(new THREE.Vector3()).x || 1; maulSchein.userData.g = 1 / g; maulSchein.position.set(0, 0, -0.35 / g); }
   }
   const schwanzWurzel = K("tail1"), schwanzSpitze = K("tail8");
   const spitzeL = K("wing5_L"), spitzeR = K("wing5_R");
@@ -219,7 +225,8 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
       dreheLokal(schwanz[i], ACHSE_Z, seg[i].hoch + pendelH);
     }
 
-    if (feuer) for (const m of materialien) m.emissiveIntensity = 0.1 + 0.05 * Math.sin(zeit * 5);
+    if (feuer) for (const m of materialien) m.emissiveIntensity = 0.05 + 0.03 * Math.sin(zeit * 5);
+    if (maulSchein) { maulSchein.visible = maulWert > 0.03; maulSchein.material.opacity = maulWert * (feuer ? 0.85 : 0.45) * (0.85 + 0.15 * Math.sin(zeit * 31)); maulSchein.scale.setScalar((feuer ? 2.6 : 1.9) * (0.7 + 0.3 * maulWert) * (maulSchein.userData.g || 1)); }
   }
 
   function setzeSichtbar(s) { gruppe.visible = s; }
@@ -268,5 +275,5 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
   }
 
   return { gruppe, aktualisiere, setzeSichtbar, setzePose, gelenkInfo,
-    fluegelspitzen, fluegelPunkte, schwanzInfo, maulAnker, maulOffen: () => maulWert, art };
+    fluegelspitzen, fluegelPunkte, schwanzInfo, maulAnker, maulOffen: () => maulWert, art, haut };
 }

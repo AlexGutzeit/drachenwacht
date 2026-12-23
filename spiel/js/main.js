@@ -21,6 +21,19 @@ import { erzeugeMehrspielerMenue } from "./mehrspieler-menue.js";           // E
 import { spur } from "./spur.js";      // Tornado-Spuren am Boden (Claude)
 import { installiereFehlerAnzeige, installiereVollbild, erzeugeWachhalter, erzeugeRadar, installiereZurueckTaste } from "./komfort.js";
 import { setzeTornadoPartikel } from "./tornado-modell.js";
+import { beiTageszeit, LICHT, setzeTageszeit, tageszeitWerte, TAGESZEITEN } from "./tageszeit.js";
+import { erzeugeBraende } from "./braende.js";     // sichtbares Feuer der Stadt (Claude 22.12.)
+import { erzeugeFlugspuren } from "./flugspuren.js"; // Spuren im Wasser, Tropfen, Staub, Luftfäden, Luftzug (Claude 23.12.)
+import { aktualisiereHaut } from "./drachenhaut.js";
+import { setzeRelief } from "./relief.js";
+import { TORNADO_SCHRITTE } from "./tornadobild.js";
+import { VULKAN_ANTEIL } from "./vulkanbild.js";
+import { erzeugeVulkanregie } from "./vulkanregie.js";        // der Vulkan reagiert auf die Runde (Claude 23.12.)
+import { erzeugeWetter } from "./wetter.js";                    // Regen und Blitze der Tageszeit „Gewitter“ (Claude 23.12.)
+import { erzeugeWiese, WIESE_EBENE } from "./wiese.js";      // dichtes Gras um die Kamera (Claude 23.12.)
+import { erzeugeStadtleben } from "./stadtleben.js";   // Bäume, Bewohner, Vögel, Laternen, Pfützen … (Claude 23.12.)
+import { erzeugeStrahlbild } from "./strahlbild.js"; // sichtbarer Feuer- und Wasserstrahl (Claude 23.12.)
+import { erzeugeNachbild } from "./nachbild.js";   // Kontaktschatten, Leuchten, Sonnenstrahlen, Farbabstimmung (Claude 22.12.)
 if (new URLSearchParams(location.search).has("debug")) window.__spur = spur;
 
 // Feste Simulationsschritte (60 Hz) über einen Akkumulator.
@@ -32,12 +45,14 @@ const SIM_DT = 1 / SIM_HZ;
 const spielfeld = document.getElementById("spielfeld");
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;      // (PCFSoft gibt es in r187 nicht mehr – three stellte beim ersten Bild um und übersetzte alles neu)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;   // dezenter Tonwert-Ausgleich
 renderer.toneMappingExposure = 1.06;
 spielfeld.appendChild(renderer.domElement);
 installiereFehlerAnzeige(renderer.domElement);   // Absturz/angehaltene Grafik melden statt stehen zu bleiben
 
+const nachbild = erzeugeNachbild({ renderer });
+beiTageszeit((t) => nachbild.strahlFarbe.setRGB(...t.strahlen));
 let basisPixelRatio = Math.min(window.devicePixelRatio, "ontouchstart" in window ? 1.5 : 2);
 let qualitätsStufe = 0; // 0 = voll, höher = runtergefahren
 
@@ -86,7 +101,18 @@ spur.setzeRauch((x, z, frische) => partikel.dampf.spawn({   // Rauch über der f
 }));
 
 let lichter = erzeugeLichterPool({ szene });
+let braende = erzeugeBraende({ szene, stadt, hohen: welt.hohen }); partikel.brandBild = true;
+let flugspuren = erzeugeFlugspuren({ szene, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe });
+const neuesStrahlbild = (sz) => { partikel.strahlBild = true; return erzeugeStrahlbild({ szene: sz, pruefe: (x, y, z) => strahlen.pruefeKollision(x, y, z), vorrat: (id) => strahlen.vorrat(id) }); };
+let strahlbild = neuesStrahlbild(szene);
+let stadtleben = erzeugeStadtleben({ szene, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt });
+let wiese = erzeugeWiese({ szene, welt, stadt }); kamera.layers.enable(WIESE_EBENE);
+const neuesWetter = (sz) => erzeugeWetter({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, donner: (sek, weit, ort) => ton.donner && ton.donner(sek, weit, ort) });
+let wetter = neuesWetter(szene);
 const ton = erzeugeTon({ strahlen });   // EINE Instanz – neue Welten melden sich per ton.setzeStrahlen an
+const vulkanregie = erzeugeVulkanregie({ baeche: () => welt.baeche, ton: () => ton });
+function tonOrteSetzen() { const v = welt.hohen.vulkanOrt, k = stadt.haeuser.find(h => h.art === "kirche"); ton.setzeOrte(v ? [v.x, 330, v.z] : null, k ? [k.position.x, k.position.y + k.hoehe * 0.8, k.position.z] : null); }
+tonOrteSetzen();
 // Etappe 5f: Goldenes Ei – Modell (Logik liegt im Kern)
 let eiModell = baueEi();
 szene.add(eiModell.gruppe);
@@ -204,7 +230,7 @@ function kernEreignisse(e) {
         ? det.wertung.zeilen.find(z => spieler && z.id === spieler.id) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
-      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg });
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endszeneStart = null;
       setzeZustand("ende");
     }
       break;
@@ -242,7 +268,7 @@ oberflaeche.zeigeArtModus(spielerArt);
 
 function starteStadtRunde(opts = {}) {
   modusGestartet = true;
-  kern.starteRunde(opts);
+  kern.starteRunde(opts); vulkanregie.neueRunde();
   setzeZustand("laeuft");
 }
 
@@ -424,7 +450,13 @@ function starteNetzWelt(los) {
   if (los.wieder) kern.setzeEinmalNetzLage(true);
   kern.beiEreignis(kernEreignisse);
   lichter = erzeugeLichterPool({ szene: szeneProxy });
-  ton.setzeStrahlen(strahlen);
+  braende.abmelden(); braende = erzeugeBraende({ szene: szeneProxy, stadt, hohen: welt.hohen }); partikel.brandBild = true;
+  flugspuren.abmelden(); flugspuren = erzeugeFlugspuren({ szene: szeneProxy, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe });
+  strahlbild.abmelden(); strahlbild = neuesStrahlbild(szeneProxy);
+  stadtleben.abmelden(); stadtleben = erzeugeStadtleben({ szene: szeneProxy, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt });
+  wiese = erzeugeWiese({ szene: szeneProxy, welt, stadt }); stelleWiese();
+  wetter.abmelden(); wetter = neuesWetter(szeneProxy);
+  ton.setzeStrahlen(strahlen); tonOrteSetzen(); vulkanregie.neueRunde();
   eiModell = baueEi();
   gruppe.add(eiModell.gruppe);
   eiSys.setzeModell(eiModell);
@@ -461,7 +493,7 @@ function starteNetzSim() {
     let dt = Math.min((jetzt - letzte) / 1000, 0.25);
     letzte = jetzt;
     if (zustand !== "netz" || eingefroren) return;
-    akk += dt;
+    akk += dt; if (akk >= SIM_DT && netzAktiv && kern.istNetz()) setzeFernLagen(jetzt);
     while (akk >= SIM_DT) {
       simulationsschritt(SIM_DT);
       akk -= SIM_DT;
@@ -483,7 +515,7 @@ function netzEreignis(e) {
         ? det.wertung.zeilen.find(z => z.id === netzLos.dracheId) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
-      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg });
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endszeneStart = null;
       setzeZustand("ende");
       // Etappe 6c: Endbildschirm im Mehrspieler – „Zurück in den Raum“ + Chat,
       // kein „Nochmal“/Hauptmenü, kein Zeitablauf. Schlüssel ist tot.
@@ -518,13 +550,9 @@ function netzEreignis(e) {
 function netzFrame() {
 }
 
-// Eigene Lage melden UND fremde Drachen interpolieren: im 50-ms-Timer (nicht
-// am Render-Takt) – so läuft die Verfolgung auch auf langsam gerenderten
-// Seiten flüssig mit.
-setInterval(() => {
-  if (!netzAktiv || !kern.istNetz()) return;
-  const jetzt = performance.now();
-  // Fremde Drachen: zwischen zwei Zuständen interpolieren (~100 ms zurück)
+/** Fremde Drachen: zwischen zwei Zuständen interpolieren (~100 ms zurück). Claude 23.12.: auch vor jedem Rechenschritt des Netzspiels –
+ *  vorher nur alle 50 ms, fremde Drachen ruckelten deshalb mit 20 Bildern/s über den Schirm. */
+function setzeFernLagen(jetzt) {
   for (const [serverId, eintrag] of kern.fernEintraege()) {
     const lage = interp.lage(serverId, jetzt);
     if (lage && eintrag.zustand) {
@@ -533,6 +561,15 @@ setInterval(() => {
         tempo: eintrag.zustand.te || 0, spucken: !!eintrag.zustand.sp });
     }
   }
+}
+
+// Eigene Lage melden UND fremde Drachen interpolieren: im 50-ms-Timer (nicht
+// am Render-Takt) – so läuft die Verfolgung auch auf langsam gerenderten
+// Seiten flüssig mit.
+setInterval(() => {
+  if (!netzAktiv || !kern.istNetz()) return;
+  const jetzt = performance.now();
+  setzeFernLagen(jetzt);
   if (!netzLos || !netz.istVerbunden() || !spieler) return;
   if (jetzt - zeitLageSenden < 50) return;
   zeitLageSenden = jetzt;
@@ -733,6 +770,7 @@ function setzeZustand(neu) {
   if (neu === "pause") {
     try { oberflaeche.zeigeWertungPanel(modus.wertung()); } catch { /* vor Modusstart */ }
   }
+  document.body.classList.toggle("schlussbild", neu === "ende");      // Anzeigen ausblenden, die Welt läuft dahinter weiter
   oberflaeche.zeigeBildschirm(neu);
 }
 
@@ -804,6 +842,9 @@ function simulationsschritt(dt) {
   }
   feuerSys.lichtQuellen(lichtQuellen);
   lichter.aktualisiere(dt, lichtQuellen);
+  braende.aktualisiere(dt, kamera); strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera);
+  { const rr = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(); vulkanregie.aktualisiere(dt, { laeuft: !!(rr && rr.laeuft), modus: rr && rr.modus, prozent: stadt.zustandsUebersicht().zustandProzent }); }
+  flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei);
 
   if (eiModell.gruppe.visible) eiSys.zeichne();   // Etappe 5f: Ei-Optik
   welt.aktualisiere(dt, spieler.gruppe.position);
@@ -823,9 +864,9 @@ function simulationsschritt(dt) {
 // (Zeichenhöhe in Gerätepixeln + aktuelles fov), sonst wirken die
 // Partikel bei kleinen Viewports/dPR falsche Größen.
 function zeichneAktuell() {
-  partikel.setzeViewport(renderer.domElement.height, kamera.fov);
+  partikel.setzeViewport(renderer.domElement.height, kamera.fov); wiese.aktualisiere(kamera);
   if (welt.vorZeichnen) welt.vorZeichnen(renderer, szene, kamera);   // Spiegelbild für den See (eigener Durchgang, landschaft.js)
-  renderer.render(szene, kamera);
+  nachbild.zeichne(szene, kamera, welt.sonnenRichtung, tageszeitWerte().strahlKraft, flugspuren.kameraNass());
 }
 
 let letzteFps = 0;
@@ -885,6 +926,25 @@ function eiDracheName(d) {
 
 /** Zusätzlicher Zustand für den Ton (ton.js): alles nur gelesen. */
 let tonOrte = null, tonOrteWelt = null;
+/** Tornado-Rufe beider Teams für den Ton: Ort des Rufenden (der eigene Drache, sonst der nächstliegende Mensch bzw. Drache dieser Seite).
+ *  Die KI ruft nicht mit der Taste – beginnt ihr Team zu laden, schreit der kreisende Drache einmal (hört man über die ganze Karte). */
+const rufAlt = {};
+function tonRufe(ks) {
+  const aus = {}, ladung = kern.istNetz() ? null : tornadoSys.ladung(), tl = kern.istNetz() ? kern.holeTornadoLadungNetz() : null;
+  for (const art of ["wasser", "feuer"]) {
+    const l = ladung ? ladung[art] : tl ? (art === "wasser" ? tl.w : tl.f) || 0 : 0, rest = tl ? (art === "wasser" ? tl.rw : tl.rf) || 0 : ks && ks[art] ? ks[art].ruf : 0;
+    const a = rufAlt[art] ||= { laedt: false, bis: 0, still: 0 }, jetzt = performance.now();
+    if (l > 0.12 && !a.laedt && jetzt > a.still) { a.bis = jetzt + 1500; a.still = jetzt + 45000; }
+    if (l > 0.12) a.laedt = true; else if (l < 0.02) a.laedt = false;
+    if (rest > 0) { a.still = Math.max(a.still, jetzt + 25000); }
+    if (!(rest > 0 || jetzt < a.bis)) { aus[art] = null; continue; }
+    const q = art === "wasser" ? welt.hohen.see : quellenSys.lavaspaltePos; let ort = null, best = Infinity;
+    for (const d of verwaltung.drachen) if (d.lebt && d.team === art && d.gruppe.visible !== false && !(d.unverwundbar && d !== spieler)) { const p = d.gruppe.position, w = d === spieler && rest > 0 ? -1 : Math.hypot(p.x - q.x, p.z - q.z); if (w < best) { best = w; ort = [p.x, p.y, p.z]; } }
+    aus[art] = ort ? { ort, eigen: !!spieler && spieler.team === art } : null;
+  }
+  return aus;
+}
+
 function tonLage() {
   if (zustand !== "laeuft" && zustand !== "netz") return {};
   const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde();
@@ -899,7 +959,7 @@ function tonLage() {
     tornados: tornadoSys.tornados(), katapult: katapultSys.info(), dampf: dampfSys.info(),
     ei: r && r.modus === "ei" && r.laeuft ? eiSys.info() : null,
     runde: { rest: r && r.laeuft ? r.zeitRest : null },
-    feedback: kampf.feedback(), ruf: !!(ks && spieler && ks[spieler.team] && ks[spieler.team].ruf > 0), orte: tonOrte,
+    feedback: kampf.feedback(), rufe: tonRufe(ks), orte: tonOrte,
   };
 }
 
@@ -938,6 +998,17 @@ let fpsZähler = 0;
 let renderSperreBis = 0;
 let letzteNetzZeichnung = 0;   // Etappe 6b2: Drossel im Netz-Modus
 
+let letzteZeichnung = -1e9;
+// ---- Schlussbild (Claude 23.12.): Hinter der Siegertafel läuft die Welt weiter – die Kamera zieht langsam einen Bogen über der Stadt, bei
+// einem Feuersieg vor dem ausbrechenden Vulkan, bei einem Wassersieg gegen den Regenbogen. Nur Bild: gerechnet wird keine Runde mehr.
+let endszeneStart = null;
+function endszene(dt) {
+  if (!endszeneStart) { endszeneStart = { t: 0, feuer: welt.baeche.info().ausbruch.wucht > 1.5 }; }
+  const e = endszeneStart; e.t += dt; const v = welt.hohen.vulkanOrt, s = LICHT.uSonne.value, zx = e.feuer ? v.x : -s.x * 900, zz = e.feuer ? v.z : -s.z * 900, l = Math.hypot(zx, zz) || 1, w = Math.atan2(-zx / l, -zz / l) + Math.sin(e.t * 0.05) * 0.30, r = 185 - Math.min(35, e.t * 1.2);
+  kamera.position.set(Math.sin(w) * r, Math.max(welt.hohen.hill(Math.sin(w) * r, Math.cos(w) * r), 0) + 46 + 8 * Math.sin(e.t * 0.07), Math.cos(w) * r); kamera.lookAt(zx * 0.25, e.feuer ? 95 : 62, zz * 0.25); kamera.updateMatrixWorld(true);
+  hoehlenSys.aktualisiere(dt); welt.baeche.aktualisiere(dt, window.innerHeight); braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, []); wetter.aktualisiere(dt, kamera); vulkanregie.aktualisiere(dt, { laeuft: false }); welt.aktualisiere(dt, _endMitte);
+}
+const _endMitte = new THREE.Vector3(0, 0, 0);
 function schleife(zeit) {
   requestAnimationFrame(schleife);
   const dtSek = Math.min((zeit - letzteZeit) / 1000, 0.25);
@@ -974,7 +1045,7 @@ function schleife(zeit) {
       const fb = kampf.feedback();
       kameraCtrl.aktualisiere(Math.max(dtRahmen, 0.001),
         { ...fz, spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
-          erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5),
+          erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben()),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
         spielerGruppe());
       // Etappe 5a: Katapult-Zielmodus – Kamera schräg von oben auf den Zielkreis
@@ -1032,11 +1103,12 @@ function schleife(zeit) {
     aktualisiereKampfHud();
     }
   }
+  if (zustand === "ende" && !eingefroren) endszene(Math.min(dtRahmen, 0.1)); else endszeneStart = null;
   // Ton (Claude): läuft nur im Spiel, sonst blendet er aus
   // Claude 19.12.: der Ton liest nur den sichtbaren Zustand (Tornados, Katapult, Ei, Dampf, Uhr …) – er ändert nichts
   ton.aktualisiere(dtRahmen, { laeuft: (zustand === "laeuft" || zustand === "netz") && !eingefroren, spieler, drachen: verwaltung.drachen, kamera,
     haeuser: stadt.haeuser, flug: letzterFlugZustand, erschuetterung: letzterFlugZustand ? letzterFlugZustand.erschuetterung || 0 : 0,
-    ...tonLage() });
+    wasserBei: flugspuren.wasserBei, ...tonLage() });
   // Etappe 6b2: im Netz-Modus auf langsamen Renderern (Software-GPU) das
   // Zeichnen drosseln, damit Simulation/Netz-Timer nicht verhungern.
   const netzSparZeichne = zustand === "netz" && letzteFps > 0 && letzteFps < 20
@@ -1045,7 +1117,10 @@ function schleife(zeit) {
   // Zeichnen um; das Ändern der Auflösung leert aber die Zeichenfläche, und genau dieses leere Bild wurde gezeigt
   // (gemessen: Bildfolge „zeichnen, leeren“). Jetzt wird VOR dem Zeichnen umgeschaltet.
   automatischeQualitaet(zeit, fps);
-  if (performance.now() > renderSperreBis && !netzSparZeichne) {
+  // Claude 23.12.: hinter Menü und Pause genügen 30 Bilder/s (schont Akku und Lüfter)
+  const menueSpar = zustand !== "laeuft" && zustand !== "netz" && zustand !== "ende" && zeit - letzteZeichnung < 30;
+  if (performance.now() > renderSperreBis && !netzSparZeichne && !menueSpar) {
+    letzteZeichnung = zeit;
     zeichne(0);
     letzteNetzZeichnung = zeit;
   } else if (zeichenflaecheGeleert) {
@@ -1070,15 +1145,19 @@ let autoPruefung = null;        // {bis, fpsVorher, stufeVorher} nach einem Abse
 let autoObergrenze = -9;        // besser als diese Stufe wird es nicht mehr (zuletzt von hier abgesenkt)
 let startStufe = 0;
 let autoBeste = -1;             // beste Stufe, die die Automatik ausprobieren darf (Handy: 0)
-const STUFEN_NAME = { "-1": "Sehr hoch", 0: "Hoch", 1: "Mittel", 2: "Niedrig+", 3: "Niedrig" };
+const NACHBILD_STUFE = { "-2": 3, "-1": 2, 0: 1 };   // je Grafikstufe: 3 = Kontaktschatten voll, 2 = halb aufgelöst, 1 = nur Leuchten + Farbe
+const STUFEN_NAME = { "-2": "Extrem", "-1": "Sehr hoch", 0: "Hoch", 1: "Mittel", 2: "Niedrig+", 3: "Niedrig" };
+const stelleWiese = () => wiese.setze(...(qualitätsStufe <= -2 ? [64000, 62] : qualitätsStufe === -1 ? [34000, 50] : qualitätsStufe === 0 ? [15000, 38] : [0, 30]));   // Büschel, Reichweite
 function setzeStufe(n) {
-  qualitätsStufe = Math.max(-1, Math.min(3, n));
+  qualitätsStufe = Math.max(-2, Math.min(3, n));
   // Stufe −1 = „Sehr hoch“: Schatten 4096, Bäume/Büsche weiter hinaus im Detail, feinere Auflösung
   welt.setzeSchattenQualitaet(qualitätsStufe >= 2 ? 1024 : qualitätsStufe < 0 ? 4096 : 2048);
-  partikel.setzeQualitaet(Math.max(0, qualitätsStufe));
+  partikel.setzeQualitaet(Math.max(0, qualitätsStufe)); partikel.setzeTiefe(qualitätsStufe >= 0);
+  braende.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.45); flugspuren.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5); strahlbild.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.75 : 0.5); stadtleben.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); wetter.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5);
   welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
   // Bauwerke (bauwerke.js): ab dieser Entfernung die einfache Fernfassung der Häuser
   if (stadt.bauwerke) stadt.bauwerke.setzeFernAbstand(qualitätsStufe < 0 ? 420 : qualitätsStufe === 0 ? 260 : qualitätsStufe === 1 ? 180 : 120);
+  nachbild.setzeStufe(NACHBILD_STUFE[qualitätsStufe] || 0); setzeRelief(qualitätsStufe <= 0); stelleWiese(); VULKAN_ANTEIL.value = qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.6 : 0.35; TORNADO_SCHRITTE.value = [40, 34, 26, 18, 13, 10][qualitätsStufe + 2];
   anwendenPixelRatio();
   oberflaeche.setzeFpsZusatz(STUFEN_NAME[qualitätsStufe] + (einstellungen.qualitaet === "auto" ? " (auto)" : ""));
 }
@@ -1090,7 +1169,11 @@ function automatischeQualitaet(zeit, fps) {
   }
   if (autoPruefung && zeit > autoPruefung.bis) {
     // hat das Absenken mindestens 12 % gebracht? sonst zurück und Ruhe geben
-    if (fps < autoPruefung.fpsVorher * 1.12) { setzeStufe(autoPruefung.stufeVorher); autoAus = true; }
+    // Claude 23.12.: erst noch eine Stufe tiefer versuchen – bei Pixelverhältnis 1 bringt EINE Stufe oft unter 12 %, die Automatik gab dann sofort auf
+    if (fps < autoPruefung.fpsVorher * 1.12) {
+      if (qualitätsStufe < 3 && fps < 40) { autoPruefung.bis = zeit + 5000; autoObergrenze = qualitätsStufe + 1; setzeStufe(qualitätsStufe + 1); return; }
+      setzeStufe(autoPruefung.stufeVorher); autoAus = true;
+    }
     autoPruefung = null; unter40Seit = 0; ueber55Seit = 0;
     return;
   }
@@ -1110,16 +1193,16 @@ function automatischeQualitaet(zeit, fps) {
 }
 /** Einstellung „Grafik“ anwenden (auto = Startstufe + Automatik). */
 function setzeQualitaetsWahl(wahl) {
-  einstellungen.qualitaet = ["auto", "niedrig", "mittel", "hoch", "ultra"].includes(wahl) ? wahl : "auto";
+  einstellungen.qualitaet = ["auto", "niedrig", "mittel", "hoch", "ultra", "extrem"].includes(wahl) ? wahl : "auto";
   speichereEinstellungen(einstellungen);
   autoAus = false; autoPruefung = null; autoObergrenze = -9; unter40Seit = 0; ueber55Seit = 0;
-  setzeStufe(einstellungen.qualitaet === "ultra" ? -1 : einstellungen.qualitaet === "hoch" ? 0 : einstellungen.qualitaet === "mittel" ? 1
+  setzeStufe(einstellungen.qualitaet === "extrem" ? -2 : einstellungen.qualitaet === "ultra" ? -1 : einstellungen.qualitaet === "hoch" ? 0 : einstellungen.qualitaet === "mittel" ? 1
     : einstellungen.qualitaet === "niedrig" ? 3 : startStufe);
   const k = document.getElementById("schalter-qualitaet");
-  if (k) k.textContent = { auto: "Automatisch", niedrig: "Niedrig", mittel: "Mittel", hoch: "Hoch", ultra: "Sehr hoch" }[einstellungen.qualitaet];
+  if (k) k.textContent = { auto: "Automatisch", niedrig: "Niedrig", mittel: "Mittel", hoch: "Hoch", ultra: "Sehr hoch", extrem: "Extrem" }[einstellungen.qualitaet];
 }
 document.getElementById("schalter-qualitaet")?.addEventListener("click", () => {
-  const reihe = ["auto", "niedrig", "mittel", "hoch", "ultra"];
+  const reihe = ["auto", "niedrig", "mittel", "hoch", "ultra", "extrem"];
   setzeQualitaetsWahl(reihe[(reihe.indexOf(einstellungen.qualitaet) + 1) % reihe.length]);
 });
 
@@ -1151,6 +1234,13 @@ oberflaeche.zeigeBildschirm("start");
 // Handy/Tablet: eine Stufe niedriger starten (weniger Detailbäume, Partikel, Pixel)
 if (matchMedia("(pointer: coarse)").matches) { startStufe = 1; autoBeste = 0; }
 setzeQualitaetsWahl(einstellungen.qualitaet);
+/** Einstellung „Tageszeit“ (nur Licht und Farben, tageszeit.js). */
+function setzeTageszeitWahl(wahl) {
+  einstellungen.tageszeit = TAGESZEITEN[wahl] ? wahl : "abend"; setzeTageszeit(einstellungen.tageszeit); speichereEinstellungen(einstellungen);
+  const k = document.getElementById("schalter-tageszeit"); if (k) k.textContent = TAGESZEITEN[einstellungen.tageszeit].name;
+}
+document.getElementById("schalter-tageszeit")?.addEventListener("click", () => { const r = Object.keys(TAGESZEITEN); setzeTageszeitWahl(r[(r.indexOf(einstellungen.tageszeit) + 1) % r.length]); });
+setzeTageszeitWahl(einstellungen.tageszeit);
 // Bildraten-Anzeige (Alex 12.12.)
 const schalterFps = document.getElementById("schalter-fps");
 function setzeFps(an) {
@@ -1262,7 +1352,7 @@ beendeLaden({ renderer, szene, kamera });
 
 // Debug-Zugriff für Tests: ?debug=1 macht Szene/Kamera/Renderer verfügbar
 if (new URLSearchParams(location.search).has("debug")) {
-  window.__d = { szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
+  window.__d = { vulkanregie, get tornadoSys() { return tornadoSys; }, wiese: () => wiese, wetter: () => wetter, nachbild, flugspuren, stadtleben: () => stadtleben, braende: () => braende, setzeTageszeit, katapultSys, szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
     partikel, strahlen, feuerSys, lichter, brennen, quellenSys, modus, tornadoSys, eiSys,
     dracheInfo: () => spieler.flug.info() };
 }
@@ -1493,7 +1583,7 @@ installiereSpielTest({
   wertung: () => modus.wertung(),
   // Kampfrückmeldung (HUD-Regler: Treffer-Markierung, roter Rand, Wackeln)
   kampfFeedback: () => kampf.feedback(),
-  tonMessung: () => ton.messung(),
+  tonMessung: () => ton.messung(), tonAufnahme: (s) => ton.aufnahme(s),
   meldeTest: (text) => kampf.melde(text),   // Prüfung: Abschuss-Meldung anzeigen (Lage im Hochformat)
   // Kampf-HUD sofort rechnen (für Tests/Bilder, auch im eingefrorenen Zustand)
   kampfHudJetzt: () => aktualisiereKampfHud(),
