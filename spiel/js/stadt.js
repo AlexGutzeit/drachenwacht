@@ -338,6 +338,8 @@ function baueStadtboden({ szene, hohen, markt, zufall }) {
   }
   geo.setAttribute("color", new THREE.BufferAttribute(farben, 4));
   geo.computeVertexNormals();
+  // Claude 23.12.: Felder ganz ohne Weg weglassen (vorher 80 000 Dreiecke, das meiste unsichtbar)
+  { const alt = geo.index.array, neu = []; for (let i = 0; i < alt.length; i += 3) if (farben[alt[i] * 4 + 3] > 0.004 || farben[alt[i + 1] * 4 + 3] > 0.004 || farben[alt[i + 2] * 4 + 3] > 0.004) neu.push(alt[i], alt[i + 1], alt[i + 2]); geo.setIndex(neu); }
   const boden = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.95, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,

@@ -790,10 +790,27 @@ window.addEventListener("pointerdown", (e) => {
   if (zustand === "netz" && e.target && !e.target.closest(".bildschirm")) { kern.setzeNestTipp(true); netzAbhebenFallsNest(); }
 });
 
+// Drachen außerhalb des Bildes nicht zeichnen (13 000 Dreiecke je Stück; Skelett-Netze sortiert three hier nicht selbst aus). Nur das Netz, nicht die Gruppe – die fragt das Spiel ab.
+const _dSicht = new THREE.Frustum(), _dPV = new THREE.Matrix4(), _dKugel = new THREE.Sphere(new THREE.Vector3(), 16);
+function blendeDrachenAus() {
+  _dSicht.setFromProjectionMatrix(_dPV.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
+  for (const d of verwaltung.drachen) { if (d === spieler) continue; d._netze ??= (() => { const l = []; d.gruppe.traverse(o => { if (o.isSkinnedMesh) l.push(o); }); return l; })(); _dKugel.center.copy(d.gruppe.position); const an = _dSicht.intersectsSphere(_dKugel); for (const o of d._netze) o.visible = an; }
+}
 function simulationsschritt(dt) {
   // Spieler-Eingabe (Steuerung) an den Kern geben
   kern.setzeEingabe(spieler.id, steuerung.aktuelleEingabe());
   kern.schritt(dt);
+  // je Schritt nur, was an der Bahn hängt (Strahl und Flugspuren setzen je Schritt ein Stück an)
+  strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera);
+  offeneZeit += dt;
+}
+
+/** Claude 23.12.2026: Darstellungsteil – EINMAL je Bild. Bis dahin lief alles hier je Rechenschritt (60×/s): Schafft ein Gerät nur 15 Bilder/s, rechnete es Pflanzen,
+ *  Bewohner, Brände und Wetter viermal je Bild – und wurde dadurch immer noch langsamer (Alex: „mein S23 Ultra … ruckelt immer noch extrem“). */
+let offeneZeit = 0;
+function darstellungsschritt() {
+  if (!(offeneZeit > 0)) return;
+  const dt = Math.min(offeneZeit, 0.1); offeneZeit = 0;
   oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
 
   // ---- Darstellungsteil, der früher im Schritt lief (Verhalten unverändert)
@@ -842,9 +859,9 @@ function simulationsschritt(dt) {
   }
   feuerSys.lichtQuellen(lichtQuellen);
   lichter.aktualisiere(dt, lichtQuellen);
-  braende.aktualisiere(dt, kamera); strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera);
+  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera);
   { const rr = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(); vulkanregie.aktualisiere(dt, { laeuft: !!(rr && rr.laeuft), modus: rr && rr.modus, prozent: stadt.zustandsUebersicht().zustandProzent }); }
-  flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei);
+  blendeDrachenAus(); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei);
 
   if (eiModell.gruppe.visible) eiSys.zeichne();   // Etappe 5f: Ei-Optik
   welt.aktualisiere(dt, spieler.gruppe.position);
@@ -863,9 +880,11 @@ function simulationsschritt(dt) {
 // Wichtig: vor JEDEM Render die Punktgrößen-Skalierung aktualisieren
 // (Zeichenhöhe in Gerätepixeln + aktuelles fov), sonst wirken die
 // Partikel bei kleinen Viewports/dPR falsche Größen.
+let schattenBild = -1;
 function zeichneAktuell() {
   partikel.setzeViewport(renderer.domElement.height, kamera.fov); wiese.aktualisiere(kamera);
   if (welt.vorZeichnen) welt.vorZeichnen(renderer, szene, kamera);   // Spiegelbild für den See (eigener Durchgang, landschaft.js)
+  { const takt = qualitätsStufe >= 2 ? 3 : qualitätsStufe === 1 ? 2 : 1; renderer.shadowMap.autoUpdate = takt === 1; if (takt > 1 && ++schattenBild % takt === 0) renderer.shadowMap.needsUpdate = true; }      // Schattenkarte auf den unteren Stufen seltener
   nachbild.zeichne(szene, kamera, welt.sonnenRichtung, tageszeitWerte().strahlKraft, flugspuren.kameraNass());
 }
 
@@ -1029,12 +1048,13 @@ function schleife(zeit) {
   if ((zustand === "laeuft" || zustand === "netz") && !eingefroren) {
     if (zustand === "laeuft") {
       // (Im Netz-Modus simuliert der 16-ms-Timer – hier nur Kamera/HUD)
-      akkumulator += dtSek;
+      akkumulator += Math.min(dtSek, 0.1);      // unter 10 Bildern/s lieber etwas langsamer spielen als immer mehr Schritte nachholen
       while (akkumulator >= SIM_DT) {
         simulationsschritt(SIM_DT);
         akkumulator -= SIM_DT;
       }
     }
+    darstellungsschritt();
     // Im Nest gibt es keinen Flugzustand des Spielers (er fliegt ja nicht) → eigener Zustand für die Nestansicht
     const imNest = spieler.phase === "nest";
     const nestZustand = imNest ? { pos: spieler.gruppe.position, yaw: spieler.nestYaw, pitch: 0, tempo: 0, looping: 0,
@@ -1400,7 +1420,7 @@ installiereSpielTest({
   einfrieren: (an) => { eingefroren = !!an; },
   // Reine Simulationsschritte ohne Kamera/Zeichnen (Messhilfe für Tests)
   schritt: (n = 1) => {
-    for (let i = 0; i < n; i++) simulationsschritt(SIM_DT);
+    for (let i = 0; i < n; i++) simulationsschritt(SIM_DT); darstellungsschritt();
   },
   zustand: () => zustand,
   dracheInfo: () => spieler.flug.info(),
@@ -1408,7 +1428,7 @@ installiereSpielTest({
   eingabeUeberschreiben: (obj) => steuerung.setzeUeberschreibung(obj),
   vorspulen: (sekunden) => {
     const schritte = Math.round(sekunden * SIM_HZ);
-    for (let i = 0; i < schritte; i++) simulationsschritt(SIM_DT);
+    for (let i = 0; i < schritte; i++) simulationsschritt(SIM_DT); darstellungsschritt();
     // Kamera hinter den Drachen setzen (wie im Spielbetrieb) und einmal zeichnen
     const fz = spieler.flug.info();
     const dir = new THREE.Vector3();

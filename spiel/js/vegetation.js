@@ -503,8 +503,11 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   }
 
   // ---------------------------------------------------------------- pro Bild
+  let takt = 1, bildNr = 0;
   function aktualisiere(dt, kamera) {
-    aktualisiereBaeume(kamera);       // jedes Bild: Sichtkegel folgt der Kamera ohne Lücken
+    KAMERA_UNIFORM.value.copy(letzteKamera ? letzteKamera.position : kamera);
+    if (bildNr++ % takt) return;      // Claude 23.12.: untere Stufen nur jedes 2./3. Bild – der Sichtkegel ist 40° weiter als das Bild
+    aktualisiereBaeume(kamera);
     KAMERA_UNIFORM.value.copy(letzteKamera ? letzteKamera.position : kamera);
     if (!leicht) aktualisiereBewuchs(KAMERA_UNIFORM.value);   // Raster um die Kamera (wie die Einblendung)
   }
@@ -513,9 +516,9 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
     // stufe 0 (niedrig) … 2 (hoch) … 3 (sehr hoch, Alex 12.12.: für starke Rechner): Original-/LOD1-Bäume nur
     // näher an der Kamera bzw. bei 3 deutlich weiter hinaus
     const st = Math.max(0, Math.min(3, stufe));
-    if (!leicht) setzeBaumWeite([[90, 220], [120, 250], [150, 280], [240, 430]][st]);
+    if (!leicht) setzeBaumWeite([[45, 130], [90, 200], [150, 280], [240, 430]][st]); takt = [3, 2, 1, 1][st];
     // Bewuchs: Raster bleibt fest (sonst springen alle Büschel); niedrige Stufen dünnen nur aus
-    const df = [0.6, 0.8, 1, 1][st];
+    const df = [0.35, 0.65, 1, 1][st];
     if (df !== dichteFaktor) { dichteFaktor = df; for (const r of RINGE) r.mitte = null; }
   }
 

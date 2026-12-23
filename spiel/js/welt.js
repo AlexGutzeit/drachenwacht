@@ -354,6 +354,23 @@ export function nurOptik(fn) {
   try { return fn(); } finally { Math.random = alt; }
 }
 
+/** Großes Bodennetz in n × n Kacheln zeichnen (Claude 23.12.2026): gleiche Punkte, je Kachel eine eigene Dreiecksliste – so fällt weg, was nicht im Bild ist
+ *  (vorher immer alle 180 000 + 128 000 Dreiecke). Das Netz selbst bleibt für alle, die seine Höhen lesen, wird aber nicht mehr gezeichnet. */
+function kachle(netz, n, groesse) {
+  if (typeof window === "undefined" || (typeof process !== "undefined" && process.versions && process.versions.node)) return;
+  nurOptik(() => {
+    const g = netz.geometry, ix = g.index.array, p = g.attributes.position, L = Array.from({ length: n * n }, () => []), k = v => Math.min(n - 1, Math.max(0, Math.floor((v / groesse + 0.5) * n)));
+    for (let i = 0; i < ix.length; i += 3) { const a = ix[i], b = ix[i + 1], c = ix[i + 2]; L[k((p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3) * n + k((p.getX(a) + p.getX(b) + p.getX(c)) / 3)].push(a, b, c); }
+    for (const l of L) {
+      if (!l.length) continue;
+      const q = new THREE.BufferGeometry(), kasten = new THREE.Box3(), v = new THREE.Vector3(); for (const name in g.attributes) q.setAttribute(name, g.attributes[name]); q.setIndex(new THREE.BufferAttribute(new Uint32Array(l), 1));
+      for (const i of l) kasten.expandByPoint(v.fromBufferAttribute(p, i)); kasten.min.y -= 12; q.boundingSphere = kasten.getBoundingSphere(new THREE.Sphere()); q.boundingBox = kasten;      // (−12: baeche.js tieft die Betten später noch ein)
+      const m = new THREE.Mesh(q, netz.material); m.receiveShadow = netz.receiveShadow; m.renderOrder = netz.renderOrder; m.name = "kachel"; m.matrixAutoUpdate = false; netz.add(m);
+    }
+    netz.layers.disableAll();
+  });
+}
+
 export function erzeugeWelt({ szene, seed }) {
   const zufall = erzeugeZufall(seed ^ 0x9e3779b9);
   const hohen = erzeugeHohenfunktion(zufall);
@@ -804,7 +821,7 @@ export function erzeugeWelt({ szene, seed }) {
     return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
   };
   gelände.receiveShadow = true;
-  szene.add(gelände);
+  szene.add(gelände); kachle(gelände, 6, GROESSE);
   let umlandHoehe = null;
   // Umland-Gebirge (nur Zeichnung): grobes Netz (50 m) rund um das Spielgelände bis in den Dunst, gleiche Farben und
   // derselbe Shader. Es beginnt etwas unter dem Rand des feinen Netzes (Schürze), damit an der Naht keine Lücken klaffen.
@@ -847,7 +864,7 @@ export function erzeugeWelt({ szene, seed }) {
     };
     const umlandNetz = new THREE.Mesh(g, geländeMat); umlandNetz.renderOrder = 2;
     umlandNetz.name = "umland";
-    szene.add(umlandNetz);
+    szene.add(umlandNetz); kachle(umlandNetz, 9, AUSSEN);
   });
 
   // ---- Felsen, Bäume, Büsche, Gras, Blumen: vegetation.js (Quaternius-Naturpaket, Detail nur nah an der Kamera)
