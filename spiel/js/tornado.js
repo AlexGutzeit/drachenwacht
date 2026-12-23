@@ -24,7 +24,7 @@
 //                          konstanten}
 
 import * as THREE from "three";
-import { baueTornado } from "./tornado-modell.js";
+import { baueTornado, bereiteTornadoVor, loescheTornadolicht } from "./tornado-modell.js";
 
 // ---- Konstanten (Regeln von Alex, bestätigt; Tabelle in NOTIZEN.md)
 const LADE_DAUER = 10;             // s von 0 auf 100 % (mit der Mindestzahl Kreisender)
@@ -102,6 +102,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   const RUF_DAUER = 25;     // s: so lange gilt ein Ruf („ich will einen Tornado“) – die KI-Gefährten fliegen zur Quelle
   const RUF_ABSTAND = 40;   // s: frühestens so lange nach einem Ruf der nächste (je Team)
   const aktive = new Map();   // art -> Tornado (je Team höchstens einer)
+  bereiteTornadoVor(szene);
   let zeit = 0;
   // Etappe 5d: Statistik seit Rundenbeginn (tornadoStatistik in test.js)
   const statistik = {
@@ -343,7 +344,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         });
       }
     }
-    szene.remove(t.modell.gruppe);
+    szene.remove(t.modell.gruppe); if (t.art === "feuer") loescheTornadolicht();
     if (aktive.get(t.art) === t) aktive.delete(t.art);
     // Nach dem Zerfall: Abklingzeit, erst dann lädt das Team wieder (Claude 12.12.)
     if (grund !== "reset") team[t.art].bereitAb = zeit + ABKLINGZEIT;

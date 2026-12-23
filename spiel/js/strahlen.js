@@ -81,13 +81,14 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     const x0 = Math.floor((h.position.x - ex) / HAUS_RASTER), x1 = Math.floor((h.position.x + ex) / HAUS_RASTER);
     const z0 = Math.floor((h.position.z - ez) / HAUS_RASTER), z1 = Math.floor((h.position.z + ez) / HAUS_RASTER);
     for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
-      const k = cx + "|" + cz;
+      const k = cx * 65536 + cz;
       if (!hausRaster.has(k)) hausRaster.set(k, []);
       hausRaster.get(k).push(h);
     }
   }
 
   // ---------------------------------------------------------- Drache-Kugeln
+  let kugelnJetzt = null;       // Claude 23.12.: Trefferkugeln einmal je Schritt holen, nicht je Teilchen (die Drachen stehen in der Zeit still)
   let holeDrachen = () => [];   // main setzt: [{pos, radius, id, art}]
   // Etappe 5b: Tornado-Treffer (art, pos, menge=Wirkmenge, richtung)
   let tornadoTrefferCb = null;
@@ -119,7 +120,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     const a2 = dx * dx + dy * dy + dz * dz;
     if (a2 < 1e-9) return null;
-    for (const d of holeDrachen()) {
+    for (const d of kugelnJetzt || holeDrachen()) {
       const fx = x0 - d.pos.x, fy = y0 - d.pos.y, fz = z0 - d.pos.z;
       const c = fx * fx + fy * fy + fz * fz - d.radius * d.radius;
       if (c <= 0) return { d, t: 0 };              // Start schon in der Kugel
@@ -222,7 +223,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       return { typ: imWasser ? "wasser" : "boden", id: null, imWasser };
     }
     // Häuser (Begrenzungsquader, Drehung beachtet)
-    const liste = hausRaster.get(Math.floor(x / HAUS_RASTER) + "|" + Math.floor(z / HAUS_RASTER));
+    const liste = hausRaster.get(Math.floor(x / HAUS_RASTER) * 65536 + Math.floor(z / HAUS_RASTER));
     if (liste) {
       for (const hs of liste) {
         if (y > hs.position.y + hs.hoehe || y < hs.position.y - 0.5) continue;
@@ -247,7 +248,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       if (dx * dx + dy * dy + dz * dz < r * r) return { typ: "feuer", id: f.id, imWasser: false };
     }
     // Drachen (Kugel um den Körper)
-    for (const d of holeDrachen()) {
+    for (const d of kugelnJetzt || holeDrachen()) {
       const dx = x - d.pos.x, dy = y - d.pos.y, dz = z - d.pos.z;
       if (dx * dx + dy * dy + dz * dz < d.radius * d.radius) {
         return { typ: "drache", id: d.id, imWasser: false, drache: d };
@@ -385,13 +386,15 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   // ---------------------------------------------------------- Wasser × Feuer (Gitter)
   const ZELLE = 2.2;
   const gitter = new Map();
+  const zelle3 = (x, y, z) => ((x + 8192) * 16384 + (y + 8192)) * 16384 + (z + 8192);
   function dampfBeiTreffen() {
     gitter.clear();
-    const wn = wasser.anzahl();
+    const wn = wasser.anzahl(); let x0 = 0, x1 = 0, y0 = 0, y1 = 0, z0 = 0, z1 = 0;
     for (let i = 0; i < wn; i++) {
-      const k = Math.floor(wasser.posX(i) / ZELLE) + "|" +
-                Math.floor(wasser.posY(i) / ZELLE) + "|" +
-                Math.floor(wasser.posZ(i) / ZELLE);
+      // Claude 23.12.: Zahlen statt Textschlüssel, dazu der Kasten aller Wasserzellen – Flammen weit weg vom Wasser brauchen keine 27 Abfragen (gleiches Ergebnis; im
+      // Strahlgefecht war das der größte Posten und am Handy der Ruckler)
+      const gx = Math.floor(wasser.posX(i) / ZELLE), gy = Math.floor(wasser.posY(i) / ZELLE), gz = Math.floor(wasser.posZ(i) / ZELLE), k = zelle3(gx, gy, gz);
+      if (i === 0) { x0 = x1 = gx; y0 = y1 = gy; z0 = z1 = gz; } else { if (gx < x0) x0 = gx; if (gx > x1) x1 = gx; if (gy < y0) y0 = gy; if (gy > y1) y1 = gy; if (gz < z0) z0 = gz; if (gz > z1) z1 = gz; }
       let z = gitter.get(k);
       if (!z) { z = []; gitter.set(k, z); }
       z.push(i);
@@ -402,10 +405,11 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     for (let i = feuerP.anzahl() - 1; i >= 0; i--) {
       const x = feuerP.posX(i), y = feuerP.posY(i), z = feuerP.posZ(i);
       const cx = Math.floor(x / ZELLE), cy = Math.floor(y / ZELLE), cz = Math.floor(z / ZELLE);
+      if (cx < x0 - 1 || cx > x1 + 1 || cy < y0 - 1 || cy > y1 + 1 || cz < z0 - 1 || cz > z1 + 1) continue;
       let getroffen = -1;
       suche:
       for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
-        const zelle = gitter.get((cx + ox) + "|" + (cy + oy) + "|" + (cz + oz));
+        const zelle = gitter.get(zelle3(cx + ox, cy + oy, cz + oz));
         if (!zelle) continue;
         for (const wi of zelle) {
           if (verbraucht.has(wi)) continue;
@@ -777,8 +781,10 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
 
     // Partikel-Simulation
     // gespiegelte Flugbahn (Alex 10.12.): Wasser sinkt, Feuer steigt gleich stark; gleiches Bremsen
+    kugelnJetzt = holeDrachen();
     wasser.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.wasser, luft: STRAHL_LUFT, kollidiere: wasserKollidiere });
     feuerP.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.feuer, luft: STRAHL_LUFT, wackel: 5, kollidiere: feuerKollidiere });
+    kugelnJetzt = null;
     partikel.dampf.aktualisiere({
       dt, gravitaet: 0, aufwind: 1.1, luft: 0.5, wackel: 0.5,
       wind: [WIND.x * (0.7 + 0.3 * Math.sin(zeit * 0.23)), WIND.z],

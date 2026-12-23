@@ -10,6 +10,16 @@ import { spur } from "./spur.js";
 // Claude 23.12.: Im Browser zeichnet tornadobild.js; die Trichter unten bleiben für Server/Messungen (gleiche Zufallsfolge) und als Rückfall.
 const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
 const BILD = IM_BROWSER ? await import("./tornadobild.js") : null;
+// Claude 23.12.2026 (Alex: „ruckelt … wenn der Feuertornado entsteht“): Das Licht des Feuertornados steht im Browser IMMER in der Szene (dunkel). Kam es erst mit dem
+// Tornado, änderte sich die Zahl der Lichter, und der Browser übersetzte alle 37 Schattierer neu – 2,7 s Stillstand.
+const FESTLICHT = IM_BROWSER ? new THREE.PointLight(0xff6a20, 0, 120, 1.6) : null;
+/** Je Welt einmal: Licht einhängen und beide Tornadobilder unsichtbar bereitlegen, damit laden.js ihre Schattierer mit übersetzt. */
+export function bereiteTornadoVor(szene) {
+  if (!IM_BROWSER) return;
+  FESTLICHT.intensity = 0; szene.add(FESTLICHT);
+  for (const art of ["wasser", "feuer"]) { const g = BILD.baueTornadoBild(art).gruppe; g.visible = false; g.name = "Tornado-Vorrat"; szene.add(g); }
+}
+export const loescheTornadolicht = () => { if (FESTLICHT) FESTLICHT.intensity = 0; };
 
 // Partikel (main.js setzt sie einmal): Funken/Rauch bzw. Gischt/Nebel um den Trichter – nur Optik, ohne Kollision
 let PARTIKEL = null;
@@ -101,7 +111,7 @@ export function baueTornado(art = "wasser") {
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.4;
   gruppe.add(ring);
   let licht = null;
-  if (feuer) { licht = new THREE.PointLight(0xff6a20, 0, 120, 1.6); licht.position.y = 15; gruppe.add(licht); }
+  if (feuer) { if (FESTLICHT) licht = FESTLICHT; else { licht = new THREE.PointLight(0xff6a20, 0, 120, 1.6); licht.position.y = 15; gruppe.add(licht); } }
 
   let kraft = 1, zeit = 0, letzteSpur = null;
   const bild = BILD ? BILD.baueTornadoBild(art) : null; if (bild) { for (const m of schichten) m.visible = false; ring.visible = false; bild.gruppe.matrixAutoUpdate = false; gruppe.add(bild.gruppe); }
@@ -156,7 +166,7 @@ export function baueTornado(art = "wasser") {
     zeit += dt;
     for (const m of schichten) m.material.uniforms.uZeit.value += dt;
     ring.rotation.z += dt * (feuer ? 2.2 : 1.8);
-    if (licht) licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft;
+    if (licht) { licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft; if (licht === FESTLICHT) licht.position.set(gruppe.position.x, gruppe.position.y + 15, gruppe.position.z); }
     if (bild) { bild.aktualisiere(dt); bild.setze(gruppe.position, radiusBoden(), hoehe(), kraft); } else partikelErzeugen(dt);
     // Brandschneise bzw. nasse Spur am Boden (spur.js)
     // (große Sprünge, z. B. Ruckler: Zwischenstücke mitmalen, damit die Spur keine Lücken hat)

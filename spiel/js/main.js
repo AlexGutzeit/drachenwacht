@@ -493,11 +493,12 @@ function starteNetzSim() {
     let dt = Math.min((jetzt - letzte) / 1000, 0.25);
     letzte = jetzt;
     if (zustand !== "netz" || eingefroren) return;
-    akk += dt; if (akk >= SIM_DT && netzAktiv && kern.istNetz()) setzeFernLagen(jetzt);
+    netzUhr = { akk: 0, letzte: jetzt }; akk += dt; if (akk >= SIM_DT && netzAktiv && kern.istNetz()) setzeFernLagen(jetzt);
     while (akk >= SIM_DT) {
       simulationsschritt(SIM_DT);
       akk -= SIM_DT;
     }
+    netzUhr.akk = akk;
   }, 16);
 }
 
@@ -796,13 +797,30 @@ function blendeDrachenAus() {
   _dSicht.setFromProjectionMatrix(_dPV.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
   for (const d of verwaltung.drachen) { if (d === spieler) continue; d._netze ??= (() => { const l = []; d.gruppe.traverse(o => { if (o.isSkinnedMesh) l.push(o); }); return l; })(); _dKugel.center.copy(d.gruppe.position); const an = _dSicht.intersectsSphere(_dKugel); for (const o of d._netze) o.visible = an; }
 }
+// Claude 23.12.2026: Zwischenbilder. Gerechnet wird 60×/s, gezeichnet so oft der Bildschirm kann (S23 Ultra: 120×). Ohne das hier stand ein Drache zwischen zwei Schritten still,
+// während die Kamera weiterlief – kleine Sprünge. Zum Zeichnen steht er jetzt anteilig zwischen den letzten beiden Schritten; danach gilt wieder die gerechnete Lage.
+let netzUhr = null;      // {akk, letzte} des Netz-Rechentakts
+function merkeLage(nach) {
+  for (const d of verwaltung.drachen) {
+    const z = d._zw ??= { p0: new THREE.Vector3(), q0: new THREE.Quaternion(), p1: new THREE.Vector3(), q1: new THREE.Quaternion(), e: new THREE.Euler(), an: false, da: false };
+    if (nach) { z.p1.copy(d.gruppe.position); z.q1.copy(d.gruppe.quaternion); z.da = z.vor === true; z.vor = false; } else { z.p0.copy(d.gruppe.position); z.q0.copy(d.gruppe.quaternion); z.vor = true; }
+  }
+}
+function zwischenlage() {
+  const a = zustand === "laeuft" ? akkumulator / SIM_DT : netzUhr ? (netzUhr.akk + (performance.now() - netzUhr.letzte) / 1000) / SIM_DT : 1; if (!(a < 1)) return;
+  for (const d of verwaltung.drachen) { const z = d._zw; if (!z || !z.da || z.p0.distanceToSquared(z.p1) > 25 || z.p1.distanceToSquared(d.gruppe.position) > 1e-6) continue;      // Sprung (Wiedereinstieg) oder inzwischen versetzt: nicht verwischen
+    z.e.copy(d.gruppe.rotation); z.an = true; d.gruppe.position.lerpVectors(z.p0, z.p1, Math.max(0, a)); d.gruppe.quaternion.slerpQuaternions(z.q0, z.q1, Math.max(0, a)); }
+}
+function rechenlage() { for (const d of verwaltung.drachen) { const z = d._zw; if (z && z.an) { z.an = false; d.gruppe.position.copy(z.p1); d.gruppe.rotation.copy(z.e); } } }
+
 function simulationsschritt(dt) {
+  merkeLage(false);
   // Spieler-Eingabe (Steuerung) an den Kern geben
   kern.setzeEingabe(spieler.id, steuerung.aktuelleEingabe());
   kern.schritt(dt);
   // je Schritt nur, was an der Bahn hängt (Strahl und Flugspuren setzen je Schritt ein Stück an)
   strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera);
-  offeneZeit += dt;
+  offeneZeit += dt; merkeLage(true);
 }
 
 /** Claude 23.12.2026: Darstellungsteil – EINMAL je Bild. Bis dahin lief alles hier je Rechenschritt (60×/s): Schafft ein Gerät nur 15 Bilder/s, rechnete es Pflanzen,
@@ -1012,7 +1030,7 @@ function aktualisiereEiHud() {
 let letzteZeit = performance.now();
 let akkumulator = 0;
 let letzterRahmen = performance.now();
-let letzteFpsZeit = performance.now();
+let letzteFpsZeit = performance.now(), letzteFpsZeit0 = letzteFpsZeit;
 let fpsZähler = 0;
 let renderSperreBis = 0;
 let letzteNetzZeichnung = 0;   // Etappe 6b2: Drossel im Netz-Modus
@@ -1028,6 +1046,16 @@ function endszene(dt) {
   hoehlenSys.aktualisiere(dt); welt.baeche.aktualisiere(dt, window.innerHeight); braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, []); wetter.aktualisiere(dt, kamera); vulkanregie.aktualisiere(dt, { laeuft: false }); welt.aktualisiere(dt, _endMitte);
 }
 const _endMitte = new THREE.Vector3(0, 0, 0);
+// Claude 23.12.2026: gleichmäßige Bilder. Kommt die Grafikkarte nicht nach, stapelt der Browser Aufträge und hält dann alles 150–200 ms an (gemessen etwa zweimal je Sekunde). Darum
+// höchstens zwei Bilder in Arbeit: Ist das vorletzte noch nicht fertig, wird dieses ausgelassen – gerechnet wird weiter.
+const _gl = renderer.getContext(), _marken = []; let bildZähler = 0, gezeichnetFps = 0;
+function grafikFrei() {
+  while (_marken.length && _gl.getSyncParameter(_marken[0], _gl.SYNC_STATUS) === _gl.SIGNALED) _gl.deleteSync(_marken.shift());
+  if (_marken.length >= 2 && performance.now() - _marken.seit > 400) { for (const m of _marken) _gl.deleteSync(m); _marken.length = 0; }      // Marke verloren (z. B. Grafik neu gestartet): nicht hängen bleiben
+  return _marken.length < 2;
+}
+function merkeBild() { if (!_gl.fenceSync || _gl.isContextLost()) return; const m = _gl.fenceSync(_gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (m) { _marken.push(m); _marken.seit = performance.now(); _gl.flush(); } }
+
 function schleife(zeit) {
   requestAnimationFrame(schleife);
   const dtSek = Math.min((zeit - letzteZeit) / 1000, 0.25);
@@ -1041,6 +1069,7 @@ function schleife(zeit) {
   if (zeit - letzteFpsZeit >= 1000) {
     fps = fpsZähler * 1000 / (zeit - letzteFpsZeit);
     letzteFpsZeit = zeit;
+    gezeichnetFps = bildZähler * 1000 / (zeit - letzteFpsZeit0); letzteFpsZeit0 = zeit; bildZähler = 0;
     fpsZähler = 0;
     letzteFps = fps;
   }
@@ -1054,7 +1083,7 @@ function schleife(zeit) {
         akkumulator -= SIM_DT;
       }
     }
-    darstellungsschritt();
+    darstellungsschritt(); zwischenlage();
     // Im Nest gibt es keinen Flugzustand des Spielers (er fliegt ja nicht) → eigener Zustand für die Nestansicht
     const imNest = spieler.phase === "nest";
     const nestZustand = imNest ? { pos: spieler.gruppe.position, yaw: spieler.nestYaw, pitch: 0, tempo: 0, looping: 0,
@@ -1064,7 +1093,7 @@ function schleife(zeit) {
       const fz = imNest ? nestZustand : letzterFlugZustand;
       const fb = kampf.feedback();
       kameraCtrl.aktualisiere(Math.max(dtRahmen, 0.001),
-        { ...fz, spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
+        { ...fz, ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
           erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben()),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
         spielerGruppe());
@@ -1080,7 +1109,7 @@ function schleife(zeit) {
     }
     if (zustand === "netz") {
       // Etappe 6b2: HUD aus dem Server-Zustand (kein lokales modus.holeRunde)
-      netzHud(dtRahmen, fps);
+      netzHud(dtRahmen, gezeichnetFps);
       oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
     } else {
     oberflaeche.aktualisiereHud({
@@ -1090,7 +1119,7 @@ function schleife(zeit) {
       glut: strahlen.vorrat(spieler.id).glut,
       art: spielerArt,
       dt: dtRahmen * 1000,
-      fps,
+      fps: gezeichnetFps,
       // Alex 10.12.: jeder Modus ein Ziel – Stadtbalken nur im Stadtmodus (und im freien Flug)
       stadtSichtbar: (() => { const r = modus.holeRunde(); return !r.modus || r.modus === "stadt"; })(),
     });
@@ -1136,17 +1165,17 @@ function schleife(zeit) {
   // Alex 14.12.: „nach ca. 30 Sekunden für einen kurzen Moment ein schwarzes Bild“ – die Automatik schaltete NACH dem
   // Zeichnen um; das Ändern der Auflösung leert aber die Zeichenfläche, und genau dieses leere Bild wurde gezeigt
   // (gemessen: Bildfolge „zeichnen, leeren“). Jetzt wird VOR dem Zeichnen umgeschaltet.
-  automatischeQualitaet(zeit, fps);
+  automatischeQualitaet(zeit, gezeichnetFps);      // im Spiel zählen die wirklich gezeichneten Bilder
   // Claude 23.12.: hinter Menü und Pause genügen 30 Bilder/s (schont Akku und Lüfter)
   const menueSpar = zustand !== "laeuft" && zustand !== "netz" && zustand !== "ende" && zeit - letzteZeichnung < 30;
-  if (performance.now() > renderSperreBis && !netzSparZeichne && !menueSpar) {
-    letzteZeichnung = zeit;
-    zeichne(0);
+  if (performance.now() > renderSperreBis && !netzSparZeichne && !menueSpar && (zeichenflaecheGeleert || grafikFrei())) {
+    letzteZeichnung = zeit; bildZähler++;
+    zeichne(0); merkeBild();
     letzteNetzZeichnung = zeit;
   } else if (zeichenflaecheGeleert) {
     zeichneAktuell();   // wird in diesem Bild sonst nicht gezeichnet (Netz-Sparmodus/Sperre): nie ein leeres Bild zeigen
   }
-  zeichenflaecheGeleert = false;
+  zeichenflaecheGeleert = false; rechenlage();
 }
 
 // ------------------------------------------------------------------

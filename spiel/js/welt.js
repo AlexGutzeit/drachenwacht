@@ -822,6 +822,30 @@ export function erzeugeWelt({ szene, seed }) {
   };
   gelände.receiveShadow = true;
   szene.add(gelände); kachle(gelände, 6, GROESSE);
+  /** Ausschnitt des Bodens viermal feiner zeichnen (Claude 23.12.2026, Flussmündung: auf dem 5-m-Netz lief die Wasserlinie im Zickzack). Grenzen auf dem 5-m-Raster;
+   *  form(x, z) = genaue Höhe; zum Rand hin geht sie ins grobe Netz über, damit keine Lücke klafft. Nur Zeichnung, nur im Browser. */
+  let fein = null;
+  function verfeinere(x0, z0, x1, z1, form) {
+    if (!gelände.children.length) return;
+    const s = GROESSE / SEGMENTE_OPTIK, T = 4, nx = Math.round((x1 - x0) / s) * T, nz = Math.round((z1 - z0) / s) * T, h = s / T, nr = SEGMENTE_OPTIK + 1;
+    const hoehe = (x, z) => { const r = Math.min(x - x0, x1 - x, z - z0, z1 - z), w = THREE.MathUtils.smoothstep(r, 0, 9); return w <= 0 ? netzHoehe(x, z) : netzHoehe(x, z) * (1 - w) + form(x, z) * w; };
+    fein = { x0, z0, x1, z1, hoehe };
+    nurOptik(() => {
+      const g = new THREE.BufferGeometry(), N = (nx + 1) * (nz + 1), P = new Float32Array(N * 3), Q = new Float32Array(N * 3), I = [], quelle = ["color", "aFarbH", "aEis", "normal"].map(n => [n, geoOptik.getAttribute(n)]), ziel = quelle.map(([, a]) => new Float32Array(N * a.itemSize));
+      for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+        const k = j * (nx + 1) + i, x = x0 + i * h, z = z0 + j * h, y = hoehe(x, z); P.set([x, y, z], k * 3);
+        const gx = Math.min(SEGMENTE_OPTIK - 1e-6, (x + GROESSE / 2) / s), gz = Math.min(SEGMENTE_OPTIK - 1e-6, (z + GROESSE / 2) / s), ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz, a = iz * nr + ix;
+        quelle.forEach(([, q], m) => { const d = q.itemSize; for (let c = 0; c < d; c++) ziel[m][k * d + c] = (q.array[a * d + c] * (1 - fx) + q.array[(a + 1) * d + c] * fx) * (1 - fz) + (q.array[(a + nr) * d + c] * (1 - fx) + q.array[(a + nr + 1) * d + c] * fx) * fz; });
+        const e = 0.6, w = THREE.MathUtils.smoothstep(Math.min(x - x0, x1 - x, z - z0, z1 - z), 0, 6), ax = hoehe(x - e, z) - hoehe(x + e, z), az = hoehe(x, z - e) - hoehe(x, z + e), l = Math.hypot(ax, 2 * e, az), B = ziel[3];
+        Q.set([B[k * 3] * (1 - w) + ax / l * w, B[k * 3 + 1] * (1 - w) + 2 * e / l * w, B[k * 3 + 2] * (1 - w) + az / l * w], k * 3);
+        if (i < nx && j < nz) I.push(k, k + nx + 1, k + 1, k + nx + 1, k + nx + 2, k + 1);
+      }
+      g.setAttribute("position", new THREE.BufferAttribute(P, 3)); g.setAttribute("normal", new THREE.BufferAttribute(Q, 3)); quelle.slice(0, 3).forEach(([n, a], m) => g.setAttribute(n, new THREE.BufferAttribute(ziel[m], a.itemSize))); g.setIndex(I);
+      const m = new THREE.Mesh(g, geländeMat); m.receiveShadow = true; m.renderOrder = 1; m.name = "kachel-fein"; m.matrixAutoUpdate = false;
+      for (const c of gelände.children) { const alt = c.geometry.index.array, neu = []; for (let i = 0; i < alt.length; i += 3) { const mx = (posO.getX(alt[i]) + posO.getX(alt[i + 1]) + posO.getX(alt[i + 2])) / 3, mz = (posO.getZ(alt[i]) + posO.getZ(alt[i + 1]) + posO.getZ(alt[i + 2])) / 3; if (!(mx > x0 && mx < x1 && mz > z0 && mz < z1)) neu.push(alt[i], alt[i + 1], alt[i + 2]); } if (neu.length !== alt.length) c.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(neu), 1)); }
+      gelände.add(m);
+    });
+  }
   let umlandHoehe = null;
   // Umland-Gebirge (nur Zeichnung): grobes Netz (50 m) rund um das Spielgelände bis in den Dunst, gleiche Farben und
   // derselbe Shader. Es beginnt etwas unter dem Rand des feinen Netzes (Schürze), damit an der Naht keine Lücken klaffen.
@@ -904,7 +928,8 @@ export function erzeugeWelt({ szene, seed }) {
           vec3 p = position;
           vec4 welt = modelMatrix * vec4(p, 1.0);
           // kleine Verschiebung für lebendige Oberfläche
-          welt.y += 0.12 * sin(welt.x * 0.15 + uZeit * 1.4) + 0.10 * sin(welt.z * 0.11 - uZeit * 1.1);
+          // Claude 23.12.: Höhe bleibt fest. Die Fläche hat nur vier Ecken – das Heben bewegte den ganzen See um ±0,2 m, und die Flussmündung verschwand im Takt darunter
+          // (Alex: „wo der Fluss in den See mündet, eine komische grafische Eigenheit“). Die Wellen rechnet der Farbteil.
           vWelt = welt.xyz;
           float nx = 0.15 * cos(welt.x * 0.15 + uZeit * 1.4) * 0.12
                    + 0.09 * cos((welt.x + welt.z) * 0.31 - uZeit * 0.7);
@@ -1040,7 +1065,7 @@ export function erzeugeWelt({ szene, seed }) {
     vorZeichnen: (renderer, szeneJetzt, kamera) => zier.spiegel.vorZeichnen(renderer, szeneJetzt, kamera),
     pflanzen,     // für Tests (erzwingeStufe, info)
     // gezeichnetes Gelände (baeche.js): feines Netz innen; hoeheWeit nimmt außerhalb davon das grobe Umland-Netz
-    gelaendeNetz: { netz: gelände, groesse: GROESSE, segmente: SEGMENTE_OPTIK, hoehe: netzHoehe,
+    gelaendeNetz: { netz: gelände, groesse: GROESSE, segmente: SEGMENTE_OPTIK, hoehe: (x, z) => (fein && x > fein.x0 && x < fein.x1 && z > fein.z0 && z < fein.z1 ? fein.hoehe(x, z) : netzHoehe(x, z)), roh: hv, verfeinere,
       hoeheWeit: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < GROESSE / 2 - 12 || !umlandHoehe ? netzHoehe(x, z) : umlandHoehe(x, z)) },
     // Spiegelbild des Sees (dieselben Uniform-Objekte wie im Seewasser) – der Bach spiegelt damit wie der See
     spiegelUniforms: { uSpiegel: wasserUniforms.uSpiegel, uSpiegelMatrix: wasserUniforms.uSpiegelMatrix, uSpiegelAn: wasserUniforms.uSpiegelAn },

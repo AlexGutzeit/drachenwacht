@@ -353,6 +353,15 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         return { N, zellen, ort };
       })() : null;
       const { boden, sohle } = tiefeEin(punkte, { tiefe: 1.6, kern: 6.5, breit: 16, farbe: 0xc2a568, endeFrei: 14 });
+      // Mündung feiner zeichnen: dasselbe Bett, aber stetig aus dem Abstand zum Lauf statt an den 5-m-Netzpunkten
+      if (gelaende && gelaende.verfeinere) {
+        const ab = Math.max(1, punkte.length - Math.round((MUENDUNG + 46) / 2)), L = punkte.slice(ab), auf = (v) => Math.ceil(v / 5) * 5, unter = (v) => Math.floor(v / 5) * 5, xs = L.map(q => q.x), zs = L.map(q => q.y);
+        gelaende.verfeinere(unter(Math.min(...xs) - 24), unter(Math.min(...zs) - 24), auf(Math.max(...xs) + 24), auf(Math.max(...zs) + 24), (x, z) => {
+          let best = Infinity, ziel = 0;
+          for (let i = Math.max(1, ab - 14); i < punkte.length; i++) { const a = punkte[i - 1], b = punkte[i], dx = b.x - a.x, dz = b.y - a.y, t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(a.x + dx * t - x, a.y + dz * t - z); if (d < best) { best = d; ziel = sohle[i - 1] + (sohle[i] - sohle[i - 1]) * t; } }
+          const y = gelaende.roh(x, z); return ziel < y ? y + (ziel - y) * (1 - THREE.MathUtils.smoothstep(best, 6.5, 16)) : y;
+        });
+      }
       if (karte) {
         const d = ufer.textur.image.data; let geaendert = 0;
         for (const [k, vorher] of karte.zellen) {
@@ -364,7 +373,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
           geaendert++;
         }
         ufer.textur.needsUpdate = true;
-        info.muendung = { kartenpunkte: geaendert };
+        { const u = bisUfer[bisUfer.length - 1], v = bisUfer[Math.max(0, bisUfer.length - 20)]; info.muendung = { kartenpunkte: geaendert, ort: [+u.x.toFixed(1), +u.y.toFixed(1)], davor: [+v.x.toFixed(1), +v.y.toFixed(1)] }; }
       }
       haltFrei(punkte, 9);
       info.bach = { punkte: punkte.length, laenge: punkte.length * 2, tiefsterEinschnitt: +Math.max(...boden.map((b, i) => b - sohle[i])).toFixed(1) };
