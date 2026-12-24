@@ -118,6 +118,9 @@
   .abschuss-meldung { background: rgba(8,16,28,.72); border: 1px solid rgba(255,255,255,.22);
     border-radius: 8px; padding: 5px 12px; font-size: 13px; color: #eef3f8;
     text-shadow: 0 1px 2px #000; }
+  /* Claude 24.12.: ohne feste Breite bekommt ein mittig gesetzter Kasten nur die rechte Bildschirmhälfte – hochkant wurden Hinweise zu hohen Klötzen */
+  #hinweis-anzeige, #einstieg-anzeige, #nest-hinweis, #ei-stand, #tdm-stand, #katapult-anzeige, #tornado-anzeige { width: max-content; box-sizing: border-box; }
+  #einstieg-anzeige, #ei-stand, #tdm-stand, #katapult-anzeige { max-width: 92vw; }
   #einstieg-anzeige { position: fixed; left: 50%; top: 34%; transform: translateX(-50%);
     z-index: 13; pointer-events: none; font-size: 26px; color: #cfe8f4;
     text-shadow: 0 2px 10px rgba(0,0,0,.8); text-align: center; }
@@ -213,6 +216,30 @@
   body.schubhebel #knopf-rolle-r { right: 88px; }
   body.schubhebel #knopf-looping { right: 139px; }
   body.schubhebel #knopf-spucken { right: 100px; bottom: 14px; width: 110px; }
+  /* Greifen (Claude 23.12.2026): erscheint nur, wenn es etwas zu greifen, loszulassen oder abzuwehren gibt */
+  #greif-knopf { position: fixed; right: 150px; bottom: 26px; z-index: 17; min-width: 104px; height: 74px; padding: 6px 14px; border-radius: 37px; overflow: hidden; touch-action: manipulation; user-select: none;
+    background: rgba(40,30,12,.62); border: 2px solid #ffd27a; color: #ffe9bd; font-size: 17px; line-height: 1.15; box-shadow: 0 0 14px rgba(255,190,80,.35); cursor: pointer; }
+  #greif-knopf[hidden] { display: none; }
+  #greif-knopf b, #greif-knopf small { position: relative; display: block; z-index: 1; } #greif-knopf small { font-size: 11px; opacity: .85; }
+  #greif-knopf i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(120,220,150,.55); }
+  #greif-knopf.jetzt { background: rgba(60,130,50,.8); border-color: #b8ffa0; color: #f2ffe9; box-shadow: 0 0 22px rgba(140,255,120,.7); }
+  #greif-knopf.gefahr { background: rgba(150,30,16,.82); border-color: #ff9a7a; color: #fff1ea; box-shadow: 0 0 22px rgba(255,90,50,.7); }
+  body.schubhebel #greif-knopf { right: 84px; } body.touch #greif-knopf { right: 232px; bottom: 14px; } body.touch.schubhebel #greif-knopf { right: 276px; bottom: 60px; }
+  body.schlussbild #greif-knopf, body.schlussbild #ring-anzeige { display: none; }
+  /* Ringen im Griff (24.12.2026): Balken = wie gut es für mich steht; die Knöpfe, die gerade zählen, leuchten */
+  #ring-anzeige { position: fixed; left: 50%; top: 108px; transform: translateX(-50%); z-index: 17; width: min(250px, 52vw); text-align: center; color: #fff; pointer-events: none; text-shadow: 0 1px 3px #000; }
+  #ring-anzeige[hidden] { display: none; } #ring-anzeige b { display: block; font-size: 16px; margin-bottom: 4px; }
+  #ring-anzeige span { display: block; height: 14px; border-radius: 8px; border: 2px solid rgba(255,255,255,.75); background: rgba(20,12,8,.65); overflow: hidden; }
+  #ring-anzeige i { display: block; height: 100%; width: 50%; background: #f0b94a; transition: width .12s; } #ring-anzeige.gut i { background: #6fd66a; } #ring-anzeige.schlecht i { background: #e8573a; }
+  #ring-anzeige small { display: block; margin-top: 5px; font-size: 14px; } #ring-anzeige small[hidden] { display: none; } #ring-anzeige small.jetzt { color: #b8ffa0; font-weight: 700; font-size: 17px; }
+  body.ring #katapult-anzeige, body.ring #tornado-anzeige { display: none !important; }      /* lägen sonst über dem Balken */
+  #knopf-spucken * { pointer-events: none; }
+  body.ring-halten #knopf-spucken { background: rgba(38,26,14,.72); border-color: #ffdf9a; color: #fff3d8; line-height: 1.15; text-align: center; } body.ring-halten #knopf-spucken small { font-size: 11px; }
+  body.ring-halten.ring-los #knopf-spucken { background: rgba(60,150,50,.88); border-color: #b8ffa0; box-shadow: 0 0 24px rgba(140,255,120,.8); }
+  #ring-anzeige.ruck span { animation: ring-ruck .12s; } @keyframes ring-ruck { 40% { transform: scale(1.05, 1.25); } }
+  @media (max-height: 500px) and (orientation: landscape) { #ring-anzeige { top: 54px; } #ring-anzeige b { font-size: 14px; margin-bottom: 2px; } }
+  @media (max-width: 560px) and (orientation: portrait) { #ring-anzeige { top: 184px; } }
+  body.ring-links #knopf-rolle-l, body.ring-rechts #knopf-rolle-r { background: rgba(255,170,60,.78); border-color: #ffe0a0; color: #1c1206; font-weight: 700; box-shadow: 0 0 20px rgba(255,180,70,.8); }
   #knopf-pause  { right: 10px;  top: 10px;    width: 44px; height: 44px; font-size: 14px; letter-spacing: -2px; }
   body.touch #abschuss-meldungen { right: 10px; top: 98px; }
   /* Claude 12.12.: Radar (Stadt, Nest, Quelle, Gefährten) oben rechts; am Handy links neben dem Pause-Knopf */
@@ -227,12 +254,12 @@
   #fehler-kasten button.leise { background: none; border-color: rgba(255,255,255,.35); box-shadow: none; }
 
   /* Etappe 5a: Katapult-HUD (Feuerteam) + Abbrechen-Knopf im Zielmodus */
-  #katapult-anzeige { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 25;
+  #katapult-anzeige { position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 16;
     background: rgba(60,20,5,.8); border: 1px solid rgba(255,150,60,.6); border-radius: 10px;
     padding: 5px 14px; color: #ffcf9a; font-size: 14px; font-weight: 600; pointer-events: none; }
   #katapult-anzeige.laedt { color: #cfa880; }
-  #tornado-anzeige { position: fixed; left: 50%; top: 34px; transform: translateX(-50%); z-index: 25;
-    display: flex; gap: 14px; font: 13px sans-serif; pointer-events: none; }
+  #tornado-anzeige { position: fixed; left: 50%; top: 34px; transform: translateX(-50%); z-index: 16;
+    display: flex; gap: 4px 14px; flex-wrap: wrap; justify-content: center; max-width: 96vw; font: 13px sans-serif; pointer-events: none; }
   #tornado-anzeige .tornado-ein { display: flex; align-items: center; gap: 6px; color: #eef3f8;
     text-shadow: 0 1px 2px #000; }
   #tornado-anzeige .balken { width: 90px; height: 8px; background: rgba(0,0,0,0.5); border-radius: 4px; overflow: hidden; }
@@ -248,7 +275,7 @@
   .tornado-ruf:active { background: rgba(255,255,255,.25); }
   #tornado-ruf-knopf { position: fixed; z-index: 15; right: 154px; top: 12px; min-height: 38px; }
   /* Claude 11.12. (Alex): „Abbrechen“ → „Abheben“ – startet direkt vom Katapult (ohne Esc/Pause) */
-  #katapult-abbrechen { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 26;
+  #katapult-abbrechen { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 18;
     background: rgba(80,30,10,.85); border: 1px solid #ff9040; border-radius: 14px;
     color: #ffdcb8; font-size: 18px; font-weight: 600; padding: 12px 34px; cursor: pointer;
     touch-action: manipulation; }
@@ -272,6 +299,7 @@
     #radar, body.touch #radar { right: 10px; top: 100px; width: 84px; height: 84px; }
     #tornado-ruf-knopf { right: 10px; top: 190px; width: 84px; padding: 6px 2px; }
     #tdm-stand, #ei-stand { top: 186px; margin-top: 0; font-size: 16px; }
+    #tdm-stand, #ei-stand, #katapult-anzeige { max-width: calc(100vw - 206px); }      /* rechts daneben sitzt der Knopf „rufen“ */
     #katapult-anzeige { top: 186px; }   /* mit TDM-/Ei-Stand rückt sie per JS darunter */
     #tornado-anzeige { top: 290px; }
     #knueppel-basis { left: 12px; bottom: 16px; width: 112px; height: 112px; }
@@ -279,6 +307,7 @@
     body.schubhebel #knopf-rolle-l { right: 148px; bottom: 90px; }
     body.schubhebel #knopf-rolle-r { right: 70px; bottom: 90px; }
     body.schubhebel #knopf-looping { right: 109px; bottom: 164px; }
+    body.touch #greif-knopf, body.touch.schubhebel #greif-knopf { right: auto; left: 20px; bottom: 176px; min-width: 92px; padding: 6px 8px; }
     body.schubhebel #knopf-spucken { right: 62px; bottom: 12px; width: 96px; height: 60px; }
     #schubhebel { right: 6px; width: 48px; height: 210px; }
     #katapult-abbrechen { bottom: 140px; }
@@ -286,6 +315,7 @@
   }
   /* Etappe 5a: Wertungstabelle (Pause + Ende), quer lesbar, scrollen erlaubt */
   .wertung-rollo { overflow-x: auto; max-width: min(92vw, 700px); margin: 10px auto; }
+  #pause-wertung, #ende-wertung { max-width: 100%; }
   /* Startbildschirm auf dem Handy quer: kompakter und scrollbar */
   #start-bildschirm { overflow-y: auto; justify-content: safe center; }
   /* Claude 12.12.: zwei Seiten im Startbildschirm */
@@ -314,8 +344,8 @@
   #pause-hauptmenue.warnung { background: rgba(140,40,30,.85); border-color: #ff9070; }
   /* Claude 11.12.: Ende/Zwischenrunde auf niedrigen Bildschirmen (Handy quer) scrollbar – vorher waren
      Titel und „Nochmal“/„Hauptmenü“ abgeschnitten und unerreichbar */
-  #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; justify-content: safe center; }
-  body.schlussbild #hud, body.schlussbild #hud-balken, body.schlussbild #radar, body.schlussbild #runden-zeit, body.schlussbild #schubhebel, body.schlussbild #tornado-ruf, body.schlussbild #tornado-anzeige, body.schlussbild #katapult-anzeige, body.schlussbild #fadenkreuz { visibility: hidden; }
+  #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; overflow-x: hidden; justify-content: safe center; }
+  body.schlussbild #hud, body.schlussbild #hud-balken, body.schlussbild #radar, body.schlussbild #runden-zeit, body.schlussbild #schubhebel, body.schlussbild #tornado-ruf-knopf, body.schlussbild #feind-balken-wurzel, body.schlussbild #treffer-zeichen, body.schlussbild #treffer-blende, body.schlussbild #abschuss-meldungen, body.schlussbild #einstieg-anzeige, body.schlussbild #hinweis-anzeige, body.schlussbild #tornado-anzeige, body.schlussbild #katapult-anzeige { visibility: hidden; }
   /* Claude 23.12.: Schlussbild – hinter der Siegertafel sieht man die Welt (main.js endszene) */
   #ende-bildschirm { background: radial-gradient(ellipse at 50% 52%, rgba(8,14,24,.80) 0%, rgba(8,14,24,.62) 42%, rgba(8,14,24,.16) 78%); text-shadow: 0 1px 4px rgba(0,0,0,.85); }
   @media (max-height: 500px) {
@@ -335,15 +365,20 @@
   .wertung-tabelle .wertung-name { text-align: left; font-weight: 600; }
   .wertung-tabelle tr.team-feuer .wertung-name { color: #ffb070; }
   .wertung-tabelle tr.team-wasser .wertung-name { color: #8fd4f0; }
+  .wertung-tabelle .wertung-summe td:first-child { text-align: left; }
+  /* Handy hochkant: alle Spalten ins Bild (die letzten beiden lagen unsichtbar rechts draußen); das Team steht schon in der Farbe des Namens */
+  @media (max-width: 520px) { .wertung-tabelle { font-size: 12px; } .wertung-tabelle th, .wertung-tabelle td { padding: 3px 4px; } #pause-wertung .wertung-tabelle tr > :nth-child(2), #ende-wertung .wertung-tabelle tr > :nth-child(2) { display: none; } .wertung-rollo { max-width: 100%; } }
+  @media (max-width: 390px) { .wertung-tabelle { font-size: 11.5px; } .wertung-tabelle th, .wertung-tabelle td { padding: 3px 2px; } }
   .wertung-tabelle .wertung-summe td { border-top: 2px solid rgba(255,255,255,.25); font-weight: 700; }
   .wertung-stand { margin: 8px auto 0; font-size: 14px; color: #c8d6e2; text-align: center; }
 
   /* Etappe 5a: Nest-Start – großer Abheben-Hinweis */
   /* unten mittig, damit der Drache im Nest zu sehen bleibt */
-  #nest-hinweis { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30;
+  #nest-hinweis { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 18;
     background: rgba(8,16,28,.72); border: 1px solid rgba(255,200,110,.5); border-radius: 14px; max-width: 46vw;
     padding: 10px 22px; text-align: center; color: #ffe6c0; font-size: 18px; font-weight: 600;
     pointer-events: none; text-shadow: 0 1px 6px #000; }
+  @media (max-height: 500px) and (orientation: landscape) { body.touch #nest-hinweis { max-width: max(220px, calc(100vw - 560px)); } }      /* zwischen Knüppel und Rollknopf */
   #nest-hinweis small { display: block; margin-top: 6px; font-size: 14px; font-weight: 400; color: #cfd8e2; }
 
   /* Hochformat-Hinweis: Claude 12.12. (Alex) kein Band mehr über Titel/HUD, sondern eine Zeile im Hauptmenü */
@@ -385,7 +420,11 @@
   .ms-eingabe { width: 150px; flex: 0 1 150px; min-width: 80px; font: inherit; font-size: 16px;
     padding: 8px 10px; border-radius: 8px; border: 1px solid #4aa8c0; background: rgba(4,12,22,.7);
     color: #eef3f8; }
-  #raum-name-text { color: #ffd24a; }
+  #raum-name-text { color: #ffd24a; overflow-wrap: anywhere; }
+  #raum-bildschirm h1 { font-size: clamp(24px, 4.2vw, 44px); letter-spacing: 1px; max-width: 100%; }
+  #ms-raeume b, #ms-raeume small, #ms-warte span, .ms-spieler span { overflow-wrap: anywhere; }
+  #ms-meldung { position: fixed; z-index: 40; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(92vw, 560px); box-sizing: border-box;
+    padding: 10px 16px; border-radius: 10px; background: #5a231d; border: 1px solid #e07a70; color: #ffe3dc; font-size: 15px; text-align: center; pointer-events: none; }
   #raum-hinweis { color: #9fb4c4; font-size: 14px; margin: 4px 0 12px; }
   /* Alex 11.12.: Bereiche im Raum klar abgrenzen – je Bereich ein Kasten, innen nur feine Linien */
   #raum-anfragen, #raum-spieler, #raum-einstellungen, #raum-chat {
@@ -433,11 +472,14 @@
     .einstellungs-knoepfe { justify-content: flex-start !important; }
     /* Claude 10.12.: in der Spalte wirkte flex-basis 150px als HÖHE – Namensfeld war ein hoher Kasten */
     .ms-eingabe { flex: none; width: 100%; box-sizing: border-box; }
+    /* Claude 24.12.: derselbe Fehler beim Lautstärkeregler – 130 px HOCH, großes Loch in den Einstellungen */
+    .einstellungs-zeile input[type=range] { flex: none; width: 100%; box-sizing: border-box; margin: 6px 0; }
   }
   /* Etappe 6b3: Schubhebel/Touch-Knöpfe hinter Menü-Bildschirmen verdecken */
   body.ms-menue #touch-ui { display: none !important; }
   /* Claude 12.12.: Steuerknöpfe schienen blass durch Haupt-/Einzelspieler-/Pausemenü – außerhalb des Spiels aus */
-  body.im-menue #touch-ui, body.im-menue #schubhebel { display: none !important; }
+  body.im-menue #touch-ui, body.im-menue #schubhebel, body.im-menue #tornado-ruf-knopf, body.im-menue #greif-knopf, body.im-menue #ring-anzeige,
+  body.ms-menue #tornado-ruf-knopf, body.ms-menue #greif-knopf, body.ms-menue #ring-anzeige { display: none !important; }
   body.ms-menue #schubhebel { display: none !important; }
   @media (max-height: 500px) {
     #mehrspieler-bildschirm, #raum-bildschirm { justify-content: flex-start; padding-top: 8px; }
@@ -501,6 +543,9 @@
     <div class="touch-knopf" id="knopf-spucken">Spucken</div>
     <div class="touch-knopf" id="knopf-pause" aria-label="Pause">❚❚</div>
   </div>
+
+  <div id="ring-anzeige" hidden><b></b><span><i></i></span><small></small></div>
+  <button id="greif-knopf" type="button" hidden><b></b><small></small><i></i></button>
 
   <div id="nest-hinweis" hidden>Tippen oder Taste drücken zum Abheben<small>Der Drache startet aus dem Nest seiner Höhle.</small></div>
   <div id="katapult-anzeige" hidden></div>
@@ -566,8 +611,9 @@
     <div class="wahl-zeile" id="tdm-einstellungen" hidden>
       <b>Ziel:</b>
       <button id="tdm-ziel-10" class="wahl-knopf" role="switch" aria-checked="false">10</button>
-      <button id="tdm-ziel-20" class="wahl-knopf" role="switch" aria-checked="true">20 Abschüsse</button>
+      <button id="tdm-ziel-20" class="wahl-knopf" role="switch" aria-checked="true">20</button>
       <button id="tdm-ziel-30" class="wahl-knopf" role="switch" aria-checked="false">30</button>
+      <b style="margin-left:.6em">Abschüsse</b>
     </div>
     <div class="wahl-zeile">
       <b>Team:</b>
@@ -623,7 +669,7 @@
       <button id="schalter-qualitaet" class="schalter">Automatisch</button>
     </div>
     <div class="einstellungs-zeile">
-      <span class="einstellungs-text">Tageszeit<small>Abend: tief stehende Sonne, lange Schatten, Feuer und Lava leuchten stärker · Tag: helles Mittagslicht</small></span>
+      <span class="einstellungs-text">Tageszeit<small>Abend: tief stehende Sonne, lange Schatten, Feuer und Lava leuchten stärker · Tag: helles Mittagslicht · dazu Morgennebel, Nacht und Gewitter</small></span>
       <button id="schalter-tageszeit" class="schalter">Abend</button>
     </div>
     <div class="einstellungs-zeile">
@@ -652,11 +698,12 @@
         <table>
           <tr><td><kbd>W</kbd> <kbd>S</kbd> oder <kbd>↑</kbd> <kbd>↓</kbd></td><td>Nase hoch / runter (in den Einstellungen umkehrbar: „wie Flugzeug“)</td></tr>
           <tr><td><kbd>A</kbd> <kbd>D</kbd> oder <kbd>←</kbd> <kbd>→</kbd></td><td>Kurve links / rechts</td></tr>
-          <tr><td><kbd>Umschalt</kbd> / <kbd>Strg</kbd> / Mausrad</td><td>Schubhebel vor / zurück (bleibt stehen, wo du ihn lässt)</td></tr>
+          <tr><td><kbd>Umschalt</kbd> / <kbd>C</kbd> (oder <kbd>Strg</kbd>) / Mausrad</td><td>Schubhebel vor / zurück (bleibt stehen, wo du ihn lässt)</td></tr>
           <tr><td><kbd>Leertaste</kbd></td><td>Spucken (Wasser bzw. Feuer), gedrückt halten</td></tr>
           <tr><td><kbd>Q</kbd> <kbd>E</kbd></td><td>Fassrolle links / rechts</td></tr>
           <tr><td><kbd>R</kbd></td><td>Looping</td></tr>
           <tr><td><kbd>T</kbd></td><td>Tornado rufen – deine Gefährten fliegen zur Quelle und kreisen</td></tr>
+          <tr><td><kbd>G</kbd></td><td>Schaf oder Bewohner nehmen und fallen lassen (Drachen packst du mit der Leertaste, siehe „Greifen“)</td></tr>
           <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause (dort auch „Hauptmenü“ – Runde beenden)</td></tr>
           <tr><td><kbd>M</kbd></td><td>Ton an / aus</td></tr>
           <tr><td>Mausklick ins Bild</td><td>Maussteuerung: die Maus lenkt, linke Taste spuckt, rechte Taste = Looping. <kbd>Esc</kbd> gibt die Maus wieder frei.</td></tr>
@@ -673,10 +720,28 @@
           <tr><td>LB / RB</td><td>Fassrolle links / rechts</td></tr>
           <tr><td>Y</td><td>Looping</td></tr>
           <tr><td>X</td><td>Tornado rufen</td></tr>
+          <tr><td>Rechten Stick drücken</td><td>Schaf oder Bewohner nehmen und fallen lassen (Drachen packst du mit A)</td></tr>
           <tr><td>B</td><td>Abheben vom Katapult</td></tr>
           <tr><td>Start</td><td>Pause</td></tr>
         </table>
         <p>Einfach anschließen und einen Knopf drücken – Tastatur, Maus und Gamepad gehen gleichzeitig.</p>
+      </details>
+
+      <details>
+        <summary>Greifen</summary>
+        <ul>
+          <li><b>Drachen packen:</b> Flieg von <b>hinten oben</b> dicht an einen Gegner heran, etwa im gleichen Kurs. Sobald „Spucken“ grün wird und <b>„Zupacken!“</b> heißt, drück darauf (am PC <kbd>Leertaste</kbd>, am Gamepad A). Spuckst du gerade, lass kurz los und drück neu.</li>
+          <li>Dein Drache umklammert den Gegner, beißt ihm in den Hals und stürzt mit ihm. Du kannst lenken und flacher oder steiler stürzen, aber nicht steigen und nicht spucken.</li>
+          <li><b>Der Schaden entsteht beim Aufprall</b>, und zwar nach dessen Härte: auf den Boden, gegen ein Haus, einen Turm oder die Stadtmauer. Der Biss selbst schadet kaum.</li>
+          <li><b>Noch einmal Spucken drücken lässt los</b> (am PC Leertaste): Maul auf, und er fällt sofort. Am besten kurz vor dem Boden, dann wird der Knopf grün. Zu früh, und er fängt sich fast ohne Schaden. Zu spät, und ihr schlagt beide auf.</li>
+          <li>Nach dem Loslassen trudelt ihr beide, je wilder der Sturz, desto länger. Der Packende hat sich immer zuerst wieder im Griff.</li>
+          <li><b>Fremdes Element:</b> Ein <span class="wasser">Wasserdrache</span> in der Lava oder ein <span class="feuer">Feuerdrache</span> im See nimmt immer mehr Schaden als auf dem Boden. Das eigene Element federt den Sturz ab.</li>
+          <li><b>Du bist gepackt?</b> Rolle links, rechts, links, rechts, so schnell du kannst (am PC <kbd>Q</kbd> und <kbd>E</kbd>, am Gamepad LB und RB im Wechsel). Nur der Wechsel zählt.</li>
+          <li><b>Du hältst jemanden?</b> Dann gilt für dich dasselbe: Rolle links, rechts, links, rechts hält ihn fest. <b>Wer schneller drückt, gewinnt</b>, der Balken zeigt, wie es steht.</li>
+          <li>Jeder Druck kostet <b>Ausdauer</b>, beim Halten wie beim Befreien. Ohne Ausdauer hast du kaum noch Kraft. Deine Gefährten können helfen: Wird der Angreifer beschossen, lässt er los.</li>
+          <li>Nach jedem Griff braucht der Drache 30 Sekunden Pause. Wer das Goldene Ei trägt, kann nicht greifen.</li>
+          <li><b>Zum Spaß:</b> Schafe und Bewohner lassen sich im Tiefflug ebenfalls hochnehmen und fallen lassen (eigener kleiner Knopf, am PC <kbd>G</kbd>, am Gamepad rechten Stick drücken). Keine Sorge, sie rappeln sich auf und laufen nach Hause.</li>
+        </ul>
       </details>
 
       <details>
@@ -710,7 +775,7 @@
         <summary>Fliegen: Tempo, Schweben, Rolle, Looping</summary>
         <h3>Schubhebel und Ausdauer</h3>
         <ul>
-          <li><b>Mitte:</b> normales Reisetempo – kostet nichts.</li>
+          <li><b>An der Kerbe</b> (knapp unter Boost): normales Reisetempo – kostet nichts. Darunter fliegst du stufenlos langsamer.</li>
           <li><b>Ganz vorn = Boost:</b> schnell, verbraucht Ausdauer (voll reicht gut 3 s). Ist sie leer, springt der Hebel aufs Reisetempo.</li>
           <li><b>Ganz hinten = Schweben:</b> langsam bis Stillstand, kostet Ausdauer (voll reicht ~10 s). Im Stillstand dreht der Drache auf der Stelle und kann bis ~70° nach unten zielen – ideal zum genauen Löschen oder Anzünden. Die Höhe bleibt.</li>
           <li>Ausdauer füllt sich im normalen Flug von selbst wieder auf (nach völliger Leere etwas langsamer).</li>
@@ -733,9 +798,9 @@
         <summary>Spucken und Nachfüllen</summary>
         <p>Dein Strahl reicht etwa 40–50 m. <span class="wasser">Wasser</span> löscht Häuser und schadet Feuerdrachen, <span class="feuer">Feuer</span> zündet Häuser an und schadet Wasserdrachen. Ein gut gezielter Wasserstrahl löscht ein voll brennendes Haus in 2–3 Sekunden.</p>
         <p><b>Vorarbeiten:</b> Wasser auf ein <b>heiles</b> Haus macht es nass (nach etwa 3 Sekunden klatschnass, dunkles glänzendes Dach). Ein nasses Haus fängt viel schwerer Feuer, und Brände springen nicht auf es über. Die Nässe trocknet in 45 Sekunden ab. <span class="feuer">Feuer</span> muss ein nasses Haus erst trocknen (es dampft), bevor es brennt.</p>
-        <p>Der Vorrat (Balken <span class="wasser">Wasser</span> bzw. <span class="feuer">Glut</span>) reicht voll für etwa 7–8 Sekunden Dauerstrahl und füllt sich von selbst nur langsam nach. Schneller geht es hier:</p>
+        <p>Der Vorrat (Balken <span class="wasser">Wasser</span> bzw. <span class="feuer">Glut</span>) reicht voll für etwa 11 Sekunden Dauerstrahl und füllt sich von selbst nur langsam nach. Schneller geht es hier:</p>
         <ul>
-          <li><span class="wasser">Wasser:</span> dicht über dem <b>See</b> fliegen (bis ~12 m darüber) – füllt schnell und heilt. Langsamer: der <b>Brunnen</b> auf dem Marktplatz (hat selbst nur begrenzt Wasser).</li>
+          <li><span class="wasser">Wasser:</span> dicht über dem <b>See</b> fliegen (bis ~12 m darüber) – füllt schnell und heilt, ebenso der <b>Wasserfall an der Wasserhöhle</b>. Langsamer: der <b>Brunnen</b> auf dem Marktplatz (hat selbst nur begrenzt Wasser).</li>
           <li><span class="feuer">Feuer:</span> über der <b>Lavaspalte</b> oder der Lava an der Feuerhöhle – füllt schnell und heilt. Langsamer: dicht an <b>brennenden Häusern</b> Glut saugen (das Hausfeuer wird dabei schwächer).</li>
         </ul>
       </details>
@@ -745,9 +810,9 @@
         <ul>
           <li>Gegnerische Strahlen kosten Gesundheit – mittige Treffer mehr als Streifschüsse. Teamkameraden schaden dir nicht.</li>
           <li><span class="wasser">Wasserdrachen</span> nehmen Schaden <b>in den Flammen</b> stark brennender Häuser.</li>
-          <li><b>Heißer Dampf</b> schadet beiden Seiten – <span class="feuer">Feuerdrachen</span> etwas stärker als <span class="wasser">Wasserdrachen</span>. Dampf entsteht, wo Wasser auf Feuer trifft: über brennenden Häusern, die gelöscht werden, über dem <b>Lavafeld</b>, wenn Wasser darauf fällt, am <b>Katapult</b>, wenn es gelöscht wird, schwach dort, wo <b>Wasser- und Feuerstrahl aufeinandertreffen</b>, und sehr stark, wo sich die beiden <b>Tornados begegnen</b>.</li>
+          <li><b>Heißer Dampf</b> schadet beiden Seiten gleich. Dampf entsteht, wo Wasser auf Feuer trifft: über brennenden Häusern, die gelöscht werden, über dem <b>Lavafeld</b>, wenn Wasser darauf fällt, am <b>Katapult</b>, wenn es gelöscht wird, schwach dort, wo <b>Wasser- und Feuerstrahl aufeinandertreffen</b>, und sehr stark, wo sich die beiden <b>Tornados begegnen</b>.</li>
           <li><span class="feuer">Feuerdrachen</span> nehmen Schaden <b>dicht über dem See</b>, <span class="wasser">Wasserdrachen</span> genauso <b>dicht über dem Lavafeld</b> – und in den Flammen brennender Häuser.</li>
-          <li>Heilen geht nur an der eigenen großen Quelle (See bzw. Lava).</li>
+          <li>Heilen geht nur an der eigenen großen Quelle (See bzw. Lava) und dicht am Ausgang der eigenen Höhle.</li>
           <li>Bei 0 stürzt der Drache ab und steigt <b>5 Sekunden nach dem Aufprall</b> im eigenen Nest wieder ein. Im Nest bist du sicher; nach dem Abheben schützt dich kurz ein schimmernder Schild.</li>
         </ul>
       </details>
@@ -758,7 +823,7 @@
           <li>Ein brennendes Haus brennt immer stärker und ist nach etwa einer halben Minute eine Ruine.</li>
           <li>Stark brennende Häuser können auf Nachbarhäuser übergreifen.</li>
           <li>Nasse Häuser (vom Wasserstrahl oder Wassertornado) fangen schwerer Feuer und werden nicht angesteckt, bis sie nach 45 Sekunden wieder trocken sind.</li>
-          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit je Haus verschieden, etwa eine halbe bis anderthalb Minuten; Bauzeit ~70 s).</li>
+          <li>Gelöschte Häuser erholen sich langsam. Ruinen werden wieder aufgebaut, wenn eine Weile kein Feuer in der Nähe war (Wartezeit je Haus verschieden, etwa 30 bis 90 Sekunden; Bauzeit ~70 s).</li>
           <li>Der Balken „Stadtzustand“ zeigt, wie viel der Stadt noch steht.</li>
         </ul>
       </details>
@@ -792,9 +857,9 @@
         <h3>Wirkung</h3>
         <ul>
           <li>Der Tornado zieht von der Quelle über den Marktplatz und weiter. Ein <span class="wasser">Wassertornado</span> löscht brennende Häuser in seiner Schneise und macht heile klatschnass, ein <span class="feuer">Feuertornado</span> trocknet und zündet sie an.</li>
-          <li>Gegnerische Drachen darunter und dicht daneben nehmen Schaden.</li>
+          <li>Gegnerische Drachen in ihm und dicht daneben nehmen <b>schweren Schaden</b> – auch oben in seiner Wolke.</li>
           <li>Seine Kraft sinkt mit der Zeit. Der Strahl des <b>eigenen</b> Teams macht ihn stärker, der des Gegners schwächt ihn und lenkt ihn seitlich ab.</li>
-          <li><b>Tornado trifft Tornado:</b> Begegnen sich Wasser- und Feuertornado (beide brauchen gleich lang bis zum Marktplatz), schwächen sie sich gegenseitig stark, und zwischen ihnen steht eine große Dampfwolke – gefährlich für <span class="feuer">Feuerdrachen</span>.</li>
+          <li><b>Tornado trifft Tornado:</b> Begegnen sich Wasser- und Feuertornado (beide brauchen gleich lang bis zum Marktplatz), schwächen sie sich gegenseitig stark, und zwischen ihnen steht eine große Dampfwolke – gefährlich für beide Seiten.</li>
           <li><b>Belohnung:</b> Stirbt ein Gegner im Tornado, bekommt jeder, der beim Aufladen mitgekreist ist, einen Abschuss (hat ihn kurz vorher ein Gegner getroffen, zählt der Abschuss für diesen).</li>
         </ul>
       </details>
@@ -836,9 +901,9 @@
       <details>
         <summary>Mehrspieler</summary>
         <ul>
-          <li><b>Mehrspieler</b> → Namen eingeben → Raum eröffnen. Freunde sehen deinen Raum in der Liste und fragen an; du als Raumleiter nimmst sie an.</li>
+          <li><b>Mehrspieler</b> → Namen eingeben → Raum eröffnen. Freunde sehen deinen Raum in der Liste und fragen an; du als Raummaster nimmst sie an.</li>
           <li>Bis zu 12 Spieler je Raum (6 je Team). Jeder kann vor dem Start das Team wechseln.</li>
-          <li>Der Raumleiter stellt Modus, Dauer und Schwierigkeit ein und ob <b>Bots</b> die Teams auffüllen.</li>
+          <li>Der Raummaster stellt Modus, Dauer und Schwierigkeit ein und ob <b>Bots</b> die Teams auffüllen.</li>
           <li>Bricht deine Verbindung ab, fliegt dein Drache heim, und nach kurzer Zeit übernimmt ein Bot (abschaltbar). Lädst du die Seite neu, kommst du wieder in deine Runde.</li>
           <li>Im Raum und nach der Runde gibt es einen Chat.</li>
           <li>Eine Pause gibt es im Mehrspieler nicht: <b>❚❚</b> (am PC <kbd>P</kbd>/<kbd>Esc</kbd>) öffnet ein Menü, während das Spiel weiterläuft – dort kannst du auch die <b>Runde verlassen</b>.</li>
@@ -885,7 +950,7 @@
     <div class="chat-block" id="ende-chat" hidden>
       <div class="chat-liste" id="ende-chat-liste"></div>
       <div class="chat-eingabe">
-        <input id="ende-chat-text" type="text" maxlength="200" autocomplete="off">
+        <input id="ende-chat-text" type="text" maxlength="200" autocomplete="off" enterkeyhint="send" aria-label="Nachricht an alle im Raum" placeholder="Nachricht an alle im Raum">
         <button id="ende-chat-senden">Senden</button>
       </div>
     </div>
@@ -896,6 +961,12 @@
     </div>
   </div>
 
+  <div class="bildschirm" id="fremd-bildschirm" hidden>
+    <h1>Hier geht es nicht weiter</h1>
+    <p class="geschichte">Deine Runde läuft jetzt in einem anderen Fenster oder auf einem anderen Gerät.</p>
+    <div class="knopf-reihe"><button id="fremd-weiter">Hier weiterspielen</button></div>
+  </div>
+
   <div class="bildschirm" id="mehrspieler-bildschirm" hidden>
     <h1>Mehrspieler</h1>
     <p class="geschichte">Gemeinsam fliegen: Offene Räume aussuchen und anfragen –
@@ -903,18 +974,20 @@
     <div class="einstellungs-liste">
       <div class="einstellungs-zeile">
         <span class="einstellungs-text">Dein Name<small>Wird im Browser gemerkt</small></span>
-        <input id="ms-name" class="ms-eingabe" type="text" maxlength="16" autocomplete="off">
+        <input id="ms-name" class="ms-eingabe" type="text" maxlength="16" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-label="Dein Name" placeholder="Name">
       </div>
       <div class="einstellungs-zeile">
         <span class="einstellungs-text">Eigenen Raum<small>Du wirst Raummaster</small></span>
         <button id="ms-erstellen" class="schalter">Neuen Raum eröffnen</button>
       </div>
     </div>
-    <p id="ms-fehler" hidden></p>
+    <p id="ms-fehler" role="alert" hidden></p>
     <p id="ms-warte" hidden></p>
     <div class="einstellungs-liste" id="ms-raeume"></div>
     <button id="ms-zurueck">Zurück</button>
   </div>
+
+  <div id="ms-meldung" role="alert" hidden></div>
 
   <div class="bildschirm" id="raum-bildschirm" hidden>
     <h1><span id="raum-name-text"></span></h1>
@@ -926,7 +999,7 @@
     <div class="chat-block" id="raum-chat">
       <div class="chat-liste" id="raum-chat-liste"></div>
       <div class="chat-eingabe">
-        <input id="raum-chat-text" type="text" maxlength="200" autocomplete="off">
+        <input id="raum-chat-text" type="text" maxlength="200" autocomplete="off" enterkeyhint="send" aria-label="Nachricht an alle im Raum" placeholder="Nachricht an alle im Raum">
         <button id="raum-chat-senden">Senden</button>
       </div>
     </div>

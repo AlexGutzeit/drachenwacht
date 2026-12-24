@@ -1,7 +1,6 @@
 // landschaft.js – reine Zierde der Landschaft (Claude 19.12.2026, Alex: „mehr Grafik-Details, Reflektionen“ – und:
 // „nichts ändern, was die Balance ändern würde“). Nichts hier hat eine Kollision oder wirkt auf das Spiel:
 //   * Ufer-Textur: gezeichnete Wassertiefe rund um den See (für Farbe, Schaum und Durchsicht des Wassers)
-//   * ferne Gipfel im Dunst hinter dem Bergkranz
 //   * Schilf und Ufersteine entlang der gezeichneten Uferlinie
 //   * Spiegelung der Landschaft im See (nur bei hoher Grafikstufe und in Seenähe)
 // Alles wird in welt.js innerhalb von nurOptik() angelegt (verbraucht keine Zufallszahlen des Spiels).
@@ -157,51 +156,6 @@ export function erzeugeUferTextur(hohen, hv) {
   return t;
 }
 
-/** Ferne Gipfel: zwei gestaffelte Zackenkränze weit hinter dem Bergkranz, vom Nebel der Szene in Dunst getaucht. */
-export function erzeugeFernberge(szene) {
-  const gruppe = new THREE.Group();
-  const reihen = [
-    { r0: 1050, r1: 1450, hoch: 330, n: 220, start: 7, farbe: new THREE.Color(0x5a6f86), schnee: 262, dunst: 0.30 },
-    { r0: 1500, r1: 2100, hoch: 560, n: 180, start: 23, farbe: new THREE.Color(0x6f859c), schnee: 430, dunst: 0.48 },
-  ];
-  for (const R of reihen) {
-    const zuf = eigenerZufall(R.start);
-    // Gipfelprofil: Summe weniger Wellen + Zacken
-    const ph = [zuf() * 6.28, zuf() * 6.28, zuf() * 6.28, zuf() * 6.28];
-    const zack = Array.from({ length: R.n }, () => zuf());
-    const hoehe = (k) => {
-      const a = k / R.n * Math.PI * 2;
-      const welle = 0.5 + 0.22 * Math.sin(a * 3 + ph[0]) + 0.16 * Math.sin(a * 7 + ph[1]) + 0.1 * Math.sin(a * 13 + ph[2]) + 0.07 * Math.sin(a * 29 + ph[3]);
-      return R.hoch * THREE.MathUtils.clamp(welle + (zack[k % R.n] - 0.5) * 0.34, 0.18, 1.1);
-    };
-    const pos = [], farbe = [], index = [];
-    const cFuss = R.farbe.clone().multiplyScalar(0.8), cSchnee = new THREE.Color(0xe6ecf2), cDunst = new THREE.Color(0xb9c9dc), c = new THREE.Color();
-    for (let k = 0; k <= R.n; k++) {
-      const a = k / R.n * Math.PI * 2, cx = Math.cos(a), sz = Math.sin(a), h = hoehe(k % R.n);
-      // drei Punkte je Strahl: Fuß vorn, Grat, Fuß hinten
-      for (const [r, y] of [[R.r0, -40], [(R.r0 + R.r1) / 2, h], [R.r1, -40]]) {
-        pos.push(cx * r, y, sz * r);
-        c.copy(y < 0 ? cFuss : R.farbe);
-        if (y > R.schnee) c.lerp(cSchnee, THREE.MathUtils.clamp((y - R.schnee) / 70, 0, 1) * 0.8);
-        c.lerp(cDunst, R.dunst);                                   // Luftperspektive: je ferner, desto blasser und blauer
-        farbe.push(c.r, c.g, c.b);
-      }
-      if (k < R.n) { const i = k * 3; index.push(i, i + 1, i + 3, i + 1, i + 4, i + 3, i + 1, i + 2, i + 4, i + 2, i + 5, i + 4); }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(farbe, 3));
-    g.setIndex(index);
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));   // kantige Flächen wie die übrige Welt, durch die Farben im Dunst
-    m.frustumCulled = false;
-    gruppe.add(m);
-  }
-  gruppe.name = "fernberge";
-  szene.add(gruppe);
-  return gruppe;
-}
-
 /** Schilf und Ufersteine entlang der GEZEICHNETEN Uferlinie (hv = Geländehöhe mit optischem Versatz). */
 export function erzeugeUferzier(szene, hohen, hv) {
   const zuf = eigenerZufall(4711), s = hohen.see, gruppe = new THREE.Group();
@@ -247,7 +201,7 @@ export function erzeugeUferzier(szene, hohen, hv) {
     }
   }
   mHalm.count = nH; mKolben.count = nK; mStein.count = nS;
-  for (const m of [mHalm, mKolben, mStein]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.frustumCulled = false; gruppe.add(m); }
+  for (const m of [mHalm, mKolben, mStein]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.layers.set(1); gruppe.add(m); }      // Ebene 1 = nicht im Spiegelbild (wie die Wiese)
   mStein.castShadow = true; mStein.receiveShadow = true;
   szene.add(gruppe);
   return { gruppe, anzahl: { halme: nH, kolben: nK, steine: nS, uferpunkte: ufer.length } };
@@ -343,7 +297,7 @@ export function erzeugeBergwald(szene, hv, dichte, { innen = 400, aussen = 1150,
  *  alte Welt im Speicher (19.12.: +45 MB, gefunden mit test/netz-runden.mjs DIAG=1). */
 export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, ausblenden = [] }) {
   let ziel = null, groesse = 0, durchgaenge = 0, frisch = false, ausgelassen = 0;   // frisch: im vorigen Bild neu gezeichnet
-  const sichtfeld = new THREE.Frustum(), pv = new THREE.Matrix4(), seeKugel = new THREE.Sphere(new THREE.Vector3(see.x, hoehe, see.z), see.radius * 0.6);
+  const sichtfeld = new THREE.Frustum(), pv = new THREE.Matrix4(), seeKugel = new THREE.Sphere(new THREE.Vector3(see.x, hoehe, see.z), see.radius * 1.3);      // samt Ufer und Mündung (vorher 0,6: Fluss und Ufer zeigten ein altes Spiegelbild)
   const kam = new THREE.PerspectiveCamera(), texMatrix = new THREE.Matrix4(), rot = new THREE.Matrix4();
   const normal = new THREE.Vector3(0, 1, 0), mitte = new THREE.Vector3(0, hoehe, 0);
   const kPos = new THREE.Vector3(), blick = new THREE.Vector3(), sicht = new THREE.Vector3(), zielP = new THREE.Vector3();
@@ -359,7 +313,7 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
     const nah = Math.hypot(kPos.x - see.x, kPos.z - see.z) < 420 && kPos.y > hoehe + 0.4 && kPos.y < 260;
     if (!nah) { uniforms.uSpiegelAn.value = 0; frisch = false; return; }
     sichtfeld.setFromProjectionMatrix(pv.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
-    if (!sichtfeld.intersectsSphere(seeKugel)) { frisch = false; return; }        // See nicht im Bild: letztes Spiegelbild behalten, nichts zeichnen
+    if (!sichtfeld.intersectsSphere(seeKugel)) { frisch = false; uniforms.uSpiegelAn.value = 0; return; }        // See nicht im Bild: nichts zeichnen, nichts spiegeln
     // Claude 19.12. (Alex: „dann ruckelt es kurz und dann sind die Reflektionen weg“ – die Automatik stufte am See
     // herunter): Das Spiegelbild wird nur in jedem zweiten Bild neu gezeichnet. Bild und Zuordnung (texMatrix) stammen
     // dann beide aus dem vorigen Bild und passen zueinander – die Landschaft steht still, man sieht es nicht; die
@@ -410,6 +364,8 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
     setzeGroesse(n) { groesse = n | 0; if (!groesse) { uniforms.uSpiegelAn.value = 0; if (ziel) { ziel.dispose(); ziel = null; uniforms.uSpiegel.value = null; } } },
     groesse: () => groesse,
     vorZeichnen,
+    /** Schattierer fürs Spiegelbild vorab übersetzen (anderer Farbraum als der Bildschirm) – sonst stockte der erste Flug zum See */
+    async waermeAuf(renderer, szene) { if (!groesse) return; if (!ziel || ziel.width !== groesse) { if (ziel) ziel.dispose(); ziel = new THREE.WebGLRenderTarget(groesse, groesse, { type: THREE.HalfFloatType, depthBuffer: true }); uniforms.uSpiegel.value = ziel.texture; } const alt = renderer.getRenderTarget(); renderer.setRenderTarget(ziel); let p; try { p = renderer.compileAsync(szene, kam); } finally { renderer.setRenderTarget(alt); } await p; },
     /** Weltwechsel: Spiegel-Textur freigeben. */
     freigeben() { groesse = 0; uniforms.uSpiegelAn.value = 0; if (ziel) { ziel.dispose(); ziel = null; uniforms.uSpiegel.value = null; } },
     info: () => ({ groesse, an: uniforms.uSpiegelAn.value, ziel: !!ziel, durchgaenge, ausgelassen }),

@@ -27,7 +27,6 @@ const NEST_PLAETZE = [[-10, 18, 1.2], [-30, 24, 1.6], [2, 34, 1.0], [-20, 42, 1.
 const MAUL_BREIT = 25;        // lichte Weite des Mauls
 const MAUL_HÖHE = 20;         // lichte Höhe des Mauls
 const WAND_HÖHE = 42;         // Höhe des Felsportals (Kollision, Rauch)
-const PORTAL_RADIUS = 15;     // Kollisionszylinder ums Maul
 
 function teileFarbe(geo, farbeHex) {
   const g = geo.index ? geo.toNonIndexed() : geo;   // mergeGeometries braucht einheitliche Indizes
@@ -44,11 +43,13 @@ function teileFarbe(geo, farbeHex) {
 function felsblock(x, y, z, groesse, zufall, dunkel = 0, stauch = null, gruen = 0) {
   const g = new THREE.DodecahedronGeometry(groesse, 0);
   const pos = g.attributes.position;
+  // je ECKE ein Versatz, nicht je Dreieckspunkt – die Steine waren sonst in lose Splitter zerrissen (gezogen wird weiter je Punkt: die Zufallsfolge der Welt bleibt gleich)
+  const ecken = new Map();
   for (let i = 0; i < pos.count; i++) {
-    pos.setXYZ(i,
-      pos.getX(i) * (0.8 + zufall() * 0.5),
-      pos.getY(i) * (0.7 + zufall() * 0.5),
-      pos.getZ(i) * (0.8 + zufall() * 0.5));
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), k = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+    const neu = [0.8 + zufall() * 0.5, 0.7 + zufall() * 0.5, 0.8 + zufall() * 0.5];
+    if (!ecken.has(k)) ecken.set(k, neu);
+    const f = ecken.get(k); pos.setXYZ(i, x * f[0], y * f[1], z * f[2]);
   }
   g.computeVertexNormals();
   if (stauch) g.scale(stauch[0], stauch[1], stauch[2]);
@@ -67,26 +68,6 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
   const gruppe = new THREE.Group();
   szene.add(gruppe);
   const hoehlen = {};
-
-  // Wasserfall-Textur (läuft über uv.offset)
-  function erzeugeFallTextur() {
-    const c = document.createElement("canvas");
-    c.width = 64; c.height = 128;
-    const g = c.getContext("2d");
-    g.fillStyle = "rgba(120,175,225,0.8)";
-    g.fillRect(0, 0, 64, 128);
-    for (let i = 0; i < 60; i++) {
-      const x = Math.random() * 64, w = 1 + Math.random() * 4;
-      const y = Math.random() * 128, h = 10 + Math.random() * 40;
-      g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.45})`;
-      g.fillRect(x, y, w, h);
-      g.fillStyle = `rgba(60,120,180,${0.15 + Math.random() * 0.3})`;
-      g.fillRect((x + 7) % 64, (y + 30) % 128, w * 0.7, h * 0.8);
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
-    return t;
-  }
 
   // Lava: dunkle Kruste mit glühenden Rissen (wandert über uv.offset)
   function erzeugeLavaTextur() {
@@ -208,7 +189,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       const b = P(u, 0, f);
       g.rotateY(yaw + (zufall() - 0.5) * 0.4);
       g.translate(b.x, y0 + v, b.z);
-      const ng = g.toNonIndexed();
+      const ng = g.index ? g.toNonIndexed() : g;
       ng.computeVertexNormals();
       const p2 = ng.attributes.position, n2 = ng.attributes.normal;
       const farben = new Float32Array(p2.count * 3);
@@ -282,7 +263,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
           pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
         }
         g.translate(x, y, z);
-        const ng = g.toNonIndexed(); ng.computeVertexNormals();
+        const ng = g.index ? g.toNonIndexed() : g; ng.computeVertexNormals();
         const p2 = ng.attributes.position, n2 = ng.attributes.normal, farben = new Float32Array(p2.count * 3);
         for (let i = 0; i < p2.count; i += 3) {
           const c = felsFarbe(p2.getY(i) - y0, (n2.getY(i) + n2.getY(i + 1) + n2.getY(i + 2)) / 3, hzf());
@@ -404,7 +385,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       gruppe.add(inneres);
       var tunnelGlut = glutStaerke;
     }
-    // Leuchten: Kern tief im Inneren + weicher Schein vor dem Maul (ein additives Mesh)
+    // Leuchten: weicher Schein vor dem Maul (leuchGeo wird nicht gezeichnet, bleibt aber stehen: three zieht für seine Kennung Zufallszahlen, sonst wäre es eine andere Welt)
     const leuchGeo = new THREE.CircleGeometry(4.5, 18);
     const lp = P(0, 0, -22);
     leuchGeo.rotateY(yaw);
@@ -524,7 +505,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
           }`,
         fragmentShader: `uniform float zeit; uniform float uHelle; varying vec2 vUv;
           #include <fog_pars_fragment>
-          void main() { vec2 c = vUv - 0.5; c.y += 0.32;                     // Aufprallpunkt Richtung Fels
+          void main() { vec2 c = vUv - 0.5; c.y -= 0.18;                     // Aufprallpunkt unter dem Fall (v = 1 liegt am Fels; der Schaum saß 15 m davor, 24.12.)
             float r = length(c); float ring = 0.5 + 0.5 * sin(r * 42.0 - zeit * 4.0);
             float schaum = smoothstep(0.22, 0.0, r);
             vec3 farbe = mix(vec3(0.12, 0.42, 0.58), vec3(0.75, 0.9, 0.98), ring * 0.25 * smoothstep(0.7, 0.0, r) + schaum * 0.8);
@@ -550,7 +531,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
       lg.rotateX(-Math.PI / 2);
       const lpos = lg.attributes.position;
       for (let i = 0; i < lpos.count; i++) {
-        const f = -lpos.getZ(i);                       // -15 … 15 (vorwärts)
+        const f = lpos.getZ(i);                       // -15 … 15 (+Z = hinaus; nach vorn breiter – lief bis 24.12. verkehrt herum in den Berg)
         lpos.setX(i, lpos.getX(i) * (0.7 + 0.5 * (f + 15) / 30) + Math.sin(f * 0.25) * 1.2);
       }
       const lmp = P(0, 0, -11);                       // 20.12.: endet an der Schwelle – ab dort übernimmt der Lavastrom (baeche.js)
@@ -574,7 +555,7 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
     fw.leuchten.material.opacity = (feuerBasis + 0.16) *
       (0.8 + 0.25 * Math.abs(Math.sin(zeit * 3.1) * 0.6 + Math.sin(zeit * 7.3) * 0.4));
     wa.leuchten.material.opacity = 0.3 + 0.1 * Math.sin(zeit * 1.3);
-    if (fw.lavaTextur) { fw.lavaTextur.offset.y = (fw.lavaTextur.offset.y - dt * 0.05) % 1;
+    if (fw.lavaTextur) { fw.lavaTextur.offset.y = (fw.lavaTextur.offset.y + dt * 0.05) % 1;
       fw.lava.material.color.setScalar(0.85 + 0.15 * Math.sin(zeit * 2.2)); }
     // Wasserfall läuft
     for (const h of Object.values(hoehlen)) if (h.tunnelGlut) h.tunnelGlut.value = h.art === "feuer" ? 0.85 + 0.15 * Math.sin(zeit * 2.2) + 0.07 * Math.sin(zeit * 7.1) : 0.8 + 0.2 * Math.sin(zeit * 1.3);
@@ -628,12 +609,15 @@ export function erzeugeHoehlen({ szene, partikel, hohen, zufallFn }) {
   }
 
   // ---- Kollision: Zylinder ums Maul (der Berg selbst kommt aus hill())
+  let kListe = null, kInnen2 = 0;      // Claude 23.12.: Liste und innerster Abstand einmal; mitten im Tal gibt es keinen Höhlenfels (gleiches Ergebnis)
   function kollidiert(p) {
-    for (const h of Object.values(hoehlen)) {
+    if (!kListe) { kListe = Object.values(hoehlen); let i = Infinity; for (const h of kListe) { i = Math.min(i, Math.hypot(h.kollisionsMitte.x, h.kollisionsMitte.z) - h.kollisionsRadius); for (const k of h.kollisionsKugeln || []) i = Math.min(i, Math.hypot(k.mitte.x, k.mitte.z) - k.r); } kInnen2 = Math.max(0, i - 1) ** 2; }
+    if (p.x * p.x + p.z * p.z < kInnen2) return null;
+    for (const h of kListe) {
       const dx = p.x - h.kollisionsMitte.x, dz = p.z - h.kollisionsMitte.z;
       const r = h.kollisionsRadius;
       if (dx * dx + dz * dz < r * r &&
-          p.y < h.pos.y + WAND_HÖHE + 8) {
+          p.y < h.pos.y + MAUL_HÖHE + 6) {      // nur das Maul – darüber gilt die Felswand aus hill() (24.12.: ragte 14 m unsichtbar in die Luft)
         return h;
       }
       // die einzelnen Felsmassen des Portals

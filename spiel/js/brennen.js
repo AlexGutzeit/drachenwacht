@@ -58,7 +58,12 @@ const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
 const AUFBAU_STREUUNG = 0.5;       // Anteil: Wartezeit je Haus = AUFBAU_WARTEZEIT × (0,5 … 1,5)
 // Claude 22.12.: 58 → 50 s, mit gleichen Basiswerten und der KI, die im Rückzug wirklich heilt. Mit 58 s lag genau bei 5 min ein
 // Tal (27 % Wasser), mit 50 s ist die Stadt über alle Rundenlängen ausgeglichen (Zahlen: NOTIZEN.md).
-const AUFBAU_WARTEZEIT = 50;       // s (Mittel) ohne Feuer bis der Aufbau beginnt – bis 15.12. fest 71 s (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
+// Claude 24.12.: 50 → 40 s. Gerade Strahlen, reparierte KI, stärkerer Tornado und das Greifen verschoben die Stadt zu Feuer (50 s: 28 % Wasser, Stadt am Ende
+// Ø 43,6). Mit 40 s: Ø 50,5 am Ende, Wasser läge ab 2:00 in 52 % der Augenblicke vorn (200 Runden, 5 min; Zahlen: NOTIZEN.md).
+// Danach 40 → 37 s: 5 min 47 % ±7 (200 Runden), 20 min 55 % ±13 (60) statt 44 % und 48 %.
+// Danach 37 → 60 s (24.12. abends): Nach der Komplettdurchsicht löscht die KI fast doppelt so viele Häuser. Stadt Ø über 20 min: 37 s 58,7 %, 46 s 56,7 %, 60 s 52,4 %
+// (Wasser vorn: 66/61/54 % der Zeit). 46 s sah bei 5 min nur ausgeglichen aus, weil der Abpfiff in ein Tal fiel – deshalb den ganzen Verlauf ansehen (verlauf.py).
+const AUFBAU_WARTEZEIT = 60;       // s (Mittel) ohne Feuer bis der Aufbau beginnt – bis 15.12. fest 71 s (… 10.12.: 70; 12.12. mit Nässe, je 60 Runden: 70 → 68 % Wasser/Ø 55; 73 → 50 %/Ø 50,0; 76 → 33 %/Ø 44; 80 → 22 %)
                                    // Claude 12.12. nach den Korrekturen an Tornado (gegnerischer Strahl schwächt jetzt wirklich) und Wiederaufbau
                                    // (jedes Mal volle Bauzeit), je 36 Runden mit festem Zufall (test/bilanz.mjs): 73 → 39 % Wasser/Ø 47;
                                    // 70 → 56 %/Ø 52; gewählt 71
@@ -70,10 +75,10 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   let ereignisCb = null;
   const _p = new THREE.Vector3();
 
-  function melde(typ, haus) {
+  function melde(typ, haus, wer) {
     if (!ereignisCb) return;
     ereignisCb({
-      typ, hausId: haus.id,
+      typ, hausId: haus.id, wer,      // wer: Drachen-Id(s), wenn Katapult oder Tornado es waren (sonst sucht modus.js den nächsten Spuckenden)
       pos: [haus.position.x, haus.position.y, haus.position.z],
     });
   }
@@ -118,34 +123,36 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   }
 
   // ------------------------------------------------------------ Zustand
-  function entzuende(haus, staerke = 0.35) {
+  function entzuende(haus, staerke = 0.35, wer) {
     if (!haus.brennbar) return false;
     if (haus.zustand === "zerstoert") return false;
     haus.naesse = 0;                  // ein brennendes Haus ist nicht nass
     const warHeil = haus.zustand !== "brennt";
+    if (haus.zustand === "aufbau") haus.bauRest = haus.aufbau;      // Claude 24.12.: Bau merken – nach dem Löschen geht er weiter (vorher galt ein Rohbau sofort als „heil“ mit 5 % Gesundheit)
     haus.feuer = Math.max(haus.feuer, staerke);
     haus.zustand = "brennt";
     haus.vollZeit = 0;
-    if (warHeil) melde("entzuendet", haus);
+    if (warHeil) melde("entzuendet", haus, wer);
     syncHerde(haus);
     stadt.setzeHausBild(haus);
     return true;
   }
 
-  function loesche(haus) {
+  function loesche(haus, wer) {
     if (haus.zustand !== "brennt") return false;
     haus.feuer = 0;
     haus.zustand = "heil";   // Gesundheit bleibt, wie sie ist
+    if (haus.bauRest !== undefined) { haus.zustand = "aufbau"; haus.aufbau = Math.min(haus.bauRest, haus.gesundheit); haus.bauRest = undefined; }
     haus.zeitOhneFeuer = letzterZeit;
     syncHerde(haus);
     feuer.dampfSaeule(new THREE.Vector3(haus.position.x, haus.position.y + haus.hoehe * 0.7, haus.position.z));
-    melde("geloescht", haus);
+    melde("geloescht", haus, wer);
     stadt.setzeHausBild(haus);
     return true;
   }
 
   function zerstoere(haus) {
-    haus.naesse = 0;
+    haus.naesse = 0; haus.bauRest = undefined;
     haus.feuer = 0;
     haus.zustand = "zerstoert";
     haus.gesundheit = 0;
@@ -229,6 +236,16 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     }
   }
 
+  /** Gegenstück zu feuerNaehe (Claude 24.12., Alex: Basiswerte gleich): Wasser knapp neben einem brennenden Haus löscht so stark, wie Feuer dort anfacht. */
+  function wasserNaehe(pos, menge) {
+    for (const haus of stadt.haeuser) {
+      if (!haus.brennbar || haus.zustand === "zerstoert") continue;      // brennend: löschen, heil: nass machen
+      const r = haus.halbmesser, d = Math.hypot(pos[0] - haus.position.x, pos[2] - haus.position.z);
+      if (d > r + NAehe_FEUER_REICHweite) continue;
+      reaktionHaus(haus.id, "wasser", (menge || 0) * (d <= r ? 1 : 1 - (d - r) / NAehe_FEUER_REICHweite) * (NAehe_FEUER_WIRKUNG / HAUS_WASSER_WIRKUNG), pos);
+    }
+  }
+
   /** Glut saugen (Feuerdrache nahe einem brennenden Haus, quellen.js).
    *  Solange gesaugt wird, wächst das Feuer nicht nach ( nets-enkung
    *  -0,05/s wie in der Gleichgewichtstabelle). */
@@ -239,6 +256,50 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     haus.gesaugtBis = letzterZeit + 0.5;
     if (haus.feuer <= 0) loesche(haus);
     return true;
+  }
+
+  /** Ruine glimmt und raucht noch eine Weile */
+  function glimme(haus, dt) {
+    if (haus.glimmst > 0) {
+      haus.glimmst = Math.max(0, haus.glimmst - dt / GLIMM_DAUER);
+      if (Math.random() < dt * 6 * haus.glimmst) {
+        const a = Math.random() * Math.PI * 2, r = Math.random() * haus.halbmesser * 0.7;
+        partikel.feuer.spawn({
+          x: haus.position.x + Math.cos(a) * r,
+          y: haus.position.y + haus.hoehe * 0.15 + Math.random(),
+          z: haus.position.z + Math.sin(a) * r,
+          vx: 0, vy: 1 + Math.random() * 1.5, vz: 0,
+          groesse: 0.16, grow: 0, leben: 0.4 + Math.random() * 0.4,
+          r: 1, g: 0.45, b: 0.1, r1: 0.5, g1: 0.08, b1: 0.02,
+          deckkraft: 0.8, fadeStart: 0.3, ohneKollision: true,
+        });
+      }
+      if (Math.random() < dt * 3 * haus.glimmst) feuer.dampfEinzel(_p.set(
+        haus.position.x + (Math.random() - 0.5) * haus.halbmesser,
+        haus.position.y + haus.hoehe * 0.3,
+        haus.position.z + (Math.random() - 0.5) * haus.halbmesser));
+    }
+  }
+  function zeigeWennNeu(haus) {
+    // Bild nur aktualisieren, wenn sich der sichtbare Zustand ändert
+    // (als eine Zahl statt als Text – je Haus und Schritt entstand sonst ein Feld und eine Zeichenkette)
+    const visuell = (((Math.round(haus.russ * 20) * 128 + Math.round(haus.gesundheit * 20)) * 128 + Math.round(haus.aufbau * 10)) * 128 + Math.round(haus.glimmst * 10)) * 128 + Math.round((haus.naesse || 0) * 10);
+    if (visuell !== haus._visuell || haus._visuellZ !== haus.zustand) {
+      haus._visuell = visuell; haus._visuellZ = haus.zustand;
+      stadt.setzeHausBild(haus);
+    }
+  }
+  /** Mehrspieler-Client (Claude 24.12.): Zustand, Feuer und Gesundheit kommen vom Server; Glut, Ruß und Baufortschritt laufen dazwischen hier weiter. Vorher
+   *  glommen Ruinen dort bis zum Aufbau, gelöschte Häuser blieben sauber, und jedes Haus stand 70 s lang als 30 % hoher Rohbau da. */
+  function netzSchritt(dt) {
+    for (const haus of stadt.haeuser) {
+      if (!haus.brennbar) continue;
+      if (haus.zustand === "zerstoert") glimme(haus, dt);
+      else if (haus.zustand === "aufbau") haus.aufbau = Math.min(1, haus.aufbau + dt / AUFBAU_DAUER);
+      else if (haus.zustand === "brennt") haus.russ = Math.min(1, haus.russ + RUSS_RATE * haus.feuer * dt);
+      else if (haus.russ > 0) haus.russ = Math.max(0, haus.russ - RUSS_ABBLAUEN * dt);
+      zeigeWennNeu(haus);
+    }
   }
 
   // ------------------------------------------------------------ Schritt
@@ -282,26 +343,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
         if (haus.gesundheit <= 0) zerstoere(haus);
 
       } else if (haus.zustand === "zerstoert") {
-        // Glimmen/Räuchern noch eine Weile
-        if (haus.glimmst > 0) {
-          haus.glimmst = Math.max(0, haus.glimmst - dt / GLIMM_DAUER);
-          if (Math.random() < dt * 6 * haus.glimmst) {
-            const a = Math.random() * Math.PI * 2, r = Math.random() * haus.halbmesser * 0.7;
-            partikel.feuer.spawn({
-              x: haus.position.x + Math.cos(a) * r,
-              y: haus.position.y + haus.hoehe * 0.15 + Math.random(),
-              z: haus.position.z + Math.sin(a) * r,
-              vx: 0, vy: 1 + Math.random() * 1.5, vz: 0,
-              groesse: 0.16, grow: 0, leben: 0.4 + Math.random() * 0.4,
-              r: 1, g: 0.45, b: 0.1, r1: 0.5, g1: 0.08, b1: 0.02,
-              deckkraft: 0.8, fadeStart: 0.3, ohneKollision: true,
-            });
-          }
-          if (Math.random() < dt * 3 * haus.glimmst) feuer.dampfEinzel(_p.set(
-            haus.position.x + (Math.random() - 0.5) * haus.halbmesser,
-            haus.position.y + haus.hoehe * 0.3,
-            haus.position.z + (Math.random() - 0.5) * haus.halbmesser));
-        }
+        glimme(haus, dt);
         // Nach der (je Haus ausgelosten) Wartezeit ohne Feuer: Wiederaufbau
         if (zeit - (haus.zeitZerstoert || 0) > AUFBAU_WARTEZEIT * (haus.aufbauFaktor || 1)) beginneAufbau(haus);
 
@@ -326,14 +368,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
         if (haus.russ > 0) haus.russ = Math.max(0, haus.russ - RUSS_ABBLAUEN * dt);
       }
 
-      // Bild nur aktualisieren, wenn sich der sichtbare Zustand ändert
-      const visuell = [haus.zustand, Math.round(haus.russ * 20),
-        Math.round(haus.gesundheit * 20), Math.round(haus.aufbau * 10),
-        Math.round(haus.glimmst * 10), Math.round((haus.naesse || 0) * 10)].join("|");
-      if (visuell !== haus._visuell) {
-        haus._visuell = visuell;
-        stadt.setzeHausBild(haus);
-      }
+      zeigeWennNeu(haus);
     }
   }
 
@@ -355,9 +390,13 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     if (typeof o.feuer === "number") haus.feuer = THREE.MathUtils.clamp(o.feuer, 0, 1);
     if (typeof o.naesse === "number") haus.naesse = THREE.MathUtils.clamp(o.naesse, 0, 1);
     if (o.zustand === "heil" || o.zustand === "brennt" || o.zustand === "zerstoert" || o.zustand === "aufbau") {
-      if (o.zustand === "brennt") return entzuende(haus, Math.max(0.4, haus.feuer));
-      if (o.zustand === "zerstoert") { zerstoere(haus); return true; }
-      if (o.zustand === "aufbau") { haus.zustand = "aufbau"; stadt.setzeHausBild(haus); return true; }
+      if (o.zustand === "brennt") return entzuende(haus, typeof o.feuer === "number" ? Math.max(0.03, haus.feuer) : Math.max(0.4, haus.feuer));      // Mindeststärke nur ohne Angabe (kleine Brände sahen im Mehrspieler zu groß aus)
+      haus.bauRest = undefined;
+      if (o.zustand === "zerstoert") { if (haus.zustand !== "zerstoert") zerstoere(haus); return true; }      // nicht bei jeder Meldung neu zerstören (die Glut sprang auf voll zurück)
+      if (o.zustand === "aufbau") {
+        if (typeof o.aufbau === "number") haus.aufbau = THREE.MathUtils.clamp(o.aufbau, 0, 1);
+        haus.feuer = 0; haus.zustand = "aufbau"; syncHerde(haus); stadt.setzeHausBild(haus); return true;
+      }
       loescheOderHeil(haus);
     }
     haus._visuell = null;
@@ -380,7 +419,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   function reset() {
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar) continue;
-      haus.herde = null;
+      haus.herde = null; haus.bauRest = undefined;
       haus.naesse = 0;
       haus.glimmst = 0;
       haus.vollZeit = 0;
@@ -393,7 +432,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   }
 
   return {
-    aktualisiere, reaktionHaus, feuerNaehe, saugeGlut, entzuende, loesche,
+    aktualisiere, reaktionHaus, feuerNaehe, wasserNaehe, netzSchritt, saugeGlut, entzuende, loesche,
     benetze, trockne, schutzFaktor,
     naesseKonstanten: { NAESSE_DAUER, NAESSE_STRAHL, NAESSE_SCHUTZ, TROCKNEN_STRAHL, NAESSE_UEBERGRIEF },
     aufbauKonstanten: { AUFBAU_WARTEZEIT, AUFBAU_STREUUNG, AUFBAU_DAUER },

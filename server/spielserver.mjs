@@ -213,6 +213,7 @@ function waehleNeuenLeiter(raum) {
   const naechster = alle.find(x => !x.getrennt && x.ws) || alle[0];
   if (!naechster) return;
   naechster.leiter = true;
+  if (!raum.eigenerName) raum.name = `Raum von ${naechster.name}`;      // hieß sonst weiter nach dem, der gegangen ist (24.12.)
   const nachricht = { t: "chat", von: "Raum", text: `${naechster.name} ist jetzt Raummaster.`, zeit: Date.now() };
   raum.chat.push(nachricht);
   if (raum.chat.length > 50) raum.chat.shift();
@@ -285,13 +286,12 @@ function starteWorker(raum) {
   raum.worker.on("message", (n) => verarbeiteWorkerNachricht(raum, n));
   raum.worker.on("error", (err) => {
     console.error("Raum-Worker:", err && err.stack || err);
-    for (const s of raum.spieler.values()) fehler(s.ws, "Serverfehler – der Raum wurde beendet.");
-    closeRaum(raum);
+    brichRundeAb(raum);
   });
+  const dieser = raum.worker;
   raum.worker.on("exit", () => {
-    if (raeume.has(raum.id) && raum.zustand === "laeuft") {
-      for (const s of raum.spieler.values()) fehler(s.ws, "Der Raum wurde beendet.");
-      closeRaum(raum);
+    if (raum.worker === dieser && raeume.has(raum.id) && raum.zustand === "laeuft") {
+      brichRundeAb(raum);
     }
   });
   raum.worker.postMessage({ t: "start", konfig: {
@@ -301,6 +301,17 @@ function starteWorker(raum) {
     stadtZaehlt: e.stadtZaehlt, schwierigkeit: e.schwierigkeit,
     bots: e.bots, spieler } });
   raum.zustand = "laeuft";
+}
+
+/** Runde wegen eines Serverfehlers abbrechen: allen Bescheid geben und ihre Verbindung vom Raum lösen (24.12.: sie hing am gelöschten Raum – „Du bist schon in einem Raum“, das Spiel stand still) */
+function brichRundeAb(raum) {
+  if (!raeume.has(raum.id)) return;
+  for (const s of raum.spieler.values()) {
+    if (!s.ws) continue;
+    sende(s.ws, { t: "entfernt", grund: "fehler" });
+    const vc = connectionen.get(s.ws); if (vc) { vc.raumId = null; vc.spielerId = null; }
+  }
+  closeRaum(raum);
 }
 
 /** Runden-Dauer in Sekunden (mit DW_TEST=1 auch kurze Test-Dauern erlaubt). */
@@ -319,7 +330,8 @@ function verarbeiteWorkerNachricht(raum, n) {
       s.schluessel = randomBytes(16).toString("hex");
       schlüsselMap.set(s.schluessel, { raumId: raum.id, spielerId: s.id });
       s.losDaten = { seed: raum.seed, modus: raum.einstellungen.modus,
-        dauer: dauerSek(raum), dracheId: d.dracheId, team: s.team, art: d.art };
+        dauer: dauerSek(raum), dracheId: d.dracheId, team: s.team, art: d.art,
+        namen: n.drachen.map(x => [x.dracheId, x.name]) };      // wer welchen Drachen fliegt (Ei-Anzeige, 24.12.)
       sende(s.ws, { t: "los", ...s.losDaten, schluessel: s.schluessel });
     }
   } else if (n.t === "zustand") {
@@ -328,6 +340,8 @@ function verarbeiteWorkerNachricht(raum, n) {
     for (const s of raum.spieler.values()) if (s.ws) sende(s.ws, n);
     // Etappe 6c: Rundenende/Match-Ende → Worker beenden, Raum wieder „wartet“
     if (n.e && n.e.typ === "rundenende") beendeRunde(raum, n.e.details || null);
+  } else if (n.t === "startFehler") {
+    brichRundeAb(raum);
   } else if (n.t === "statistik") {
     raumStatistik.set(raum.id, n);
   } else if (n.t === "fehler") {
@@ -361,11 +375,11 @@ function eindeutigerName(raum, name) {
   }
   return name;
 }
-/** Raumname (Alex 11.12.: der Raummaster darf den Raum benennen): 1–24 Zeichen, ohne Steuerzeichen. */
+/** Raumname (Alex 11.12.: der Raummaster darf den Raum benennen): 1–28 Zeichen (24.12.: „Raum von “ + 16 Zeichen Name passte nicht in 24), ohne Steuerzeichen. */
 function pruefeRaumname(name) {
   if (typeof name !== "string") return null;
   const n = name.normalize("NFC").trim().replace(/\s+/g, " ");
-  if (!n || [...n].length > 24 || n.length > 48) return null;
+  if (!n || [...n].length > 28 || n.length > 56) return null;
   if (NAME_VERBOTEN.test(n)) return null;
   return n;
 }
@@ -377,12 +391,14 @@ function pruefeLage(l) {
   if (!Array.isArray(l.pos) || l.pos.length !== 3) return null;
   if (!zahl(l.pos[0], -WELT_GRENZE, WELT_GRENZE) || !zahl(l.pos[1], -10, 600)
       || !zahl(l.pos[2], -WELT_GRENZE, WELT_GRENZE)) return null;
-  if (!zahl(l.yaw, -1e4, 1e4) || !zahl(l.pitch, -2, 2) || !zahl(l.roll, -4, 4) || !zahl(l.tempo, 0, 300)) return null;
+  if (!zahl(l.yaw, -1e4, 1e4) || !zahl(l.pitch, -8, 8) || !zahl(l.roll, -8, 8) || !zahl(l.tempo, 0, 300)) return null;
   return { pos: l.pos.map(v => +v.toFixed(2)), yaw: +l.yaw.toFixed(4), pitch: +l.pitch.toFixed(4),
-    roll: +l.roll.toFixed(4), tempo: +l.tempo.toFixed(1), spucken: l.spucken === true,
+    roll: +l.roll.toFixed(4), tempo: +Math.min(75, l.tempo).toFixed(1), spucken: l.spucken === true,
     // Etappe 6b3: Zielkreis-Eingabe für den Katapult-Zielmodus (optional)
     vn: Math.max(-1, Math.min(1, Number(l.vn) || 0)),
-    vk: Math.max(-1, Math.min(1, Number(l.vk) || 0)) };
+    vk: Math.max(-1, Math.min(1, Number(l.vk) || 0)),
+    // Ausdauer 0..1 (Ringen im Griff, griff.js); fehlt sie, gilt voll
+    au: typeof l.au === "number" && Number.isFinite(l.au) ? Math.max(0, Math.min(1, +l.au.toFixed(2))) : 1 };
 }
 
 // ---------------------------------------------------------------- HTTP + WebSocket
@@ -513,6 +529,8 @@ const leerlauf = setInterval(() => {
 }, 20000);
 leerlauf.unref?.();
 
+/** Lagemeldungen (20/s, nach einem Funkloch gebündelt) zählen getrennt – sonst verdrängten sie Abheben, Greifen und Ringen */
+function lageLimitet(v) { const j = Date.now(); if (j - (v.lageFenster || 0) >= 1000) { v.lageFenster = j; v.lageZahl = 0; } return ++v.lageZahl > NACHR_MAX_PRO_SEK; }
 function rateLimitet(ws) {
   const v = connectionen.get(ws);
   const jetzt = Date.now();
@@ -577,10 +595,7 @@ function verlasseRaum(ws) {
     // Claude 12.12.: sind nur noch Spieler ohne Verbindung übrig, läuft dieselbe Frist wie beim leeren Raum
     if (raum.zustand === "laeuft" && [...raum.spieler.values()].every(x => x.getrennt)) planeLeerraumRunde(raum);
   } else if (raum.zustand === "laeuft") {
-    // Etappe 6c: laufende Runde ohne jeden Spieler – 2 min warten
-    // (Wiederverbinden möglich), dann schließen.
-    planeLeerraumRunde(raum);
-    pusheRaeume();
+    closeRaum(raum);      // Alle sind bewusst gegangen – niemand kann zurück. Der Raum rechnete noch 2 min weiter und belegte einen der wenigen Plätze (24.12.)
   } else {
     if (warErstellerLeer) pusheRaeume();
     planeLeerraum(raum);   // Raum schließt nach LEERZEIT_S (Worker bleibt bis dahin)
@@ -588,23 +603,29 @@ function verlasseRaum(ws) {
 }
 
 function verarbeiteClientNachricht(ws, daten, binary) {
-  if (rateLimitet(ws)) return;                       // zu viele Nachrichten: verwerfen
+  { const g = connectionen.get(ws), j = Date.now(); if (j - (g.grobFenster || 0) >= 1000) { g.grobFenster = j; g.grobZahl = 0; } if (++g.grobZahl > NACHR_MAX_PRO_SEK * 3) return; }      // Flut: gar nicht erst lesen
   if (binary && typeof daten !== "string") daten = daten.toString("utf8");
   let n;
   try { n = JSON.parse(daten); } catch { return fehler(ws, "Nachricht ist kein gültiges JSON."); }
   if (!n || typeof n !== "object" || typeof n.t !== "string") return fehler(ws, "Unbekanntes Nachrichtenformat.");
   const v = connectionen.get(ws);
+  if (n.t === "lage" ? lageLimitet(v) : rateLimitet(ws)) return;                       // zu viele Nachrichten: verwerfen
   // Nur mit DW_TEST=1 (test/rueckkehr.mjs): Verbindungsabbruch auslösen wie ein schlafendes Handy
   if (n.t === "testTrennen" && process.env.DW_TEST === "1") { ws.terminate(); return; }
   switch (n.t) {
     case "erstelle": {
       if (versionFalsch(n)) return sende(ws, { t: "fehler", text: VERSION_TEXT, neuladen: true });
       if (v.raumId) return fehler(ws, "Du bist schon in einem Raum.");
+      // Claude 24.12.: Leere Räume warten bis zu 60 s aufs Schließen. Wer seinen verließ und gleich einen neuen wollte, las „erst diesen schließen“ –
+      // was gar nicht ging. Ein leerer wartender Raum macht jetzt sofort Platz.
+      for (const r of [...raeume.values()]) if (r.zustand === "wartet" && (r.spieler.size === 0 || (r.adresse === v.adresse && [...r.spieler.values()].every(s => s.getrennt)))) closeRaum(r);      // … auch der eigene, aus dem man durch Neuladen herausgefallen ist
       if (raeume.size >= MAX_RAEUME) return fehler(ws, `Alle ${MAX_RAEUME} Räume sind belegt – später wieder versuchen.`);
       const name = pruefeName(n.name);
-      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen, ohne < > & \" ' und nicht „Raum“).");
-      if ([...raeume.values()].filter(r => r.adresse === v.adresse).length >= RAEUME_PRO_ADRESSE) {
-        return fehler(ws, "Du hast schon einen Raum eröffnet – erst diesen schließen.");
+      if (!name) return fehler(ws, "Dieser Name geht nicht: 1–16 Zeichen, ohne < > & \" ' ` und \\, und nicht „Raum“, „Server“, „System“ oder „Du“.");
+      // Es zählen nur Räume, in denen noch jemand von diesem Anschluss sitzt (sonst sperrte ein längst weitergegebener Raum den Eröffner aus)
+      const vonHier = (r) => r.adresse === v.adresse && [...r.spieler.values()].some(s => s.getrennt || connectionen.get(s.ws)?.adresse === v.adresse);
+      if ([...raeume.values()].filter(vonHier).length >= RAEUME_PRO_ADRESSE) {
+        return fehler(ws, "Von deinem Anschluss gibt es schon einen offenen Raum – frag dort an oder verlasse ihn zuerst.");
       }
       const raum = neuerRaum(name, v.adresse);
       if (!raum) return fehler(ws, "Räume fehlen.");
@@ -627,7 +648,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       if (!raum || raum.zustand !== "wartet") return fehler(ws, "Raum nicht gefunden.");
       if (raum.spieler.size >= MAX_SPIELER) return fehler(ws, "Der Raum ist voll (12 Spieler).");
       const name = pruefeName(n.name);
-      if (!name) return fehler(ws, "Name fehlt oder ungültig (1–16 Zeichen, ohne < > & \" ' und nicht „Raum“).");
+      if (!name) return fehler(ws, "Dieser Name geht nicht: 1–16 Zeichen, ohne < > & \" ' ` und \\, und nicht „Raum“, „Server“, „System“ oder „Du“.");
       if (v.anfrageId) return fehler(ws, "Du hast schon eine offene Anfrage – erst zurücknehmen.");
       if (raum.anfragen.size >= MAX_ANFRAGEN) return fehler(ws, "Der Raum nimmt gerade keine weiteren Anfragen an.");
       anfrageStellen(ws, v, raum, name);
@@ -659,7 +680,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
       const raum = eintrag ? raeume.get(eintrag.raumId) : null;
       const s = raum && eintrag ? raum.spieler.get(eintrag.spielerId) : null;
       if (!raum || raum.zustand !== "laeuft" || !raum.worker || !s) {
-        return fehler(ws, "Der Wiedererings-Schlüssel ist nicht mehr gültig.");
+        return fehler(ws, "Die Runde ist inzwischen vorbei (Schlüssel abgelaufen).");
       }
       // Claude 22.12.: Den Abriss merkt der Server erst nach bis zu ~45 s (Lebenszeichen). Der geheime Schlüssel beweist, dass es
       // derselbe Spieler ist – die alte Verbindung wird abgelöst statt der Rückkehrer abgewiesen (er verlor sonst die Runde)
@@ -698,7 +719,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
     }
     default: {
       const raum = v.raumId ? raeume.get(v.raumId) : null;
-      if (!raum) return fehler(ws, "Du bist in keinem Raum.");
+      if (!raum) return n.t === "verlassen" ? undefined : fehler(ws, "Du bist in keinem Raum.");
       const du = raum.spieler.get(v.spielerId);
       if (!du) return;
       if (n.t !== "lage") raum.regung = Date.now();
@@ -727,6 +748,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
           const a = raum.anfragen.get(id);
           if (!a) return fehler(ws, "Anfrage nicht mehr vorhanden.");
           raum.anfragen.delete(id);
+          { const vc = connectionen.get(a.ws); if (vc) { vc.anfrageId = null; vc.anfrageRaum = null; } }      // sonst konnte der Gast nirgends mehr anfragen
           sende(a.ws, { t: "anfrage", raum: raum.id, raumName: raum.name, name: a.name, master: du.name, zustand: "abgelehnt" });
           raumAnClients(raum);
           pusheRaeume();
@@ -762,8 +784,8 @@ function verarbeiteClientNachricht(ws, daten, binary) {
         case "raumname": {
           if (!master) return fehler(ws, "Nur der Raummaster darf den Raum umbenennen.");
           const neu = pruefeRaumname(n.name);
-          if (!neu) return fehler(ws, "Raumname: 1–24 Zeichen.");
-          raum.name = neu;
+          if (!neu) return fehler(ws, "Raumname: 1–28 Zeichen, ohne < > & \" ' ` und \\.");
+          raum.name = neu; raum.eigenerName = true;
           raumAnClients(raum);
           pusheRaeume();
           break;
@@ -817,6 +839,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
             return fehler(ws, "Beide Teams brauchen mindestens einen Spieler (oder Bots „gleich“/„gleich + N“).");
           }
           for (const s of raum.spieler.values()) { s.art = s.team; s.status = "raum"; }
+          for (const a of raum.anfragen.values()) { const vc = connectionen.get(a.ws); if (vc) { vc.anfrageId = null; vc.anfrageRaum = null; } sende(a.ws, { t: "anfrage", raum: raum.id, raumName: raum.name, name: a.name, master: du.name, zustand: "gestartet" }); }
           raum.anfragen.clear();   // nach Start niemandem mehr beitreten (6c)
           starteWorker(raum);
           raumAnClients(raum);
@@ -832,6 +855,27 @@ function verarbeiteClientNachricht(ws, daten, binary) {
         }
         case "abheben": {
           if (raum.worker) raum.worker.postMessage({ t: "abheben", id: du.id });
+          break;
+        }
+        case "greif": {
+          // Greifen: zupacken oder loslassen, höchstens 25 je Sekunde, sonst still verworfen
+          const j = Date.now(); if (j - (du.letzterGriff || 0) < 40) return; du.letzterGriff = j;
+          if (raum.zustand === "laeuft" && raum.worker) raum.worker.postMessage({ t: "greif", id: du.id });
+          break;
+        }
+        case "ringen": {
+          // Ringen im Griff: s = -1/1 Rolle links/rechts, für Befreien wie Festhalten
+          if (n.s !== 1 && n.s !== -1) return;
+          const j = Date.now(); du.ringGut = Math.min(5, (du.ringGut ?? 5) + (j - (du.letztesRingen || j)) * 0.02); du.letztesRingen = j; if (du.ringGut < 1) return; du.ringGut--;      // 20/s auf Dauer, kurze Schwälle durch Netz-Zittern erlaubt
+          if (raum.zustand === "laeuft" && raum.worker) raum.worker.postMessage({ t: "ringen", id: du.id, s: n.s });
+          break;
+        }
+        case "spass": {
+          // Schaf/Bewohner hochnehmen oder loslassen (nur Bild): geprüft und an den Raum weitergereicht, höchstens 5 je Sekunde
+          const j = Date.now(), k = n.an ? "letzterSpass" : "letzterSpassAus"; if (j - (du[k] || 0) < 200) return; du[k] = j;
+          if ((n.wer !== "schaf" && n.wer !== "mensch") || !Number.isInteger(n.i) || n.i < 0 || n.i > 99) return;
+          const v = Array.isArray(n.v) && n.v.length === 3 && n.v.every(x => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 80) ? n.v : undefined;
+          if (raum.zustand === "laeuft" && raum.worker) raum.worker.postMessage({ t: "spass", id: du.id, wer: n.wer, i: n.i, an: n.an === true, v });
           break;
         }
         case "tornadoRuf": {

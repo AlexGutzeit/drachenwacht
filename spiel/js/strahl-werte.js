@@ -11,7 +11,9 @@ export const STRAHL_LEBEN_MIN = 0.7;         // s – Reichweite ~40–50 m
 export const STRAHL_LEBEN_MAX = 0.9;
 export const STRAHL_LUFT = 0.3;              // Bremsen in der Luft (1/s)
 // m/s² nach unten: Wasser sinkt, Feuer steigt gleich stark (auf 45 m ~1 m Abweichung)
-export const STRAHL_SCHWERKRAFT = { wasser: 4, feuer: -4 };
+// Claude 23.12.2026 (Alex: „Im Zweifel beides gerade?“): beide gerade. Gespiegelt war NICHT gleichwertig – mit steigendem Feuer gewann Wasser im Team-Kampf 42 %,
+// mit vertauschten Flugbahnen 64 % (100 Runden, gleiche Startwerte).
+export const STRAHL_SCHWERKRAFT = { wasser: 0, feuer: 0 };
 // Streuung: 55 % im engen Kern, der Rest fächert auf (meist nah am Kern)
 export const STRAHL_KERN_ANTEIL = 0.55;
 export const STRAHL_KERN_WINKEL = 0.03;      // rad (~1,7°)
@@ -34,3 +36,7 @@ export function strahlStreuung() {
 
 /** Wirkungsabfall mit dem Alter (0 = frisch … 1 = Ende). */
 export function strahlAbkuehlen(alterAnteil) { return 1 - STRAHL_ABKUEHLEN * alterAnteil; }
+
+/** Schräglage des Tornados (Alex 24.12.2026: „Zieht nicht normalerweise oben der Trichter voraus und zieht den unteren Bereich hinterher?“): Die Wolke eilt voraus, der Boden bremst.
+ *  Versatz der Achse in Zugrichtung in Höhe h (0 Boden … 1 Spitze), in Bodenradien – am Boden schräg, oben fast senkrecht. Gilt für Bild (tornadobild.js achse), Schaden, Sog und Strahltreffer. */
+export const tornadoNeigung = (h) => 2.0 * (1 - Math.pow(1 - Math.min(1, Math.max(0, h)), 2.2));

@@ -183,7 +183,10 @@ export function baueLavaspalte({ hohen, x, z, winkel, laenge = 30, breite = 6 })
 // Lavafeld (große Feuerquelle, Alex 07.12.: eine Spalte allein ist zum Heilen viel zu kurz): Hauptriss + verzweigte
 // Seitenrisse + kleine Lavatümpel auf versengtem Boden, etwa 120 × 80 m. Heil-/Tankbereich legt quellen.js als Ellipse
 // darüber (HALBACHSEN). Alle Teile in Feldkoordinaten (lokal X = Längsachse des Feldes).
+// Claude 23.12. (Alex: „der Wirkbereich soll gleich, also gleich groß sein“): je Welt flächengleich zum See (quellen.js setzt das Maß
+// VOR dem Aufbau; Seitenverhältnis 1,5 bleibt). Wer die Werte später braucht, merkt sie sich beim Anlegen.
 export const LAVAFELD_HALBACHSEN = { laengs: 60, quer: 40 };
+export function setzeLavafeldFlaeche(flaeche) { const k = Math.sqrt(flaeche / (Math.PI * 60 * 40)); LAVAFELD_HALBACHSEN.laengs = 60 * k; LAVAFELD_HALBACHSEN.quer = 40 * k; return k; }
 // Risse in Feldkoordinaten: [lx, lz, Drehung gegen die Längsachse, Länge, Breite]
 const LAVAFELD_RISSE = [
   [0, 0, 0, 62, 7.5],                             // Hauptriss
@@ -199,8 +202,9 @@ const LAVAFELD_RISSE = [
  *  an einer Rissspitze quillt die Lava aus dem Feld und läuft talwärts). Reine Rechnung, legt nichts an. */
 export function lavafeldRissSpitzen({ x, z, winkel }) {
   const aus = [];
-  for (const [lx, lz, w, laenge] of LAVAFELD_RISSE) {
-    if (laenge < 16) continue;
+  const k = LAVAFELD_HALBACHSEN.laengs / 60;
+  for (const [lx0, lz0, w, laenge0] of LAVAFELD_RISSE) {
+    if (laenge0 < 16) continue; const lx = lx0 * k, lz = lz0 * k, laenge = laenge0 * k;
     const c = Math.cos(winkel), s = Math.sin(winkel), mx = x + lx * c + lz * s, mz = z - lx * s + lz * c;
     const rx = Math.cos(winkel + w), rz = -Math.sin(winkel + w);      // lokale X-Achse einer um (winkel + w) gedrehten Gruppe
     for (const seite of [-1, 1]) aus.push({ x: mx + rx * seite * laenge / 2, z: mz + rz * seite * laenge / 2, rx: rx * seite, rz: rz * seite });
@@ -219,7 +223,7 @@ export function baueLavafeld({ hohen, x, z, winkel }) {
     const r = baueLavaspalte({ hohen, x: p.x, z: p.z, winkel: winkel + w, laenge, breite });
     teile.push(r); gruppe.add(r.gruppe);
   };
-  for (const r of LAVAFELD_RISSE) riss(...r);
+  { const k = LAVAFELD_HALBACHSEN.laengs / 60; for (const [lx, lz, w, laenge, breite] of LAVAFELD_RISSE) riss(lx * k, lz * k, w, laenge * k, breite * Math.sqrt(k)); }
 
   // versengter Boden: dunkle, zur Mitte hin dichtere Fläche mit ausgefranstem Rand (folgt dem Gelände)
   {

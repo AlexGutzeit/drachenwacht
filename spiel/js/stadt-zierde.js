@@ -25,7 +25,7 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
     e.set(kipp, rotY, 0, "YXZ"); q.setFromEuler(e);
     m.compose(v.set(x, y, zz), q, new THREE.Vector3(1, 1, 1));
     nm.getNormalMatrix(m);
-    c.setHex(hex).convertSRGBToLinear();
+    c.setHex(hex); c.setRGB(c.r ** 1.45, c.g ** 1.45, c.b ** 1.45);      // verwittert, gedeckt (three rechnet selbst nach linear um; bis 24.12. geschah das doppelt – zu dunkel und zu rot)
     const f = 0.92 + z.naechste() * 0.16;                       // leichte Helligkeitsstreuung je Teil
     if (nurOrt && IM_BROWSER) return;
     const p = g.attributes.position, nn = g.attributes.normal;
@@ -49,6 +49,7 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
   // ---------------------------------------------------------- Marktstände
   const G_PFOSTEN = kasten(0.16, 2.5, 0.16), G_TISCH = kasten(3.6, 0.14, 1.5), G_BAHN = kasten(0.48, 0.06, 2.5);
   const G_KISTE = kasten(0.8, 0.6, 0.8), G_FASS = walze(0.5, 1.1, 10), G_BALLEN = walze(0.7, 1.2, 10);
+  const staende = [];      // Orte der Marktstände (die Bewohner gehen darum herum)
   function stand(x, zz, rot, tuch) {
     const y = boden(x, zz), cs = Math.cos(rot), sn = Math.sin(rot);
     const ort = (lx, lz) => [x + lx * cs + lz * sn, zz - lx * sn + lz * cs];
@@ -71,13 +72,14 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
       const r = 15.5 + z.naechste() * 4;
       const x = markt.x + Math.cos(a) * r, zz = markt.z + Math.sin(a) * r;
       if (haeuser.some(h => Math.hypot(x - h.position.x, zz - h.position.z) < (h.halbmesser || 4) + 3.5)) continue;
-      stand(x, zz, -a + Math.PI / 2 + (z.naechste() - 0.5) * 0.3, TUCH[i % TUCH.length]);
+      staende.push([x, zz]); stand(x, zz, -a + Math.PI / 2 + (z.naechste() - 0.5) * 0.3, TUCH[i % TUCH.length]);
     }
   }
 
   // ---------------------------------------------------------- Gärten, Vorräte, Karren an den Häusern
   const G_LATTE = kasten(0.1, 0.9, 0.1), G_HOLM = kasten(1, 0.08, 0.06), G_BEET = kasten(1, 0.16, 1), G_KRAUT = kasten(0.42, 0.34, 0.42);
   const G_RAD = walze(0.55, 0.12, 10);
+  const gartenOrte = [], imGarten = (x, zz) => gartenOrte.some(g => { const dx = x - g.mx, dz = zz - g.mz; return Math.abs(dx * g.cs - dz * g.sn) < g.b / 2 + 2 && Math.abs(dx * g.sn + dz * g.cs) < g.t / 2 + 2; });
   function garten(h) {
     const cs = Math.cos(h.rotationY), sn = Math.sin(h.rotationY);
     const b = 10 + z.naechste() * 6, t = 8 + z.naechste() * 5;                  // Breite, Tiefe
@@ -89,17 +91,21 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
       const passt = ecken.every(([x, zz]) => Math.hypot(x, zz) < mauerRadius - 9 && !(aufWeg && aufWeg(x, zz)) &&
         !andere.some(o => Math.hypot(x - o.position.x, zz - o.position.z) < (o.halbmesser || 4) + 2.5)) && !(aufWeg && aufWeg(mx, mz));
       if (!passt) continue;
-      const y0 = boden(mx, mz);
+      const y0 = boden(mx, mz), tor = seite > 0 ? 2 : 0;      // Gartentor auf der vom Haus abgewandten Seite
+      // Obstbäume, die schon hier stehen, weichen dem Garten
+      for (let i = baeume.length - 1; i >= 0; i--) { const dx = baeume[i].x - mx, dz = baeume[i].z - mz, lx = dx * cs - dz * sn, lz = dx * sn + dz * cs; if (Math.abs(lx) < b / 2 + 1.2 && Math.abs(lz) < t / 2 + 1.2) baeume.splice(i, 1); }
+      gartenOrte.push({ mx, mz, cs, sn, b, t });
       // Zaun: Latten rundum + Holm
       for (let k = 0; k < 4; k++) {
         const [ax, az] = ecken[k], [bx, bz] = ecken[(k + 1) % 4];
         const lang = Math.hypot(bx - ax, bz - az), teile = Math.round(lang / 0.7), rot = Math.atan2(bx - ax, bz - az) - Math.PI / 2;
         for (let i = 0; i <= teile; i++) {
-          if (k === 0 && Math.abs(i - teile / 2) < 1.2) continue;                 // Gartentor offen
+          if (k === tor && Math.abs(i - teile / 2) < 1.2) continue;                 // Gartentor offen
           const x = ax + (bx - ax) * i / teile, zz = az + (bz - az) * i / teile;
           hinzu(G_LATTE, x, boden(x, zz) + 0.45, zz, rot, HOLZ);
         }
-        hinzu(kasten(lang, 0.08, 0.06), (ax + bx) / 2, boden((ax + bx) / 2, (az + bz) / 2) + 0.7, (az + bz) / 2, rot, HOLZ_DUNKEL);
+        // Holm; an der Torseite zwei Stücke, damit das Tor wirklich offen ist
+        for (const [u0, u1] of k === tor ? [[0, 0.5 - 0.95 / lang], [0.5 + 0.95 / lang, 1]] : [[0, 1]]) { const u = (u0 + u1) / 2, hx = ax + (bx - ax) * u, hz = az + (bz - az) * u; hinzu(kasten(lang * (u1 - u0), 0.08, 0.06), hx, boden(hx, hz) + 0.7, hz, rot, HOLZ_DUNKEL); }
       }
       // Beete in Reihen mit Kraut
       const reihen = Math.max(2, Math.floor((b - 1.5) / 1.5));
@@ -171,7 +177,7 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
     for (let i = 0; i < spalten; i++) for (let j = 0; j < zeilen; j++) {
       const lx = (i - (spalten - 1) / 2) * 5.2 + (z.naechste() - 0.5), lz = (j - (zeilen - 1) / 2) * 5.2 + (z.naechste() - 0.5);
       const x = mx + lx * cs + lz * sn, zz = mz - lx * sn + lz * cs;
-      if (!frei(x, zz, 3.5)) continue;
+      if (!frei(x, zz, 3.5) || baeume.some(o => Math.hypot(o.x - x, o.z - zz) < 3.6)) continue;      // Wiesen überschnitten sich, Bäume standen ineinander
       obstbaum(x, zz); gesetzt++;
     }
     if (gesetzt >= 3) {
@@ -188,11 +194,11 @@ export function baueStadtZierde({ gruppe, hohen, haeuser, markt, aufWeg, mauerRa
     if (z.naechste() < 0.3) {
       const a = z.naechste() * Math.PI * 2, r = (h.halbmesser || 5) + 4;
       const x = h.position.x + Math.cos(a) * r, zz = h.position.z + Math.sin(a) * r;
-      if (frei(x, zz, 2.5)) karren(x, zz, z.naechste() * Math.PI);
+      if (frei(x, zz, 2.5) && !imGarten(x, zz)) karren(x, zz, z.naechste() * Math.PI);
     }
   }
 
-  if (!pos.length) return { netz: null, gaerten, baeume, kraut };
+  if (!pos.length) return { netz: null, gaerten, baeume, kraut, staende };
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
@@ -212,5 +218,5 @@ varying vec3 vZo; varying vec3 vZn; float zH(vec2 p) { return fract(sin(dot(p, v
   netz.castShadow = true; netz.receiveShadow = true;
   netz.name = "stadt-zierde";
   gruppe.add(netz);
-  return { netz, gaerten, dreiecke: pos.length / 9, baeume, kraut };
+  return { netz, gaerten, dreiecke: pos.length / 9, baeume, kraut, staende };
 }

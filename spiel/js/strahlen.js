@@ -12,7 +12,7 @@
 
 import * as THREE from "three";
 import { strahlTempo, strahlStreuung, strahlAbkuehlen, STRAHL_LEBEN_MIN, STRAHL_LEBEN_MAX, STRAHL_LUFT,
-  STRAHL_SCHWERKRAFT, STRAHL_KERN_WIRKUNG, STRAHL_RAND_WIRKUNG, STRAHL_AUSGLEICH } from "./strahl-werte.js";
+  STRAHL_SCHWERKRAFT, STRAHL_KERN_WIRKUNG, STRAHL_RAND_WIRKUNG, STRAHL_AUSGLEICH, tornadoNeigung } from "./strahl-werte.js";
 
 const WASSER_VERBRAUCH = 0.12;   // Tank je Sekunde voller Strahl
 const GLUT_VERBRAUCH = WASSER_VERBRAUCH;   // Alex 22.12.: „Die Basiswerte sollten doch gleich sein“ (vorher 0,15)
@@ -28,9 +28,11 @@ const VORRAT_PASSIV = 0.03;      // je Sekunde, pro Drache
 // Partikelzahl (der Wasserstrahl wird in einer späteren Etappe umgebaut
 // und bekommt dann andere Partikelzahlen).
 const WIRKUNG_PRO_SEK = 1.0;
-const WASSER_TROPFEN_RATE = 220;   // Tropfen/s bei vollem Tank (in Büscheln, fächert nach dem Aufreißen auf)
+const STRAHL_TEILCHEN_RATE = 220;  // wirksame Teilchen/s, Wasser wie Feuer (in Büscheln)
 const WASSER_LEER_RATE = 9;        // Tropfen/s bei leerem Tank
-const FEUER_WIRK_RATE = 450;       // wirksame Flammen/s (Streuung wie Wasser, strahl-werte.js)
+// Claude 24.12.2026: Feuer nimmt dieselben Wirkteilchen wie Wasser (setzeWirkTeilchen). Bis dahin warf es 450 einzelne statt 220 in Büscheln – gleiche
+// Wirkung je Sekunde, aber es BERÜHRTE öfter, und jede Berührung lässt den Gegner ausweichen: Feuer zielte 8 % öfter richtig und gewann 52 : 48 Luftkämpfe.
+const OHNE_BILD = !(typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node));   // Server/Messung: keine Zierteilchen
 const FEUER_ZIER_RATE = 400;       // Zierflammen/s im breiten Kegel (ohne Wirkung) – zusammen wie früher 850
 const WASSER_GRAVITATION = STRAHL_SCHWERKRAFT.wasser;   // Claude 10.12.: 20 → gemeinsamer Wert (strahl-werte.js)
 const WIND = { x: 1.4, z: 0.5 }; // leichter Wind für Dampf/Gischt
@@ -44,11 +46,14 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   // Etappe 4: Vorrat (Tank/Glut 0..1) JE DRACHE (je ID). Die KI und der
   // Spieler benutzen denselben Vorrat und dieselben Regeln. ID 0 ist der
   // Rückfall für Quellen ohne ID (Vorschau-Objekte usw.).
-  const vorraete = new Map();   // id -> {tank, glut}
+  // Claude 24.12. (Alex: „Wieso hat ein feuerdrachen überhaupt ein Wassertank?“): EIN Vorrat je Drache. `tank` und `glut` sind nur noch
+  // zwei Namen für denselben Wert – die Verwechslung (Feuer sah in der Flucht nach dem Wassertank) ist damit unmöglich.
+  class Vorrat { menge = 1; get tank() { return this.menge; } set tank(v) { this.menge = v; } get glut() { return this.menge; } set glut(v) { this.menge = v; } }
+  const vorraete = new Map();   // id -> Vorrat
   function vorratHole(id) {
     const key = id === undefined || id === null ? 0 : id;
     let v = vorraete.get(key);
-    if (!v) { v = { tank: 1, glut: 1 }; vorraete.set(key, v); }
+    if (!v) { v = new Vorrat(); vorraete.set(key, v); }
     return v;
   }
   let zeit = 0;
@@ -139,6 +144,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
 
   // ---------------------------------------------------------- Spritzer/Nebel
   function spritzer(x, y, z, vx, vy, vz, imWasser) {
+    if (OHNE_BILD) return;
     // Spritzer + Nebel als Gischt-Partikel (kollidieren nicht -> keine
     // Kettenreaktion mit weiteren Spritzern)
     const n = 2 + (Math.random() * 3 | 0);
@@ -169,6 +175,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   // begrenzt, damit der laufende Strahl den Gischt-Pool nicht flutet.
   let letzterGrossSpritzer = -10;
   function grosserSpritzer(x, y, z, imWasser) {
+    if (OHNE_BILD) return;
     if (zeit - letzterGrossSpritzer < 0.22) return;
     letzterGrossSpritzer = zeit;
     // Kranz aus Tropfen
@@ -199,6 +206,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   }
 
   function dampfWolke(x, y, z, staerke) {
+    if (OHNE_BILD) return;
     const n = Math.round(3 + staerke * 4);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 0.7;
@@ -257,7 +265,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Etappe 5b: Tornados (Zylinder: Bodenradius × Höhe)
     if (tornadoTrefferCb) {
       for (const t of holeTornados()) {
-        const dx = x - t.x, dz = z - t.z;
+        const f = t.nx !== undefined ? tornadoNeigung((y - t.boden) / Math.max(1, t.hoehe - t.boden)) : 0, dx = x - t.x - (t.nx || 0) * f, dz = z - t.z - (t.nz || 0) * f;      // geneigte Achse
         const r = t.radius + 2;
         if (dx * dx + dz * dz > r * r) continue;
         if (y > t.hoehe) continue;
@@ -323,7 +331,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       // Etappe 4: Treffer auf ein Haus zählt fürs Hausfeuer (brennen.js)
       if (ziel.typ === "haus" && hausTrefferCb) {
         hausTrefferCb("wasser", "haus", ziel.id, wm, [x, y, z]);
-      }
+      } else if (ziel.typ === "boden" && hausTrefferCb) hausTrefferCb("wasser", "boden", null, wm, [x, y, z]);      // knapp daneben wirkt wie beim Feuer (24.12.)
       melde("wasser", [x, y, z], ziel.typ, ziel.id);
     }
     return true;
@@ -371,7 +379,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       if (hausTrefferCb) hausTrefferCb("feuer", "boden", null, fm, [x, y, z]);
     }
     // kleine Glut-Funkeln beim Aufprall (kollidieren nicht -> keine Kette)
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < (OHNE_BILD ? 0 : 4); k++) {
       feuerP.spawn({
         x, y: y + 0.05, z,
         vx: (Math.random() - 0.5) * 4, vy: 1 + Math.random() * 3, vz: (Math.random() - 0.5) * 4,
@@ -387,23 +395,28 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   const ZELLE = 2.2;
   const gitter = new Map();
   const zelle3 = (x, y, z) => ((x + 8192) * 16384 + (y + 8192)) * 16384 + (z + 8192);
+  let treffSchritt = 0;
   function dampfBeiTreffen() {
+    // Claude 24.12.: abwechselnd Flammen gegen Tropfen und Tropfen gegen Flammen. Ging es immer die Flammen durch, blieb im Strahlgefecht etwas mehr Wasser übrig,
+    // und Wasser landete in 69 von 80 Runden den ersten Treffer.
+    const A = treffSchritt++ & 1 ? wasser : feuerP, B = A === wasser ? feuerP : wasser;
     gitter.clear();
-    const wn = wasser.anzahl(); let x0 = 0, x1 = 0, y0 = 0, y1 = 0, z0 = 0, z1 = 0;
-    for (let i = 0; i < wn; i++) {
-      // Claude 23.12.: Zahlen statt Textschlüssel, dazu der Kasten aller Wasserzellen – Flammen weit weg vom Wasser brauchen keine 27 Abfragen (gleiches Ergebnis; im
-      // Strahlgefecht war das der größte Posten und am Handy der Ruckler)
-      const gx = Math.floor(wasser.posX(i) / ZELLE), gy = Math.floor(wasser.posY(i) / ZELLE), gz = Math.floor(wasser.posZ(i) / ZELLE), k = zelle3(gx, gy, gz);
-      if (i === 0) { x0 = x1 = gx; y0 = y1 = gy; z0 = z1 = gz; } else { if (gx < x0) x0 = gx; if (gx > x1) x1 = gx; if (gy < y0) y0 = gy; if (gy > y1) y1 = gy; if (gz < z0) z0 = gz; if (gz > z1) z1 = gz; }
+    const bn = B.anzahl(); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let i = 0; i < bn; i++) {
+      if (!(B.menge(i) > 0)) continue;           // Zier- und Hausflammen, Funken, Tropfen aus leerem Tank: ohne Wirkung – sie dampfen nicht und schlucken nichts (23.12.)
+      // Claude 23.12.: Zahlen statt Textschlüssel, dazu der Kasten aller belegten Zellen – Teilchen weit weg vom anderen Strahl brauchen keine 27 Abfragen
+      const gx = Math.floor(B.posX(i) / ZELLE), gy = Math.floor(B.posY(i) / ZELLE), gz = Math.floor(B.posZ(i) / ZELLE), k = zelle3(gx, gy, gz);
+      if (gx < x0) x0 = gx; if (gx > x1) x1 = gx; if (gy < y0) y0 = gy; if (gy > y1) y1 = gy; if (gz < z0) z0 = gz; if (gz > z1) z1 = gz;
       let z = gitter.get(k);
       if (!z) { z = []; gitter.set(k, z); }
       z.push(i);
     }
     if (gitter.size === 0) return;
-    const verbraucht = new Set();   // Claude 12.12.: getroffene Tropfen merken und erst am Ende löschen
-    // Flammenpartikel von hinten durchlaufen (Swap-Remove bleibt sicher)
-    for (let i = feuerP.anzahl() - 1; i >= 0; i--) {
-      const x = feuerP.posX(i), y = feuerP.posY(i), z = feuerP.posZ(i);
+    const verbraucht = new Set();   // Claude 12.12.: getroffene Teilchen merken und erst am Ende löschen
+    // von hinten durchlaufen (Swap-Remove bleibt sicher)
+    for (let i = A.anzahl() - 1; i >= 0; i--) {
+      if (!(A.menge(i) > 0)) continue;
+      const x = A.posX(i), y = A.posY(i), z = A.posZ(i);
       const cx = Math.floor(x / ZELLE), cy = Math.floor(y / ZELLE), cz = Math.floor(z / ZELLE);
       if (cx < x0 - 1 || cx > x1 + 1 || cy < y0 - 1 || cy > y1 + 1 || cz < z0 - 1 || cz > z1 + 1) continue;
       let getroffen = -1;
@@ -411,21 +424,23 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
         const zelle = gitter.get(zelle3(cx + ox, cy + oy, cz + oz));
         if (!zelle) continue;
-        for (const wi of zelle) {
-          if (verbraucht.has(wi)) continue;
-          const dx = wasser.posX(wi) - x, dy = wasser.posY(wi) - y, dz = wasser.posZ(wi) - z;
-          if (dx * dx + dy * dy + dz * dz < ZELLE * ZELLE) { getroffen = wi; break suche; }
+        for (const bi of zelle) {
+          if (verbraucht.has(bi)) continue;
+          const dx = B.posX(bi) - x, dy = B.posY(bi) - y, dz = B.posZ(bi) - z;
+          if (dx * dx + dy * dy + dz * dz < ZELLE * ZELLE) { getroffen = bi; break suche; }
         }
       }
       if (getroffen >= 0) {
         dampfWolke(x, y, z, 1.2);
         if (strahlDampfCb) strahlDampfCb(x, y, z);
-        feuerP.loesche(i);
-        verbraucht.add(getroffen);
+        // Claude 23.12.: Es hebt sich gleich viel WIRKUNG auf, nicht Teilchen gegen Teilchen (Kern- und Randteilchen wirken verschieden stark)
+        const am = A.menge(i), bm = B.menge(getroffen);
+        if (bm - am > bm * 0.02) B.setzeMenge(getroffen, bm - am); else verbraucht.add(getroffen);
+        if (am - bm > am * 0.02) A.setzeMenge(i, am - bm); else A.loesche(i);
       }
     }
     // von hinten nach vorn löschen: so bleiben die noch offenen Nummern gültig
-    for (const wi of [...verbraucht].sort((a, b) => b - a)) wasser.loesche(wi);
+    for (const bi of [...verbraucht].sort((a, b) => b - a)) B.loesche(bi);
   }
 
   // ---------------------------------------------------------- Emission
@@ -440,49 +455,47 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     _hoch.crossVectors(_seite, dir).normalize();
   }
 
+  const WIRK_FARBE = { wasser: { groesse: 0.55, grow: 1.5, r: 0.22, g: 0.56, b: 1.0, r1: 0.55, g1: 0.82, b1: 1.0, deckkraft: 0.85, fadeStart: 0.75 },
+    feuer: { groesse: 0.9, grow: 2.8, r: 1.0, g: 0.92, b: 0.62, r1: 0.62, g1: 0.1, b1: 0.02, deckkraft: 0.34, fadeStart: 0.3 } };
+  /** Die wirksamen Teilchen eines Strahls – EINE Funktion für beide Seiten: gleiche Zahl, Büschel, Streuung, Tempo und Reichweite.
+   *  Sie kommen in kleinen Büscheln; die meisten bleiben nah am Kern, ein Teil fächert auf. Wirkmenge je Teilchen = Anteil der festen Sekunden-Wirkung
+   *  (Kern mehr, Rand weniger; mittlere Summe = WIRKUNG_PRO_SEK). Farbe und Größe zählen nur, wenn strahlbild.js nicht zeichnet. */
+  function setzeWirkTeilchen(pool, art, q, dir, speed, vel, leer, unsichtbar) {
+    const F = WIRK_FARBE[art], menge = WIRKUNG_PRO_SEK / STRAHL_TEILCHEN_RATE * STRAHL_AUSGLEICH;
+    akk[art + "Wirk"] = (akk[art + "Wirk"] || 0) + (leer ? WASSER_LEER_RATE : STRAHL_TEILCHEN_RATE) * dtAkt;
+    while (akk[art + "Wirk"] >= 1) {
+      const zahl = Math.min(Math.floor(akk[art + "Wirk"]), 1 + Math.floor(Math.random() * 3));
+      akk[art + "Wirk"] -= zahl;
+      const a = Math.random() * Math.PI * 2, { kern, winkel: r } = strahlStreuung();
+      const spB = speed * (kern ? 0.93 + Math.random() * 0.14 : 0.8 + Math.random() * 0.3);
+      for (let b = 0; b < zahl; b++) {
+        const sp = spB * (0.98 + Math.random() * 0.04), rr = r + (Math.random() - 0.5) * 0.008, aa = a + (Math.random() - 0.5) * 0.3;
+        const cw = Math.cos(aa) * rr * sp, sw = Math.sin(aa) * rr * sp, gross = Math.random();
+        pool.spawn({
+          x: q.pos.x + (Math.random() - 0.5) * 0.2, y: q.pos.y + (Math.random() - 0.5) * 0.2, z: q.pos.z,
+          vx: dir.x * sp + _seite.x * cw + _hoch.x * sw + (vel ? vel.x : 0),
+          vy: dir.y * sp + _seite.y * cw + _hoch.y * sw + (vel ? vel.y : 0),
+          vz: dir.z * sp + _seite.z * cw + _hoch.z * sw + (vel ? vel.z : 0),
+          groesse: F.groesse + gross * gross * 0.9, grow: F.grow,
+          leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
+          r: F.r, g: F.g, b: F.b, r1: F.r1, g1: F.g1, b1: F.b1, deckkraft: unsichtbar ? 0 : F.deckkraft, fadeStart: F.fadeStart,
+          menge: leer ? 0 : menge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),      // leerer Tank tröpfelt nur zur Schau
+        });
+      }
+    }
+  }
+
   function emitWasser(q) {
-    const unsichtbar = !!partikel.strahlBild;   // gezeichnet wird in strahlbild.js; hier nur noch die Wirkung (Claude 23.12.)
+    const unsichtbar = OHNE_BILD || !!partikel.strahlBild;   // gezeichnet wird in strahlbild.js; hier nur noch die Wirkung (Claude 23.12.)
     const v = vorratHole(q.id);
     const leer = v.tank <= 0.001;
     const speed = strahlTempo(q.tempo) * (leer ? 0.45 : 1);   // gleich wie Feuer (strahl-werte.js)
     const dir = q.richtung;
     const vel = q.vel || null;   // Strahl erbt die Drachengeschwindigkeit
     basen(dir);
-    // Tropfen (größere, gut sichtbare Klumpen); leerer Tank: nur ein paar
-    akk.wasser += (leer ? WASSER_LEER_RATE : WASSER_TROPFEN_RATE) * dtAkt;
-    // Wirkmenge pro Tropfen = Anteil der festen Sekunden-Wirkung
-    // (Kern mehr, Rand weniger; mittlere Summe = WIRKUNG_PRO_SEK)
-    const tropfenMenge = WIRKUNG_PRO_SEK / WASSER_TROPFEN_RATE * STRAHL_AUSGLEICH;
-    // Zerfall: Tropfen kommen in kleinen Büscheln; die meisten bleiben nah am Kern, ein Teil fächert weit auf
-    // (realer Strahl reißt nach dem geschlossenen Anfangsstück auf und kommt als breiter Schauer an).
-    while (akk.wasser >= 1) {
-      const büschel = Math.min(Math.floor(akk.wasser), 1 + Math.floor(Math.random() * 3));
-      akk.wasser -= büschel;
-      const a = Math.random() * Math.PI * 2;
-      const { kern, winkel: r } = strahlStreuung();   // gleiche Streuung wie Feuer
-      const spB = speed * (kern ? 0.93 + Math.random() * 0.14 : 0.8 + Math.random() * 0.3);
-      for (let b = 0; b < büschel; b++) {
-        const sp = spB * (0.98 + Math.random() * 0.04);
-        const rr = r + (Math.random() - 0.5) * 0.008, aa = a + (Math.random() - 0.5) * 0.3;
-        const cw = Math.cos(aa) * rr * sp, sw = Math.sin(aa) * rr * sp;
-        const gross = Math.random();
-        wasser.spawn({
-          x: q.pos.x + (Math.random() - 0.5) * 0.2, y: q.pos.y + (Math.random() - 0.5) * 0.2, z: q.pos.z,
-          vx: dir.x * sp + _seite.x * cw + _hoch.x * sw + (vel ? vel.x : 0),
-          vy: dir.y * sp + _seite.y * cw + _hoch.y * sw + (vel ? vel.y : 0),
-          vz: dir.z * sp + _seite.z * cw + _hoch.z * sw + (vel ? vel.z : 0),
-          // Claude 12.12.: Tropfen größer, wachsen im Flug und bleiben blau – aus der Verfolgersicht war der Strahl
-          // (blass, hinter dem Kopf, in Blickrichtung verkürzt) kaum zu sehen; nur Optik, die Wirkung bleibt gleich
-          groesse: 0.55 + gross * gross * 1.1, grow: 1.5,
-          leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
-          r: 0.22, g: 0.56, b: 1.0, r1: 0.55, g1: 0.82, b1: 1.0,
-          deckkraft: unsichtbar ? 0 : 0.85 + gross * 0.15, fadeStart: 0.75,
-          // Claude 12.12.: leerer Tank tröpfelt nur noch zur Schau (vorher ~4 % Restwirkung; Feuer ohne Glut hat keine)
-          menge: leer ? 0 : tropfenMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
-        });
-      }
-    }
-    if (!leer) {
+    // Tropfen (größere, gut sichtbare Klumpen); leerer Tank: nur ein paar, zur Schau (ohne Wirkung)
+    setzeWirkTeilchen(wasser, "wasser", q, dir, speed, vel, leer, unsichtbar);
+    if (!leer && !unsichtbar) {
       // feiner Sprühnebel am Maul
       akk.nebel += 120 * dtAkt;
       while (akk.nebel >= 1) {
@@ -526,7 +539,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   }
 
   function emitFeuer(q) {
-    const unsichtbar = !!partikel.strahlBild;
+    const unsichtbar = OHNE_BILD || !!partikel.strahlBild;
     const dir = q.richtung;
     const vel = q.vel || null;
     // Reichweite ~30–42 m; hoher Rate + kurze Lebenszeit = dichter Kegel
@@ -534,26 +547,8 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     basen(dir);
     // Claude 10.12. (Alex: „exakt gleich breit“): WIRKSAM sind nur Flammen mit Wasser-gleicher Streuung/Tempo/
     // Lebenszeit; der breite Flammenkegel drumherum ist reine Zier (keine Wirkung, keine Kollision).
-    akk.feuerWirk = (akk.feuerWirk || 0) + FEUER_WIRK_RATE * dtAkt;
-    const wirkMenge = WIRKUNG_PRO_SEK / FEUER_WIRK_RATE * STRAHL_AUSGLEICH;
-    while (akk.feuerWirk >= 1) {
-      akk.feuerWirk -= 1;
-      const a = Math.random() * Math.PI * 2;
-      const { kern, winkel } = strahlStreuung();
-      const sp = speed * (kern ? 0.93 + Math.random() * 0.14 : 0.8 + Math.random() * 0.3);
-      const cw = Math.cos(winkel) * sp, sw = Math.sin(winkel) * sp;
-      feuerP.spawn({
-        x: q.pos.x, y: q.pos.y, z: q.pos.z,
-        vx: dir.x * cw + _seite.x * Math.cos(a) * sw + _hoch.x * Math.sin(a) * sw + (vel ? vel.x : 0),
-        vy: dir.y * cw + _seite.y * Math.cos(a) * sw + _hoch.y * Math.sin(a) * sw + (vel ? vel.y : 0),
-        vz: dir.z * cw + _seite.z * Math.cos(a) * sw + _hoch.z * Math.sin(a) * sw + (vel ? vel.z : 0),
-        groesse: 0.9 + Math.random() * 0.6, grow: 2.8,
-        leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
-        r: 1.0, g: 0.92, b: 0.62, r1: 0.62, g1: 0.1, b1: 0.02,
-        deckkraft: unsichtbar ? 0 : 0.34, fadeStart: 0.3,
-        menge: wirkMenge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),
-      });
-    }
+    setzeWirkTeilchen(feuerP, "feuer", q, dir, speed, vel, false, unsichtbar);
+    if (unsichtbar) return;
     akk.feuer += FEUER_ZIER_RATE * dtAkt;
     akk.rauch += 110 * dtAkt;
     // Wirkmenge pro Flammenpartikel (Kern mehr, Rand weniger)
@@ -756,8 +751,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Vorräte füllen sich von selbst LANGSAM (für alle Drachen gleich,
     // Etappe 4 – das schnelle Fülen liegt in quellen.js)
     for (const v of vorraete.values()) {
-      v.tank = Math.min(1, v.tank + VORRAT_PASSIV * dt);
-      v.glut = Math.min(1, v.glut + VORRAT_PASSIV * dt);
+      v.menge = Math.min(1, v.menge + VORRAT_PASSIV * dt);
     }
 
     // Quellen (Spieler + Vorschau-Feuerdrache + KI)
@@ -768,10 +762,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
         if (!q.unbegrenzt) v.tank = Math.max(0, v.tank - WASSER_VERBRAUCH * dt);
         emitWasser(q);
       } else {
-        if (q.unbegrenzt || v.glut > 0) {
-          if (!q.unbegrenzt) v.glut = Math.max(0, v.glut - GLUT_VERBRAUCH * dt);
-          emitFeuer(q);
-        }
+        // Claude 24.12.: erst abziehen, dann dieselbe Leer-Schwelle wie beim Wasser. Vorher reichte die Selbstfüllung jedes Schritts, und Feuer spuckte leer unbegrenzt mit voller Wirkung weiter
+        if (!q.unbegrenzt) v.glut = Math.max(0, v.glut - GLUT_VERBRAUCH * dt);
+        if (q.unbegrenzt || v.glut > 0.001) emitFeuer(q);
       }
     }
 
@@ -783,7 +776,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // gespiegelte Flugbahn (Alex 10.12.): Wasser sinkt, Feuer steigt gleich stark; gleiches Bremsen
     kugelnJetzt = holeDrachen();
     wasser.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.wasser, luft: STRAHL_LUFT, kollidiere: wasserKollidiere });
-    feuerP.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.feuer, luft: STRAHL_LUFT, wackel: 5, kollidiere: feuerKollidiere });
+    feuerP.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.feuer, luft: STRAHL_LUFT, kollidiere: feuerKollidiere });
     kugelnJetzt = null;
     partikel.dampf.aktualisiere({
       dt, gravitaet: 0, aufwind: 1.1, luft: 0.5, wackel: 0.5,
@@ -826,8 +819,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Quellen (quellen.js) füllen ab: Füllrate anwenden
     fuelleVorrat: (id, dtank, dglut) => {
       const v = vorratHole(id);
-      v.tank = THREE.MathUtils.clamp(v.tank + dtank, 0, 1);
-      v.glut = THREE.MathUtils.clamp(v.glut + dglut, 0, 1);
+      v.menge = THREE.MathUtils.clamp(v.menge + dtank + dglut, 0, 1);
     },
     setzeHausTreffer: (cb) => { hausTrefferCb = cb; },
     // Etappe 5b: Tornado-Treffer-Weitergabe – Strahlen meldet every

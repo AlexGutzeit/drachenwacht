@@ -23,9 +23,9 @@ lässt herein. `beitreten{code}` entfällt.
 | `entfernen` | `spieler` (Id eines **Spielers**) | nur Raummaster; entfernt den Mitspieler aus dem Raum (er erfährt „entfernt“) |
 | `team` | `team`: `wasser`\|`feuer` | Teamwahl vor dem Start (neu Beitretenende: kleineres Team) |
 | `einstellungen` | optional: `modus` (stadt\|tdm\|ei), `dauerMin` (5/10/15/20/30; tdm fest 10), `ziel` (TDM-Abschüsse), `stadtZaehlt` (wird ignoriert – Stadtbonus seit 10.12. abgeschafft), `eiZiel` (1–9), `schwierigkeit` (leicht\|normal\|schwer), `bots` (`{art: keine\|gleich\|gleichPlus, plus: 0–3}`), `botErsatz` (bool, Standard an: Bot übernimmt nach Verbindungsabbruch) | nur Raummaster |
-| `raumname` | `name` (1–24 Zeichen, ohne Steuerzeichen) | nur Raummaster; neuer Raumname (Standard „Raum von <Name>“) – an alle im Raum und in die Raumliste |
+| `raumname` | `name` (1–28 Zeichen, ohne Steuerzeichen und `< > & " ' \``) | nur Raummaster; neuer Raumname (Standard „Raum von <Name>“) – an alle im Raum und in die Raumliste |
 | `start` | – | nur Raummaster; startet den Raum-Worker |
-| `lage` | `pos:[x,y,z]`, `yaw`, `pitch`, `roll`, `tempo`, `spuckt` (bool), optional `vn`/`vk` (Zielkreis-Katapult: −1..1) | eigene Drachen-Lage, ~20×/s; ungültige Werte werden still verworfen |
+| `lage` | `pos:[x,y,z]`, `yaw`, `pitch`, `roll`, `tempo`, `spucken` (bool), optional `vn`/`vk` (Zielkreis-Katapult: −1..1) | eigene Drachen-Lage, ~20×/s; ungültige Werte werden still verworfen |
 | `abheben` | – | aus dem Nest abheben (Nest-Phase) |
 | `wieder` | `schluessel` (aus `los`) | Etappe 6c: Wiederverbinden während der Runde; Server antwortet mit `los` (+ `wieder:true`) und `chat{verlauf}` |
 | `chat` | `text` (1–200 Zeichen) | Etappe 6c: Chat-Nachricht (Flutbremse 1/s, Server kürzt Steuerzeichen weg) |
@@ -44,7 +44,7 @@ und `testFeuere{x,z}` lösen im Raum Tornado/Feuerball aus (pi-tests/51).
 | t | Felder | Bedeutung |
 |---|---|---|
 | `raeume` | `liste:[{id, name, master, spieler, modus, max}]` | Raumliste – nur Räume, die auf Mitspieler warten (zustand `wartet`, nicht voll, mindestens ein Spieler; ein leerer Raum verschwindet sofort aus der Liste und schließt nach `DW_LEERZEIT`). Wer einen Raum verlässt oder entfernt wird, bekommt sie sofort. Geht an alle, die in keinem Raum sind, bei jeder Änderung (und auf `liste{}`) |
-| `anfrage` | `raum`, `raumName`, `name` (Raummaster), optional `zustand`: `abgelehnt`\|`aufgeloest` | ohne `zustand`: Anfrage angenommen wartet auf Antwort („Warte auf …“); mit `zustand`: Outcome für den Anfragenden |
+| `anfrage` | `raum`, `raumName`, `name` (Anfragender), `master` (Raummaster), optional `zustand`: `abgelehnt`\|`aufgeloest`\|`gestartet` | ohne `zustand`: Anfrage angenommen wartet auf Antwort („Warte auf …“); mit `zustand`: Outcome für den Anfragenden |
 | `raum` | `id`, `name`, `du`, `leiter`, `spieler:[{id,name,team,z}]`, `einstellungen`, `zustand`, optional `anfragen:[{id,name}]` (nur Raummaster), optional `wertung` (Ende-Details der letzten Runde, Etappe 6c) | Raumübersicht (bei Beitritt/Änderung). `z` = Status je Spieler: `raum` im Raum \| `wertung` = „📊 schaut die Wertung an“ |
 | `entfernt` | – | Raummaster hat dich aus dem Raum entfernt |
 | `raumSchluessel` | `schluessel` | geheimer Raum-Schlüssel für `zurueckInRaum` (beim Beitritt, nach jeder Rückkehr und nach dem Rundenende neu) |
@@ -84,6 +84,16 @@ erfahren `anfrage{…, zustand:"aufgeloest"}`.
   `rw`/`rf` Restzeit eines laufenden Tornado-Rufs, `sw`/`sf` so lange ist kein neuer Ruf möglich (s)
 - Client → Server `tornadoRuf` (ohne Felder): ruft das eigene Team zum Tornado; der Server prüft (Runde läuft,
   Drache lebt, kein eigener Tornado aktiv/abklingend, 40 s Abstand je Team) und meldet das Ergebnis über `tl`
+- `griff` (Greifen, seit 24.12.2026): `{g: [[Angreifer, Opfer, Gegenwehr 0..1], …], t: [[Opfer, vx, vy, vz, Rest s], …] (taumelt nach dem Loslassen),
+  p: [[Drache, Restpause s], …]}`. Der Server entscheidet; der Client hängt das Opfer nur an die richtige Stelle
+- Server → Client `ereignis{e:{typ:"meldung", text}}`: Abschussmeldung für alle („X hat Y gelöscht.“). `los` trägt `namen:[[dracheId, name]]`; `entfernt` kann `grund:"fehler"` haben (Runde wegen Serverfehler abgebrochen).
+- Client → Server `greif` (ohne Felder): die Greiftaste – packt zu oder lässt los, je nach Lage. Höchstens 25/s,
+  mehr wird still verworfen. Während ein Drache gepackt ist oder taumelt, zählen seine eigenen Lagemeldungen nicht
+- Client → Server `ringen{s}`: ein Druck beim Kräftemessen im Griff: `-1`/`1` = Rolle links/rechts, nur der Wechsel zählt – der Gepackte
+  befreit sich damit, der Packende hält damit fest. Auf Dauer 20/s (kurze Schwälle bis 5), wirksam alle 0,09 s. `lage` trägt dazu `au` (Ausdauer 0..1)
+- Client → Server `spass{wer: "schaf"|"mensch", i, an, v?}`: Schaf oder Bewohner hochgenommen/losgelassen (nur Bild, keine Spielwirkung);
+  wird geprüft und als `ereignis{typ:"spass", d, wer, i, an, v}` an alle im Raum weitergereicht (je Richtung höchstens 5/s)
+- Ereignisse `griff{a, o}`, `griffEnde{a, o, wie: los|gerissen|schmerz|aufschlag|tot}`, `griffAufschlag{a, o, beide, pos, tempo (= Härte m/s), wo: fels|bau|see|lava, fremd, schaden}`, `griffGefangen{a, o}`
 - `rundenende.details.verlauf` (nur Stadtmodus): `{schritt: 5, werte: [100, …]}` – Stadt in % alle 5 s (Kurve am Ende)
 
 

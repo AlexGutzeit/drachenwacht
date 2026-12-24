@@ -157,6 +157,8 @@ export function erzeugeBraende({ szene, stadt, hohen }) {
     for (const l of lagen) { l.geo.instanceCount = l.n; l.m.visible = l.n > 0; for (const p of Object.values(l.puffer)) { p.clearUpdateRanges(); p.addUpdateRange(0, l.n * p.itemSize); p.needsUpdate = l.n > 0; } }
   }
   return {
+    /** Neue Runde in derselben Welt: Flammen und Rauch der alten verschwinden sofort (standen sonst bis 10 s über heilen Häusern) */
+    neueRunde() { kern.clear(); },
     aktualisiere,
     /** Anteil der Teilchen je Grafikstufe (1 = voll) */
     setzeAnteil: (a) => { anteil = a; },

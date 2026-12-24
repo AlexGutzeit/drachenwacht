@@ -13,7 +13,7 @@ let zz = 990017; const zufall = () => { zz = (Math.imul(zz, 1664525) + 101390422
 const zw = (a, b) => a + (b - a) * zufall();
 const RAUSCH = `float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); } float r2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }`;
 
-export function erzeugeFlugspuren({ szene, hohen, hoehe }) {
+export function erzeugeFlugspuren({ szene, hohen, hoehe, vorrat }) {
   const U = { uZeit: { value: 0 }, uSonne: LICHT.uSonne, uGlanz: LICHT.uGlanz, uLicht: { value: new THREE.Vector3(1, 1, 1) } };
   const ab = beiTageszeit((t) => { const c = new THREE.Color(t.sonnenFarbe).convertLinearToSRGB(); U.uLicht.value.set(0.55 + 0.45 * c.r, 0.55 + 0.45 * c.g, 0.55 + 0.45 * c.b).multiplyScalar(0.12 + 0.88 * (t.helle ?? 1)); });
   const gruppe = new THREE.Group(); gruppe.name = "Flugspuren"; szene.add(gruppe);
@@ -45,7 +45,7 @@ export function erzeugeFlugspuren({ szene, hohen, hoehe }) {
       gl_Position = vL < 1.0 && vL >= 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `void main() { float r = length(vUv); float n = r2(vUv * 2.2 + vB.z * 9.0) * 0.6 + r2(vUv * 5.0 + vB.z * 4.0) * 0.4; float a = smoothstep(0.0, 0.7, (1.0 - r) * 1.1 + (n - 0.5) * 1.3 - 0.1) * smoothstep(0.0, 0.1, vL) * (1.0 - vL) * (vB.y > 0.5 && vB.y < 1.5 ? 0.55 : 0.30); if (a < 0.01) discard;
       vec3 c = vB.y > 1.5 ? vec3(0.22, 0.20, 0.19) : vB.y > 0.5 ? vec3(0.92, 0.95, 1.0) : vec3(0.66, 0.57, 0.42); gl_FragColor = vec4(c * uLicht * (0.75 + 0.3 * n) * a, a); }`, 12);
   // ---- Luftfäden: Streifen von iA.xyz nach iB.xyz, iB.w = Stärke
-  const faeden = lage(260, `void main() { float t = uZeit - iA.w; vL = t / 0.75; vB = iB; vec4 a = viewMatrix * vec4(iA.xyz, 1.0), b = viewMatrix * vec4(iB.xyz, 1.0); vec2 l = normalize(b.xy - a.xy + vec2(1e-4, 0.0)); vec4 mv = mix(a, b, position.y + 0.5); mv.xy += vec2(-l.y, l.x) * position.x * max(0.05 + 0.30 * vL, -mv.z * 0.0016); vUv = vec2(position.x * 2.0, position.y); vW = iA.xyz;
+  const faeden = lage(900, `void main() { float t = uZeit - iA.w; vL = t / 0.75; vB = iB; vec4 a = viewMatrix * vec4(iA.xyz, 1.0), b = viewMatrix * vec4(iB.xyz, 1.0); vec2 l = normalize(b.xy - a.xy + vec2(1e-4, 0.0)); vec4 mv = mix(a, b, position.y + 0.5); mv.xy += vec2(-l.y, l.x) * position.x * max(0.05 + 0.30 * vL, -mv.z * 0.0016); vUv = vec2(position.x * 2.0, position.y); vW = iA.xyz;
       gl_Position = vL < 1.0 && vL >= 0.0 && iB.w > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `void main() { float a = (1.0 - vUv.x * vUv.x) * (1.0 - vL) * (1.0 - vL) * vB.w * 0.42; if (a < 0.01) discard; gl_FragColor = vec4(uLicht * a, a * 0.8); }`, 14);
   const lagen = [[wellen, 6], [schaum, 8], [tropfen, 1.7], [staub, 2.7], [faeden, 0.8]];
 
@@ -92,7 +92,7 @@ export function erzeugeFlugspuren({ szene, hohen, hoehe }) {
         else { const art = boden > 150 ? 1 : 0; for (let k = 0; k < 3 * anteil * (art ? 1.5 : 1) * s + zufall(); k++) staub.neu(p.x + zw(-4, 4), boden + 0.2, p.z + zw(-4, 4), zw(1.2, 2.6), art, zufall() * 6.283, zw(0.2, 0.9)); }
       }
       // Strahl trifft den See
-      if (d.letzteEingabe && d.letzteEingabe.spucken && d.modell.maulAnker && zufall() < dt * 26) {
+      if (d.letzteEingabe && d.letzteEingabe.spucken && (!vorrat || ((v) => (d.art === "wasser" ? v.tank : v.glut) > 0.01)(vorrat(d.id))) && d.modell.maulAnker && zufall() < dt * 26) {
         d.modell.maulAnker.getWorldPosition(_q); d.modell.maulAnker.getWorldDirection(_v); if (_v.y < -0.05) { const t = -_q.y / _v.y, x = _q.x + _v.x * t + zw(-1.2, 1.2), z = _q.z + _v.z * t + zw(-1.2, 1.2); if (t < 48 && wasserBei(x, z)) { wellen.neu(x, 0, z, zw(0.6, 1), zw(1.6, 2.6), zw(1.2, 2.2), zufall()); if (d.art === "wasser") spritze(x, z, 0, 0, 5, 0.8); } }
       }
     }

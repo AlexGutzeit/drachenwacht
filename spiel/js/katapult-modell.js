@@ -35,9 +35,9 @@ export function baueKatapult() {
   }
   const achse = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 3.9, 8).rotateZ(Math.PI / 2), EISEN);
   achse.position.set(0, 5.2, 0); gruppe.add(achse);
-  // vorderer Anschlagbalken (hier schlägt der Arm an)
-  const anschlag = balken(3.6, 0.5, 0.5); anschlag.rotation.y = Math.PI / 2; anschlag.position.set(0, 5.6, 2.1); gruppe.add(anschlag);
-  for (const x of [-1.6, 1.6]) { const p = balken(4.4, 0.4, 0.4); p.rotation.x = Math.PI / 2; p.position.set(x, 3.4, 2.1); gruppe.add(p); }
+  // vorderer Querbalken – vor dem Schwenkbereich des Gegengewichts (Radius 3,4 m; stand bis 24.12. mitten im Stein)
+  const anschlag = balken(3.6, 0.5, 0.5); anschlag.rotation.y = Math.PI / 2; anschlag.position.set(0, 5.6, 3.65); gruppe.add(anschlag);
+  for (const x of [-1.6, 1.6]) { const p = balken(4.4, 0.4, 0.4); p.rotation.x = Math.PI / 2; p.position.set(x, 3.4, 3.65); gruppe.add(p); }
 
   // ---- Wurfarm (dreht um die Achse), Schale am langen Ende, Gegengewicht am kurzen
   const arm = new THREE.Group(); arm.position.set(0, 5.2, 0); gruppe.add(arm);
@@ -518,7 +518,7 @@ void main() {
   float n = pRausch(vec2(w * 3.0 + uZufall * 9.0, r * 0.22 - uAlter * 1.3)) * 0.6 + pRausch(vec2(w * 9.0, r * 0.6 + uZufall * 3.0)) * 0.4;
   float R = 2.0 + 19.0 * (1.0 - exp(-2.4 * uAlter)) * (0.8 + 0.4 * n);
   float dicke = 1.6 + 4.5 * uAlter;
-  float ring = exp(-pow((r - R) / dicke, 2.0));
+  float ringW = (r - R) / dicke, ring = exp(-ringW * ringW);      // pow() mit negativer Basis ist in GLSL nicht festgelegt
   float mitte = (1.0 - smoothstep(0.0, R, r)) * 0.45;                      // dünner Schleier über der Einschlagstelle
   float a = (ring + mitte) * (0.35 + 0.75 * n) * (1.0 - smoothstep(0.35, 1.5, uAlter)) * smoothstep(0.0, 0.06, uAlter) * 0.6;
   vec3 farbe = mix(vec3(0.2, 0.18, 0.17), vec3(0.4, 0.35, 0.29), n);

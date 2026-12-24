@@ -28,6 +28,7 @@ function baue({ szene, stadt, hohen, frei }) {
   const { haeuser, markt, zierde } = stadt, brunnen = stadt.brunnen.position;
   const wohn = haeuser.filter(h => h.brennbar);
   const boden = (x, z) => Math.max(hohen.hill(x, z), 0) + 0.2;
+  const tritt = (x, z) => Math.max(hohen.hill(x, z), 0) + (stadt.aufWeg && stadt.aufWeg(x, z) ? 0.21 : 0.03);      // Füße: das Pflaster liegt 0,2 m über dem Gelände, der Rasen nicht (24.12.)
   const U = { uZeit: { value: 0 }, uNacht: { value: 0 }, uHell: { value: new THREE.Vector3(1, 1, 1) }, uDunkel: { value: new THREE.Vector3(0.6, 0.65, 0.75) }, uSonne: LICHT.uSonne, uSpHorizont: LICHT.uSpHorizont, uSpZenit: LICHT.uSpZenit, uGlanz: LICHT.uGlanz };
   const ab = beiTageszeit((t) => { const h = new THREE.Color(t.sonnenFarbe).convertLinearToSRGB(), d = new THREE.Color(t.himmelLicht).convertLinearToSRGB(), k = t.helle ?? 1; U.uHell.value.set(h.r, h.g, h.b).multiplyScalar(k); U.uDunkel.value.set(d.r, d.g, d.b).multiplyScalar(k); regen = t.regen || 0; const n = t.lampen ?? 0; U.uNacht.value = n; FENSTERLICHT.value = n; });
   let zeit = 0, anteil = 1;
@@ -152,8 +153,12 @@ function baue({ szene, stadt, hohen, frei }) {
     const P = [], ra = nahRing(r0), rb = nahRing(r1); P.push([ra, a0]);
     const bogen = (r, von, bis) => { let d = ((bis - von + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; const n = Math.max(1, Math.ceil(Math.abs(d) * r / 7)); for (let i = 1; i <= n; i++) P.push([r, von + d * i / n]); };
     if (ra !== rb) { const mitte = a0 + (((a1 - a0 + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * 0.5, g = Math.round(mitte / VIERTEL) * VIERTEL; bogen(ra, a0, g); P.push([rb, g]); bogen(rb, g, a1); } else bogen(ra, a0, a1);
-    P.push([r1, a1]); return P.map(([r, a]) => polar(r, a));
+    P.push([r1, a1]); return P.map(([r, a]) => umgehe(polar(r, a)));
   }
+  // Was im Weg steht: Häuser und Marktstände [x, z, Halbmesser]
+  const HINDERNIS = [...wohn.map(h => [h.position.x, h.position.z, h.halbmesser * 0.92 + 0.7]), ...((stadt.zierde && stadt.zierde.staende) || []).map(([x, z]) => [x, z, 2.5])];
+  /** Claude 24.12.: Wegpunkte aus Häusern und Ständen herausrücken. Der innere Ring führt mitten durch die Kirche – dort liefen nach 10 Minuten 19 Leute auf der Stelle */
+  function umgehe([x, z]) { for (const [hx, hz, R] of HINDERNIS) { const dx = x - hx, dz = z - hz, d = Math.hypot(dx, dz); if (d < R + 1.2) { const s = (R + 1.4) / (d || 1); x = hx + (d ? dx * s : R + 1.4); z = hz + dz * s; } } return [x, z]; }
   const ort = (x, z) => [Math.hypot(x - markt.x, z - markt.z), Math.atan2(z - markt.z, x - markt.x)];
   const personen = Array.from({ length: MENSCHEN }, (_, i) => {
     const r = RINGE[Math.floor(zufall() * 3)], a = zufall() * 6.28, [x, z] = polar(r + zw(-2, 2), a), mann = /bauer|knecht|wache/.test(bewohner.wer[i].art);
@@ -167,12 +172,56 @@ function baue({ szene, stadt, hohen, frei }) {
   /** Person zeichnen: Bewegung aus Tempo und Tätigkeit (oder vorgegeben), Gegenstand in der Hand */
   function zeichne(p, i, fest, dt) {
     _m.compose(_p.set(p.x, p.y + p.hoch, p.z), _q.setFromAxisAngle(OBEN, p.yaw), _s.setScalar(p.gr));
-    const clip = fest || (p.wurf > 0 ? "werfen" : p.v > 4 ? "rennen" : p.v > 2 ? "laufen" : p.v > 0.25 ? "gehen" : p.tun === "loeschen" && p.gang === "wasser" ? "schoepfen" : p.redet && p.tun === "gehen" ? "reden" : "stehen"), tempo = clip === "gehen" ? Math.max(0.6, p.v / 1.35) : clip === "laufen" ? p.v / 3.1 : clip === "rennen" ? p.v / 5.0 : clip === "werfen" ? 2.0 : clip === "haemmern" ? 1.25 : 1;
-    bewohner.zeige(i, _m, clip, tempo, p.eimer ? 1 : p.traegt, Math.hypot(p.x - kameraOrt.x, p.y - kameraOrt.y, p.z - kameraOrt.z), dt); fuss.at.iOrt.setXYZ(i, p.x, p.hoch > 0.3 ? -50 : p.y + 0.05, p.z);
+    const clip = p.traegt === 3 ? (p.v > 0.25 ? "tragen" : "halten") : fest || (p.wurf > 0 ? "werfen" : p.v > 4 ? "rennen" : p.v > 2 ? "laufen" : p.v > 0.25 ? "gehen" : p.tun === "loeschen" && p.gang === "wasser" ? "schoepfen" : p.redet && p.tun === "gehen" ? "reden" : "stehen"), tempo = clip === "gehen" || clip === "tragen" ? Math.max(0.6, p.v / 1.35) : clip === "laufen" ? p.v / 3.1 : clip === "rennen" ? p.v / 5.0 : clip === "werfen" ? 2.0 : clip === "haemmern" ? 1.25 : 1;
+    if (!hinten(p, 6)) bewohner.zeige(i, _m, clip, tempo, p.eimer ? 1 : p.traegt, Math.hypot(p.x - kameraOrt.x, p.y - kameraOrt.y, p.z - kameraOrt.z), dt); else bewohner.wer[i].t += dt * tempo;
+    if (clip === "haemmern") { const ph = (bewohner.wer[i].t / 0.9) % 1; if (p.hieb < 0.76 && ph >= 0.76) meldeFort("hammer", p, "mensch"); p.hieb = ph; }      // der Hammer trifft (Bewegung aus figuren/bau.html)
+    fuss.at.iOrt.setXYZ(i, p.x, p.hoch > 0.3 ? -50 : p.y + 0.05, p.z);
   }
-  function ziel(p, r1, a1) { const [r0, a0] = ort(p.x, p.z); p.weg = weg(r0, a0, r1, a1); }
+  function ziel(p, r1, a1) { const [r0, a0] = ort(p.x, p.z); if (r0 > 138) { heimWeg(p); const g = Math.round(a0 / VIERTEL) * VIERTEL; p.weg.push(...weg(112, g, r1, a1)); return; }      /* draußen: erst durchs Tor, nicht durch die Mauer */ p.weg = weg(r0, a0, r1, a1); }
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), OBEN = new THREE.Vector3(0, 1, 0);
+  // ================================================================ Greifen zum Spaß (Alex 23.12.2026: „Menschen, Schafe → zum Spaß mit hochnehmen und loslassen“)
+  // p.fort = { was: krallen | fall | liegt | auf | schwimmt, d, vel, neig, dreh, t }. Niemand stirbt: Sie zappeln, purzeln, rappeln sich auf und laufen nach Hause.
+  let fortZahl = 0; const _f = new THREE.Vector3(), _q2 = new THREE.Quaternion(), _eul = new THREE.Euler(), QUER = new THREE.Vector3(1, 0, 0), fortHoerer = [];
+  const meldeFort = (typ, p, wer) => { for (const fn of fortHoerer) fn({ typ, art: wer, pos: [p.x, p.y + (p.hoch || 0), p.z] }); };
+  function nimm(p, d) { if (p.fort && p.fort.was === "krallen") return; if (p.bau) { p.bau = null; p.tun = "gehen"; } if (p.haus) { p.haus._helfer = Math.max(0, (p.haus._helfer || 1) - 1); p.haus = null; p.tun = "gehen"; } p.eimer = 0; p.traegt = 0; p.hoch = 0; p.weg = []; p.wurf = 0; p.fort = { was: "krallen", d, vel: new THREE.Vector3(), alt: null, neig: 0, dreh: new THREE.Quaternion(), t: 0, kipp: 0 }; }
+  function lasse(p, vel) { const f = p.fort; if (!f || f.was !== "krallen") return; f.was = "fall"; f.t = 0; f.kipp = zw(2.5, 5) * (zufall() < 0.5 ? -1 : 1); if (vel) f.vel.set(vel[0], vel[1], vel[2]); }
+  /** Ein Schritt außerhalb des Alltags. true = noch nicht wieder auf eigenen Beinen. Setzt _m (Lage) und liefert über p.fort die Haltung. */
+  function fortSchritt(p, dt, wer) {
+    const f = p.fort; f.t += dt; const schaf = wer === "schaf";
+    if (f.was === "krallen") {
+      const d = f.d; if (!d || !d.gruppe.visible || d.lebt === false) { lasse(p); return fortSchritt(p, 0, wer); }
+      d.modell.krallen(_f);
+      // Die Körpermitte (h über den Füßen) liegt zwischen den Händen; das Schaf aufrecht, der Bewohner bäuchlings, beide in der Fluglage des Drachen und zappelnd
+      const h = schaf ? 0.76 * p.g : 1.02 * p.gr; _q2.setFromEuler(_eul.set((schaf ? 0.10 : 1.32) + Math.sin(f.t * 8.3) * 0.10, Math.sin(f.t * 5.1) * 0.12, Math.sin(f.t * 6.7) * 0.16)); f.dreh.copy(d.gruppe.quaternion).multiply(_q2); _f.sub(_p.set(0, h, 0).applyQuaternion(f.dreh)); f.neig = schaf ? 0.1 : 1.2;
+      if (f.alt && dt > 0) { f.vel.set(_f.x - f.alt[0], _f.y - f.alt[1], _f.z - f.alt[2]).divideScalar(Math.max(dt, 0.008)); if (f.vel.length() > 60) f.vel.setLength(60); } f.alt = [_f.x, _f.y, _f.z];
+      const ein = Math.min(1, f.t / 0.25); p.x += (_f.x - p.x) * ein; p.y += (_f.y - p.y) * ein; p.z += (_f.z - p.z) * ein; p.yaw = d.gruppe.rotation.y;
+      _m.compose(_p.set(p.x, p.y, p.z), f.dreh, _s.setScalar(schaf ? p.g : p.gr)); return true;
+    } else if (f.was === "fall") {
+      f.vel.y -= 14 * dt; f.vel.multiplyScalar(Math.exp(-dt * 0.25)); p.x += f.vel.x * dt; p.y += f.vel.y * dt; p.z += f.vel.z * dt; f.neig += f.kipp * dt; const h = hohen.hill(p.x, p.z), g = Math.max(boden(p.x, p.z), 0);
+      // auf einem Haus gelandet: die Dachschräge hinabrutschen (fiel bis 24.12. hindurch und lag unsichtbar im Haus)
+      for (const o of wohn) { if (o.zustand === "zerstoert") continue; const dx = p.x - o.position.x, dz = p.z - o.position.z, d = Math.hypot(dx, dz), R = o.halbmesser * 0.92 + 0.5, dach = o.position.y + o.hoehe * (0.95 - 0.4 * d / R); if (d < R && p.y < dach) { p.y = dach; f.vel.set(dx / (d || 1) * 6 + (d ? 0 : 6), -1, dz / (d || 1) * 6); if (!f.dach) { f.dach = true; meldeFort("bums", p, wer); } } }
+      if (p.y <= g) { p.y = g; { const [r, a] = ort(p.x, p.z); if (r > 137 && r < 155) { const [x, z] = polar(r < 146 ? 135.5 : 156.5, a); p.x = x; p.z = z; } }      // nicht in der Stadtmauer landen
+        if (h <= 0) { f.was = "schwimmt"; f.t = 0; f.neig = 0; spritze(p); meldeFort("platsch", p, wer); } else if (f.vel.y < -9 && !f.gehuepft) { f.gehuepft = true; f.vel.set(f.vel.x * 0.35, Math.min(6, -f.vel.y * 0.24), f.vel.z * 0.35); meldeFort("bums", p, wer); } else { f.was = "liegt"; f.t = 0; f.neig = schaf ? 1.5 : -1.5; p.yaw = Math.atan2(f.vel.x, f.vel.z); } }
+    } else if (f.was === "schwimmt") {
+      const [zx, zz3] = heim(p, schaf), w = Math.atan2(zx - p.x, zz3 - p.z); p.yaw += (((w - p.yaw + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI) * Math.min(1, dt * 2); p.x += Math.sin(p.yaw) * 1.7 * dt; p.z += Math.cos(p.yaw) * 1.7 * dt; p.y = (schaf ? -0.62 : -1.25) + 0.07 * Math.sin(f.t * 3.4); f.neig = schaf ? -0.12 : 0.25;
+      if (hohen.hill(p.x, p.z) > 0.15) { f.was = "auf"; f.t = 1; }
+    } else if (f.was === "liegt") { p.y = (schaf ? boden(p.x, p.z) + 0.05 : tritt(p.x, p.z) + 0.15); if (f.t > (schaf ? 0.8 : 1.3)) { f.was = "auf"; f.t = 0; f.von = f.neig; } }
+    else { const a = Math.min(1, f.t / 0.55); f.neig = (f.von || 0) * (1 - a); p.y = schaf ? boden(p.x, p.z) - 0.2 : tritt(p.x, p.z); if (a >= 1) { p.fort = null; p.eile = 40; if (schaf) { p.zx = p.hx; p.zz = p.hz; p.warte = 3; } else heimWeg(p); return false; } }
+    _q.setFromAxisAngle(OBEN, p.yaw).multiply(_q2.setFromAxisAngle(QUER, f.neig)); _m.compose(_p.set(p.x, p.y, p.z), _q, _s.setScalar(schaf ? p.g : p.gr)); return true;
+  }
+  const heim = (p, schaf) => schaf ? [p.hx, p.hz] : [markt.x, markt.z];
+  /** Weg zurück in die Stadt: außerhalb der Mauer erst zum nächsten Tor (Gassen in den vier Himmelsrichtungen), dann hinein. */
+  function heimWeg(p) { const [r, a] = ort(p.x, p.z); if (r < 138) { ziel(p, RINGE[1], a); return; } const g = Math.round(a / VIERTEL) * VIERTEL, W = []; let d = ((g - a + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; const n = Math.max(1, Math.ceil(Math.abs(d) * r / 25)); for (let i = 1; i < n; i++) W.push(polar(Math.max(172, r + (172 - r) * i / n), a + d * i / n)); W.push(polar(172, g), polar(150, g), polar(112, g)); p.weg = W; }
+  function spritze(p) { for (let i = 0; i < 40; i++) { const q = zufall() * 6.28, v = zw(1.5, 6); schwall.at.iOrt.setXYZW(sw, p.x, 0.1, p.z, zeit + zufall() * 0.08); schwall.at.iForm.setXYZW(sw, Math.sin(q) * v, zw(4, 9), Math.cos(q) * v, zufall()); sw = (sw + 1) % 240; } schwall.at.iOrt.needsUpdate = schwall.at.iForm.needsUpdate = true; }
+  /** Wen könnte ein Drache an pos gerade packen? voraus = true: wer kommt gleich (für den Knopf) */
+  function greifbar(pos, yaw, voraus = false) {
+    let best = null, bd = 1e9; const fx = Math.sin(yaw), fz = Math.cos(yaw), pruefe = (p, i, wer) => { if (p.fort || p.hoch > 0.3) return; const dx = p.x - pos.x, dz = p.z - pos.z, dy = pos.y - p.y, vor = dx * fx + dz * fz, quer = Math.abs(dx * fz - dz * fx); if (dy < -1 || dy > (voraus ? 22 : 12) || quer > (voraus ? 11 : 7.5) || vor < (voraus ? -4 : -6) || vor > (voraus ? 34 : 9)) return; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = { wer, i, p }; } };
+    const n = Math.round(MENSCHEN * anteil); for (let i = 0; i < n; i++) pruefe(personen[i], i, "mensch"); schafe.forEach((p, i) => pruefe(p, i, "schaf")); return best;
+  }
+
   function mensch(p, i, dt, brennend, drachen) {
+    if (p.fort) { if (fortSchritt(p, dt, "mensch")) { const w = p.fort.was; bewohner.zeige(i, _m, w === "krallen" || w === "fall" || w === "schwimmt" ? "rennen" : "stehen", w === "krallen" ? 1.7 : w === "fall" ? 2.2 : 0.8, 0, Math.hypot(p.x - kameraOrt.x, p.y - kameraOrt.y, p.z - kameraOrt.z), dt); p.fort.im = bewohner.wer[i].platzIm; p.fort.nr = bewohner.wer[i].platzNr; fuss.at.iOrt.setXYZ(i, p.x, w === "liegt" || w === "auf" ? p.y + 0.05 : -50, p.z); return; } }
+    if (p.eile > 0) { p.eile -= dt; if (hohen.hill(p.x, p.z) < -0.4) { p.fort = { was: "schwimmt", d: null, vel: new THREE.Vector3(), t: 0, neig: 0, kipp: 0 }; return; } }      // Heimweg durchs Wasser: schwimmen (lief darüber)
     // Drache tief über der Stadt oder Flammen ganz nah → rennen, Arme hoch
     let angst = 0; for (const d of drachen) { const q = d.gruppe.position, e = Math.hypot(q.x - p.x, q.z - p.z); if (e < 34 && q.y - p.y < 30) angst = Math.max(angst, 1 - e / 34); }
     if (p.tun === "bauen") { baue(p, i, dt, angst); if (p.tun === "bauen") return; }
@@ -188,28 +237,31 @@ function baue({ szene, stadt, hohen, frei }) {
     } else if (!p.weg.length) { p.warte -= dt; p.soll = 0; if (p.warte <= 0) { const r = RINGE[Math.floor(zufall() * 3)] + zw(-2, 2), a = ort(p.x, p.z)[1] + zw(-1.8, 1.8); ziel(p, r, a); p.warte = zufall() < 0.4 ? zw(3, 12) : 0.1; p.redet = zufall() < 0.5; } }
     if (angst > 0 && p.tun !== "loeschen" && !p.weg.length) ziel(p, RINGE[Math.floor(zufall() * 3)], ort(p.x, p.z)[1] + zw(-1.5, 1.5));
     if (p.weg.length) {
-      const [zx, zz2] = p.weg[0], dx = zx - p.x, dz = zz2 - p.z, d = Math.hypot(dx, dz); if (d < 2.2 + Math.abs(p.seite) * (p.weg.length > 1 ? 1 : 0) - (p.weg.length > 1 ? 0 : 1.4)) p.weg.shift();
-      const sx = p.weg.length > 1 ? -dz / (d || 1) * p.seite : 0, sz = p.weg.length > 1 ? dx / (d || 1) * p.seite : 0; p.yawZiel = Math.atan2(dx + sx, dz + sz); p.soll = p.tun === "loeschen" ? (p.gang === "feuer" ? 2.9 : 3.6) : angst > 0 ? 4.4 : brennend.length > 4 ? 2.6 : 1.25;
+      const [zx, zz2] = p.weg[0], dx = zx - p.x, dz = zz2 - p.z, d = Math.hypot(dx, dz);
+      // kommt seit 3 s nicht voran (festgelaufen): diesen Punkt auslassen
+      if (p.wp !== p.weg[0] || d < p.dMin - 0.4) { p.wp = p.weg[0]; p.dMin = d; p.zaeh = 0; } else if ((p.zaeh += dt) > 3) { p.wp = null; p.weg.shift(); if (!p.weg.length) return zeichne(p, i, null, dt); }
+      if (d < 2.2 + Math.abs(p.seite) * (p.weg.length > 1 ? 1 : 0) - (p.weg.length > 1 ? 0 : 1.4)) p.weg.shift();
+      const sx = p.weg.length > 1 ? -dz / (d || 1) * p.seite : 0, sz = p.weg.length > 1 ? dx / (d || 1) * p.seite : 0; p.yawZiel = Math.atan2(dx + sx, dz + sz); p.soll = p.tun === "loeschen" ? (p.gang === "feuer" ? 2.9 : 3.6) : angst > 0 || p.eile > 0 ? 4.4 : brennend.length > 4 ? 2.6 : 1.25;
     }
     if (p.wurf <= 0) p.arme += ((p.tun !== "loeschen" ? Math.min(1, angst * 2.2) : 0) - p.arme) * Math.min(1, dt * 5);
     p.v += (p.soll - p.v) * Math.min(1, dt * 5); if (p.yawZiel !== undefined) { const d = ((p.yawZiel - p.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; p.yaw += d * Math.min(1, dt * 7); }
     p.x += Math.sin(p.yaw) * p.v * dt; p.z += Math.cos(p.yaw) * p.v * dt;
     for (let j = 0; j < i; j++) { const o = personen[j], dx = p.x - o.x, dz = p.z - o.z, q = dx * dx + dz * dz; if (q < 0.72 && q > 1e-6 && o.hoch < 0.3) { const d = Math.sqrt(q), s = (0.85 - d) * 0.5 * Math.min(1, dt * 9); p.x += dx / d * s; p.z += dz / d * s; o.x -= dx / d * s; o.z -= dz / d * s; } }      // Abstand halten
-    for (const h of haeuser) { const dx = p.x - h.position.x, dz = p.z - h.position.z, R = (h.brennbar ? h.halbmesser * 0.92 : 0) + 0.7; if (h.brennbar && dx * dx + dz * dz < R * R) { const d = Math.hypot(dx, dz) || 1; p.x = h.position.x + dx / d * R; p.z = h.position.z + dz / d * R; } }     // nicht durch Häuser laufen
-    p.y += (boden(p.x, p.z) - p.y) * Math.min(1, dt * 12); p.phase += p.v * dt * (p.v > 2 ? 3.1 : 4.6);
+    for (const [hx, hz, R] of HINDERNIS) { const dx = p.x - hx, dz = p.z - hz; if (dx * dx + dz * dz < R * R) { const d = Math.hypot(dx, dz) || 0.01, s = Math.min(R - d, dt * 6); p.x += dx / d * s; p.z += dz / d * s; } }     // nicht durch Häuser und Stände laufen (zügig herausschieben statt springen)
+    p.y += (tritt(p.x, p.z) - p.y) * Math.min(1, dt * 12); p.phase += p.v * dt * (p.v > 2 ? 3.1 : 4.6);
     zeichne(p, i, null, dt);
   }
   // ---- Bautrupp (Alex 23.12.: „ein Gerüst aufbauen“): je Baustelle bis zu sieben Leute. Zwei schleppen Balken vom Stapel heran, die anderen
   // räumen erst die Trümmer weg und hämmern dann – unten am Gerüst und auf den Laufbrettern, immer dort, wo die Mauer gerade wächst.
   const TRUPP = 7; function werkOrt(h, nr) { const hb = (h.kasten ? h.kasten.hb : h.halbmesser * 0.7) + 0.8, ht = (h.kasten ? h.kasten.ht : h.halbmesser * 0.7) + 0.8, s = nr % 4, f = ((nr * 0.37 + h.id * 0.21) % 1) * 1.3 - 0.65, lx = s === 0 ? hb : s === 1 ? -hb : f * hb, lz = s === 2 ? ht : s === 3 ? -ht : f * ht, c = Math.cos(h.rotationY), q = Math.sin(h.rotationY); return { x: h.position.x + lx * c + lz * q, z: h.position.z - lx * q + lz * c, ax: lx * c + lz * q, az: -lx * q + lz * c }; }
-  function baustellen() { for (const h of wohn) { const an = h.zustand === "aufbau" || (h.zustand === "zerstoert" && (h.glimmst || 0) < 0.35); if (!an) continue; h._trupp = (h._trupp || []).filter(p => p.tun === "bauen" && p.bau.h === h); while (h._trupp.length < TRUPP) { let best = null, bd = 210; for (const p of personen) { if (p.tun !== "gehen" || p.sichtbar === false) continue; const d = Math.hypot(p.x - h.position.x, p.z - h.position.z); if (d < bd) { bd = d; best = p; } } if (!best) return; const nr = [0, 1, 2, 3, 4, 5, 6].find(n => !h._trupp.some(p => p.bau.nr === n)), o = werkOrt(h, nr); best.tun = "bauen"; best.bau = { h, nr, o, stapel: { x: h.position.x + o.ax * 1.9, z: h.position.z + o.az * 1.9 }, hin: true, takt: zufall() * 5 }; const [r, a] = ort(h.position.x, h.position.z); ziel(best, nahRing(r) < r ? r - h.halbmesser - 3 : r + h.halbmesser + 3, a); best.da = false; h._trupp.push(best); } } }
+  function baustellen() { for (const h of wohn) { const an = h.zustand === "aufbau" || (h.zustand === "zerstoert" && (h.glimmst || 0) < 0.35); if (!an) continue; h._trupp = (h._trupp || []).filter(p => p.tun === "bauen" && p.bau.h === h); while (h._trupp.length < TRUPP) { let best = null, bd = 210; const dabei = Math.round(MENSCHEN * anteil); for (let q = 0; q < dabei; q++) { const p = personen[q]; if (p.tun !== "gehen" || p.sichtbar === false) continue; const d = Math.hypot(p.x - h.position.x, p.z - h.position.z); if (d < bd) { bd = d; best = p; } } if (!best) return; const nr = [0, 1, 2, 3, 4, 5, 6].find(n => !h._trupp.some(p => p.bau.nr === n)), o = werkOrt(h, nr); best.tun = "bauen"; best.bau = { h, nr, o, stapel: { x: h.position.x + o.ax * 1.9, z: h.position.z + o.az * 1.9 }, hin: true, takt: zufall() * 5 }; const [r, a] = ort(h.position.x, h.position.z); ziel(best, nahRing(r) < r ? r - h.halbmesser - 3 : r + h.halbmesser + 3, a); best.da = false; h._trupp.push(best); } } }
   function baue(p, i, dt, angst) {
     const b = p.bau, h = b.h; if ((h.zustand !== "aufbau" && h.zustand !== "zerstoert") || angst > 0.35) { if (p.hoch > 0.05) { p.hoch = Math.max(0, p.hoch - dt * 2.5); } else { p.tun = "gehen"; p.bau = null; p.weg = []; p.warte = zw(0.5, 3); p.traegt = 0; return; } }
     const traeger = b.nr < 2, zu = (x, z, v) => { const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz); if (d < 0.35) return true; p.yawZiel = Math.atan2(dx, dz); p.soll = Math.min(v, d * 2.2); return false; }; let clip = null; p.soll = 0;
     if (!p.da) { if (p.weg.length) { const [x, z] = p.weg[0]; if (zu(x, z, 2.7) || Math.hypot(x - p.x, z - p.z) < 1.6) p.weg.shift(); } else p.da = true; }
     else if (traeger) { b.takt -= dt; if (b.takt > 0) { clip = p.traegt ? null : "schoepfen"; } else if (b.hin) { p.traegt = 0; if (zu(b.stapel.x, b.stapel.z, 1.5)) { b.hin = false; b.takt = 0.9; p.traegtGleich = true; } } else { if (p.traegtGleich) { p.traegt = 3; p.traegtGleich = false; } if (zu(b.o.x, b.o.z, 1.1)) { b.hin = true; b.takt = 0.9; p.traegt = 0; } } }
-    else { if (p.hoch < 0.1 && !zu(b.o.x, b.o.z, 1.4)) { /* unterwegs */ } else { p.yawZiel = Math.atan2(h.position.x - p.x, h.position.z - p.z); const stufe = h.zustand === "aufbau" && b.nr > 2 ? Math.floor((h.aufbau * h.hoehe - 0.8) / 2.8) : -1, oben = Math.min(stufe, Math.floor((h.hoehe * 0.95 - 2.7) / 2.8)), soll = oben >= 0 ? 2.66 + 2.8 * oben : 0, d = soll - p.hoch; if (Math.abs(d) > 0.06) { p.hoch += Math.sign(d) * Math.min(Math.abs(d), dt * 1.1); clip = "gehen"; } else clip = h.zustand === "aufbau" ? "haemmern" : "arbeiten"; p.traegt = clip === "haemmern" ? 2 : 0; } }
-    p.v += (p.soll - p.v) * Math.min(1, dt * 5); if (p.yawZiel !== undefined) { const d = ((p.yawZiel - p.yaw + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; p.yaw += d * Math.min(1, dt * 7); } p.x += Math.sin(p.yaw) * p.v * dt; p.z += Math.cos(p.yaw) * p.v * dt; p.y += (boden(p.x, p.z) - p.y) * Math.min(1, dt * 12);
+    else { if (p.hoch < 0.1 && !zu(b.o.x, b.o.z, 1.4)) { /* unterwegs */ } else { p.yawZiel = Math.atan2(h.position.x - p.x, h.position.z - p.z); const stufe = h.zustand === "aufbau" && b.nr > 2 ? Math.floor((h.aufbau * h.hoehe - 0.8) / 2.8) : -1, oben = Math.min(stufe, Math.floor((h.hoehe * 0.95 - 2.7) / 2.8)), soll = oben >= 0 ? (h.objekt ? h.objekt.position.y : p.y - 0.15) + 2.66 + 2.8 * oben - p.y : 0, d = soll - p.hoch; if (Math.abs(d) > 0.06) { p.hoch += Math.sign(d) * Math.min(Math.abs(d), dt * 1.1); clip = "gehen"; } else clip = h.zustand === "aufbau" ? "haemmern" : "arbeiten"; p.traegt = clip === "haemmern" ? 2 : 0; } }
+    p.v += (p.soll - p.v) * Math.min(1, dt * 5); if (p.yawZiel !== undefined) { const d = ((p.yawZiel - p.yaw + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; p.yaw += d * Math.min(1, dt * 7); } p.x += Math.sin(p.yaw) * p.v * dt; p.z += Math.cos(p.yaw) * p.v * dt; p.y += (tritt(p.x, p.z) - p.y) * Math.min(1, dt * 12);
     if (!p.da) for (const o of haeuser) { if (o === h || !o.brennbar) continue; const dx = p.x - o.position.x, dz = p.z - o.position.z, R = o.halbmesser * 0.92 + 0.7; if (dx * dx + dz * dz < R * R) { const d = Math.hypot(dx, dz) || 1; p.x = o.position.x + dx / d * R; p.z = o.position.z + dz / d * R; } }
     zeichne(p, i, clip, dt);
   }
@@ -248,33 +300,46 @@ float zotte(vec3 p) { vec3 i = floor(p), f = fract(p); float d = 9.0; for (int z
       if (h < 2.5 || h > 22 || schafe.some(q => Math.hypot(q.hx - cx, q.hz - cz) < 140) || ![[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]].every(([x, z]) => gut(cx + x, cz + z)) || hohen.wald(cx, cz) > 0.45) continue; herden++;
       for (let i = 0; i < SCHAFE / 3; i++) { const b = zufall() * 6.28, d = Math.sqrt(zufall()) * 13, x = cx + Math.cos(b) * d, z = cz + Math.sin(b) * d; schafe.push({ x, z, y: boden(x, z), hx: cx, hz: cz, zx: x, zz: z, yaw: zufall() * 6.28, v: 0, ph: zufall() * 6, warte: zufall() * 9, kopf: 0.9, g: zw(0.85, 1.15), gut }); } } }
   schafNetz.im.count = schafe.length;
+  let schafZahl = 0; function schafSchreibe(p, i, ph, w, k, f) { if (hinten(p, 5) || Math.hypot(p.x - kameraOrt.x, p.z - kameraOrt.z) > 300) return; schafNetz.im.setMatrixAt(schafZahl, _m); if (p.fort) { p.fort.im = schafNetz.im; p.fort.nr = schafZahl; } schafNetz.gang.setXYZW(schafZahl++, ph, w, k, f); }      // nur was im Bild sein kann
+  /** Heimweg eines Schafs: aus der Stadt durchs nächste Tor, draußen um die Mauer herum (lief geradewegs durch Häuser und Mauer) */
+  function schafWeg(p) {
+    const [r, a] = ort(p.x, p.z), wend = (x) => ((x + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI, g = Math.round(a / VIERTEL) * VIERTEL, ab = wend(g - a);
+    if (r < 160) return Math.abs(ab) * r > 5 && r < 138 ? umgehe(polar(112, a + Math.sign(ab) * Math.min(Math.abs(ab), 0.12))) : polar(r + 14, g);
+    const h = wend(ort(p.hx, p.hz)[1] - a); return r < 260 && Math.abs(h) > 0.5 ? polar(Math.max(r, 185), a + Math.sign(h) * 0.3) : [p.hx, p.hz];
+  }
   function schaf(p, i, dt, drachen) {
-    let angst = 0; for (const d of drachen) { const q = d.gruppe.position, e = Math.hypot(q.x - p.x, q.z - p.z); if (e < 42 && q.y - p.y < 34) { angst = 1; const w = Math.atan2(p.x - q.x, p.z - q.z) + Math.sin(i * 7.3) * 0.5; p.zx = p.x + Math.sin(w) * 12; p.zz = p.z + Math.cos(w) * 12; p.warte = zw(1, 3); } }
+    if (p.fort) { if (fortSchritt(p, dt, "schaf")) { const w = p.fort.was, z = w === "liegt" || w === "auf" ? 0.4 : 1; p.ph += dt * (w === "schwimmt" ? 7 : 19) * z; schafSchreibe(p, i, p.ph, 0.42 * z, w === "schwimmt" ? -0.35 : -0.15 + 0.25 * Math.sin(p.ph * 0.5), (i * 0.618) % 1); return; } p.v = 0; }
+    // auf dem Heimweg: geradewegs zur Herde, auch über Wege und durchs Wasser (dort schwimmend)
+    if (p.eile > 0) { if (Math.hypot(p.x - p.hx, p.z - p.hz) < 14) p.eile = 0; else { p.eile = 40; { const [zx, zz3] = schafWeg(p); p.zx = zx; p.zz = zz3; } if (hohen.hill(p.x, p.z) < -0.4) { p.fort = { was: "schwimmt", d: null, vel: new THREE.Vector3(), t: 0, neig: 0, kipp: 0 }; return; } } }
+    let angst = 0; if (!(p.eile > 0)) for (const d of drachen) { const q = d.gruppe.position, e = Math.hypot(q.x - p.x, q.z - p.z); if (e < 42 && q.y - p.y < 34) { angst = 1; const w = Math.atan2(p.x - q.x, p.z - q.z) + Math.sin(i * 7.3) * 0.5; p.zx = p.x + Math.sin(w) * 12; p.zz = p.z + Math.cos(w) * 12; p.warte = zw(1, 3); } }
     let dx = p.zx - p.x, dz = p.zz - p.z, d = Math.hypot(dx, dz), soll = 0;
     if (!angst && d < 0.7 && (p.warte -= dt) < 0) { const b = zufall() * 6.28, r = Math.sqrt(zufall()) * 15; p.zx = p.hx + Math.cos(b) * r; p.zz = p.hz + Math.sin(b) * r; if (Math.hypot(p.zx - p.x, p.zz - p.z) > 9 && Math.hypot(p.x - p.hx, p.z - p.hz) < 17) { p.zx = p.x + (p.zx - p.x) * 0.3; p.zz = p.z + (p.zz - p.z) * 0.3; } p.warte = zw(4, 14); }
-    if (d > 0.7) { soll = angst ? 5.2 : Math.hypot(p.x - p.hx, p.z - p.hz) > 20 ? 1.6 : 0.55; const w = Math.atan2(dx, dz), a = ((w - p.yaw + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; p.yaw += a * Math.min(1, dt * (angst ? 7 : 2.5)); }
-    p.v += (soll - p.v) * Math.min(1, dt * 4); const nx = p.x + Math.sin(p.yaw) * p.v * dt, nz = p.z + Math.cos(p.yaw) * p.v * dt; if (p.gut(nx, nz)) { p.x = nx; p.z = nz; } else { p.zx = p.hx; p.zz = p.hz; if (Math.hypot(p.hx - p.x, p.hz - p.z) > 1) p.yaw += dt * 3; }
+    if (d > 0.7) { soll = angst || p.eile > 0 ? 5.2 : Math.hypot(p.x - p.hx, p.z - p.hz) > 20 ? 1.6 : 0.55; const w = Math.atan2(dx, dz), a = ((w - p.yaw + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; p.yaw += a * Math.min(1, dt * (angst ? 7 : 2.5)); }
+    p.v += (soll - p.v) * Math.min(1, dt * 4); const nx = p.x + Math.sin(p.yaw) * p.v * dt, nz = p.z + Math.cos(p.yaw) * p.v * dt; if (p.eile > 0 || p.gut(nx, nz)) { p.x = nx; p.z = nz; if (p.eile > 0) for (const [hx, hz, R] of HINDERNIS) { const dx = p.x - hx, dz = p.z - hz; if (dx * dx + dz * dz < R * R) { const d = Math.hypot(dx, dz) || 0.01, s = Math.min(R - d, dt * 7); p.x += dx / d * s; p.z += dz / d * s; } } } else { p.zx = p.hx; p.zz = p.hz; if (Math.hypot(p.hx - p.x, p.hz - p.z) > 1) p.yaw += dt * 3; }
     p.y += (boden(p.x, p.z) - 0.2 - p.y) * Math.min(1, dt * 10); p.ph += p.v * dt * (p.v > 2 ? 4.2 : 7); const frisst = p.v < 0.15 ? 0.95 + 0.06 * Math.sin(zeit * 5 + i) : p.v > 2 ? -0.1 : 0.3; p.kopf += (frisst - p.kopf) * Math.min(1, dt * 2.5);
-    _m.compose(_p.set(p.x, p.y, p.z), _q.setFromAxisAngle(OBEN, p.yaw), _s.setScalar(p.g)); schafNetz.im.setMatrixAt(i, _m); schafNetz.gang.setXYZW(i, p.ph, Math.min(0.42, p.v * 0.20 + (p.v > 0.1 ? 0.06 : 0)), p.kopf, (i * 0.618) % 1);
+    _m.compose(_p.set(p.x, p.y, p.z), _q.setFromAxisAngle(OBEN, p.yaw), _s.setScalar(p.g)); schafSchreibe(p, i, p.ph, Math.min(0.42, p.v * 0.20 + (p.v > 0.1 ? 0.06 : 0)), p.kopf, (i * 0.618) % 1);
   }
 
   // ================================================================ Asche und Glutflocken über der brennenden Stadt (Würfel um die Kamera, läuft endlos um)
   const ASCHE = 260;
-  const AU = { value: 0 }; U.uAsche = AU;
+  const AU = { value: 0 }; U.uAsche = AU; let ascheHier = 0;      // Aschenregen aus der Wolke eines Feuertornados (tornadowolke.js)
   const asche = lage(ASCHE, { iForm: 4 }, `uniform float uAsche; void main() { float W = 46.0; vec3 b = iForm.xyz * W + vec3(2.0, iForm.w > 0.78 ? 0.7 : -0.55, 0.8) * uZeit * (0.7 + 0.6 * iForm.w) + vec3(sin(uZeit * 0.9 + iForm.w * 50.0), 0.3 * sin(uZeit * 1.3 + iForm.x * 40.0), cos(uZeit * 0.8 + iForm.w * 70.0)); vec3 p = cameraPosition + mod(b - cameraPosition, W) - W * 0.5; vec4 mv = viewMatrix * vec4(p, 1.0);
       float w = uZeit * (1.0 + iForm.x * 2.0) + iForm.y * 9.0; vP = vec4(iForm.w, smoothstep(23.0, 14.0, length(p - cameraPosition)) * smoothstep(1.5, 4.0, -mv.z) * step(iForm.x, uAsche * 1.05), 0.6 + 0.4 * sin(uZeit * 9.0 + iForm.y * 60.0), 0.0); vUv = position.xy * 2.0; mv.xy += mat2(cos(w), -sin(w), sin(w), cos(w)) * position.xy * vec2(1.0, 0.35 + 0.65 * abs(sin(w * 0.7))) * (iForm.w > 0.78 ? 0.075 : 0.11); gl_Position = vP.y > 0.01 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`,
     `void main() { float a = smoothstep(1.0, 0.45, length(vUv)) * vP.y; if (a < 0.02) discard; if (vP.x > 0.78) gl_FragColor = vec4(vec3(1.0, 0.45, 0.10) * a * vP.z, 0.0); else gl_FragColor = vec4(mix(uDunkel, uHell, 0.4) * mix(0.18, 0.55, vP.x) * a * 0.75, a * 0.75); }`, 14);
   for (let i = 0; i < ASCHE; i++) asche.at.iForm.setXYZW(i, zufall(), zufall(), zufall(), zufall());
 
+  gruppe.traverse(o => o.layers.set(1));      // Ebene 1: fehlt im verwellten Spiegelbild des Sees, sonst überall da
+  const kBlick = new THREE.Vector3(), hinten = (p, zugabe) => (p.x - kameraOrt.x) * kBlick.x + (p.y - kameraOrt.y) * kBlick.y + (p.z - kameraOrt.z) * kBlick.z < -zugabe;
   let tkt = 0; const weideDrachen = [], naheDrachen = [], brennend = [];
   function aktualisiere(dt, kamera, drachen) {
-    zeit += dt; U.uZeit.value = zeit; if (!kamera) return; const kp = kamera.position, weitWeg = Math.hypot(kp.x - markt.x, kp.z - markt.z) > 420;
+    zeit += dt; U.uZeit.value = zeit; if (!kamera) return; const kp = kamera.position; fortZahl = 0; for (const p of personen) if (p.fort) fortZahl++; for (const p of schafe) if (p.fort) fortZahl++; const weitWeg = !fortZahl && Math.hypot(kp.x - markt.x, kp.z - markt.z) > 420;
     brennend.length = 0; for (const h of wohn) if (h.zustand === "brennt") brennend.push(h);
     naheDrachen.length = 0; for (const d of drachen) if (d.lebt !== false && d.gruppe.visible && Math.hypot(d.gruppe.position.x - markt.x, d.gruppe.position.z - markt.z) < 190) naheDrachen.push(d);
-    fuss.m.visible = !weitWeg && bewohner.bereit(); schwall.m.visible = !weitWeg; kameraOrt.copy(kp); bewohner.beginne();
-    if (!weitWeg) { const n = Math.round(MENSCHEN * anteil); for (let i = 0; i < n; i++) mensch(personen[i], i, dt, brennend, naheDrachen); fuss.g.instanceCount = n; fuss.at.iOrt.needsUpdate = true; } bewohner.fertig();
+    fuss.m.visible = !weitWeg && bewohner.bereit(); schwall.m.visible = !weitWeg; kameraOrt.copy(kp); kamera.getWorldDirection(kBlick); bewohner.beginne();
+    if (!weitWeg) { const n = Math.round(MENSCHEN * anteil); for (let i = 0; i < personen.length; i++) if (i < n || personen[i].fort) mensch(personen[i], i, dt, brennend, naheDrachen);      // wer gerade in den Händen eines Drachen ist, zählt immer mit
+    fuss.g.instanceCount = n; fuss.at.iOrt.needsUpdate = true; } bewohner.fertig();
     // Schafe: auch außerhalb der Stadt, deshalb gegen alle Drachen in der Nähe der Herde
-    schafNetz.im.visible = schafe.length > 0 && !weitWeg; if (schafNetz.im.visible) { let nah = 1e9; for (const q of schafe) nah = Math.min(nah, Math.hypot(q.x - kp.x, q.z - kp.z, q.y - kp.y)); schafNetz.schichten(Math.round(nah < 25 ? fellSchichten : nah < 60 ? fellSchichten * 0.5 : nah < 140 ? 3 : 1)); } if (schafNetz.im.visible) { weideDrachen.length = 0; for (const d of drachen) if (d.lebt !== false && d.gruppe.visible && d.gruppe.position.y < 80) weideDrachen.push(d); for (let i = 0; i < schafe.length; i++) schaf(schafe[i], i, dt, weideDrachen); schafNetz.im.instanceMatrix.needsUpdate = schafNetz.gang.needsUpdate = true; }
+    schafNetz.im.visible = schafe.length > 0 && !weitWeg; if (schafNetz.im.visible) { let nah = 1e9; for (const q of schafe) nah = Math.min(nah, Math.hypot(q.x - kp.x, q.z - kp.z, q.y - kp.y)); schafNetz.schichten(Math.round(nah < 25 ? fellSchichten : nah < 60 ? fellSchichten * 0.5 : nah < 140 ? 3 : 1)); } if (schafNetz.im.visible) { weideDrachen.length = 0; for (const d of drachen) if (d.lebt !== false && d.gruppe.visible && d.gruppe.position.y < 80) weideDrachen.push(d); schafZahl = 0; for (let i = 0; i < schafe.length; i++) schaf(schafe[i], i, dt, weideDrachen); schafNetz.im.count = schafZahl; schafNetz.im.visible = schafZahl > 0; schafNetz.im.instanceMatrix.needsUpdate = schafNetz.gang.needsUpdate = true; }
     // Vögel: Schwarm wandert langsam; kommt ein Drache nah, stiebt er auseinander und nach oben
     SCHWAERME.forEach((q, i) => { const o = VU.uOrt.value[i], w = zeit * 0.05 + i * 2.1; let s = 0; for (const d of naheDrachen) { const e = d.gruppe.position; s = Math.max(s, 1 - Math.hypot(e.x - o.x, (e.y - o.y) * 0.8, e.z - o.z) / 48); } scheu[i] += (Math.max(0, s) * 1.3 - scheu[i]) * Math.min(1, dt * (s > scheu[i] ? 2.5 : 0.16)); o.set(q.x + Math.cos(w) * q.drift, q.y + Math.sin(w * 1.7) * 2, q.z + Math.sin(w) * q.drift, Math.max(0, scheu[i])); });
     // langsame Größen nur alle 0,15 s
@@ -287,13 +352,25 @@ float zotte(vec3 p) { vec3 i = floor(p), f = fract(p); float d = 9.0; for (int z
       const soll = Math.max(regen * 0.75, Math.min(1, (h.naesse || 0) * 1.1)); p.voll = soll > p.voll ? Math.min(soll, p.voll + ds * 0.5) : Math.max(0, p.voll - ds / 75 * (h.zustand === "brennt" ? 4 : 1));     // trocknet in gut einer Minute
       if (p.voll < 0.02) continue; for (const s of p.st) { pf.at.iOrt.setXYZW(n, s.x, s.y, s.z, s.g); pf.at.iForm.setXYZW(n, s.nx, s.nz, s.k, p.voll); n++; } }
     pf.g.instanceCount = n; pf.m.visible = n > 0; if (n) pf.at.iOrt.needsUpdate = pf.at.iForm.needsUpdate = true;
-    const nahe = Math.max(0, 1 - Math.max(0, Math.hypot(kp.x - markt.x, kp.z - markt.z) - 90) / 160) * Math.max(0, 1 - Math.max(0, kp.y - 60) / 90); AU.value += (Math.max(Math.min(1, brennend.length / 9) * nahe, LICHT.uAsche.value * Math.max(0, 1 - Math.max(0, kp.y - 160) / 160)) - AU.value) * Math.min(1, ds * 0.6); asche.m.visible = AU.value > 0.02;
+    const nahe = Math.max(0, 1 - Math.max(0, Math.hypot(kp.x - markt.x, kp.z - markt.z) - 90) / 160) * Math.max(0, 1 - Math.max(0, kp.y - 60) / 90); AU.value += (Math.max(ascheHier, Math.min(1, brennend.length / 9) * nahe, LICHT.uAsche.value * Math.max(0, 1 - Math.max(0, kp.y - 160) / 160)) - AU.value) * Math.min(1, ds * 0.6); asche.m.visible = AU.value > 0.02;
     for (const g of gruen) g.aktualisiere(kp);
   }
+  /** Claude 24.12.: Zwischen zwei Rechenschritten steht der Drache anteilig versetzt (main.js zwischenlage) – was in seinen Krallen hängt, muss mit, sonst zittert es. */
+  function haengeNach() {
+    if (!fortZahl) return;
+    for (const L of [schafe, personen]) for (const p of L) { const f = p.fort; if (!f || f.was !== "krallen" || !f.im || !f.d || !f.d._zw) continue;
+      const z = f.d._zw, q = f.d.gruppe.position, a = f.im.instanceMatrix.array, k = f.nr * 16 + 12; if (Math.abs(a[k] - p.x) + Math.abs(a[k + 2] - p.z) > 4) continue;      // der Platz gehört gerade jemand anderem (außer Sicht)
+      a[k] = p.x + (z.an ? q.x - z.p1.x : 0); a[k + 1] = p.y + (z.an ? q.y - z.p1.y : 0); a[k + 2] = p.z + (z.an ? q.z - z.p1.z : 0); f.im.instanceMatrix.needsUpdate = true; }
+  }
   return {
-    aktualisiere,
+    aktualisiere, haengeNach,
     /** Anteil der Teilchen/Bewohner je Grafikstufe (1 = voll) */
-    setzeAnteil(a) { anteil = a; bewohner.setzeAnteil(a); fellSchichten = a >= 1 ? 18 : a >= 0.7 ? 9 : 4; gruen.forEach((g, i) => g.setzeLodAb((i < 2 ? 110 : 60) * (a >= 1 ? 1 : a >= 0.7 ? 0.55 : 0.3))); asche.g.instanceCount = Math.round(ASCHE * a); },
+    setzeAscheHier: (x) => { ascheHier = x; },
+    setzeAnteil(a) { anteil = a;
+      // wer auf dieser Stufe nicht mehr gerechnet wird, gibt seinen Platz im Bautrupp und an der Löschkette frei
+      for (let i = Math.round(MENSCHEN * a); i < personen.length; i++) { const p = personen[i]; if (p.fort) continue; if (p.haus) p.haus._helfer = Math.max(0, (p.haus._helfer || 1) - 1); p.haus = p.bau = null; p.tun = "gehen"; p.weg = []; p.hoch = p.traegt = p.eimer = p.wurf = 0; }
+      bewohner.setzeAnteil(a); fellSchichten = a >= 1 ? 18 : a >= 0.7 ? 9 : 4; gruen.forEach((g, i) => g.setzeLodAb((i < 2 ? 110 : 60) * (a >= 1 ? 1 : a >= 0.7 ? 0.55 : 0.3))); asche.g.instanceCount = Math.round(ASCHE * a); },
+    greifbar, nimm: (wer, i, d) => { const p = (wer === "schaf" ? schafe : personen)[i]; if (p) nimm(p, d); return !!p; }, lasse: (wer, i, vel) => { const p = (wer === "schaf" ? schafe : personen)[i]; if (p) lasse(p, vel); }, beiFort: (fn) => fortHoerer.push(fn),
     personen, bewohner, zierde, schafe, info: () => ({ kamine: kamine.length, laternen: lampenOk.length, menschen: fuss.g.instanceCount, helfer: personen.filter(p => p.tun === "loeschen").length, bauleute: personen.filter(p => p.tun === "bauen").length, pfuetzen: pf.g.instanceCount, asche: AU.value, scheu: scheu.map(x => +x.toFixed(2)) }),
     abmelden: ab,
   };

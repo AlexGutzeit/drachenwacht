@@ -70,7 +70,9 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
   let zeit = 0;
   const _p = new THREE.Vector3();
 
+  let meldeCb = null;          // Mehrspieler-Server: Abschussmeldung als Ereignis an alle
   function melde(text) {
+    if (meldeCb) meldeCb(text);
     meldungen.push({ text, bis: zeit + MELDUNG_DAUER });
     while (meldungen.length > 4) meldungen.shift();
   }
@@ -126,7 +128,7 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
       } else if (schuetze && schuetze.spieler) {
         trefferMarkeBis = zeit + TREFFER_MARKE_DAUER;
       }
-      if (d.gesundheit <= 0) sterbe(d, schuetze);
+      if (d.gesundheit <= 0) sterbe(d, schuetze || zuordnen(d));      // die letzten Tropfen fliegen noch, wenn der Schütze schon losgelassen hat (24.12.: zählte für niemanden)
     }
   }
 
@@ -160,6 +162,7 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
   }
 
   function sterbe(d, schuetze) {
+    if (!d.lebt) return;            // zwei Gefahren im selben Schritt (See und Dampf) zählten sonst als zwei Tode
     verwaltung.sterbe(d, zeit);
     abschussListe.push({
       zeit: +zeit.toFixed(2),
@@ -192,9 +195,10 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
       if (!d.lebt || d.phase !== "flug") continue;
       const p = d.gruppe.position;
       const gh = hohen.hill(p.x, p.z);
-      const ueberSee = gh <= 0 &&
+      // Claude 24.12.: dieselbe Fläche wie zum Heilen (mit Uferstreifen) – das Lavafeld ist genauso groß; vorher bei kleinem See nur halb so viel Gefahr für Feuer
+      const ueberSee = gh <= (hohen.seeGrenze || 0) &&
         Math.hypot(p.x - see.x, p.z - see.z) < see.radius * 1.05;
-      if (d.art === "feuer" && ueberSee && p.y < SEE_SCHADEN_HÖHE && zeit >= d.schutzBis) {
+      if (d.art === "feuer" && ueberSee && p.y - Math.max(gh, 0) < SEE_SCHADEN_HÖHE && zeit >= d.schutzBis) {
         d.gesundheit = Math.max(0, d.gesundheit - SEE_SCHADEN_RATE * dt);
         d.letzterTrefferZeit = zeit;
         // zischender Dampf
@@ -271,7 +275,7 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
       let heilt = false;
       if (d.art === "wasser" && ueberSee && p.y < NACHTANK_HÖHE) heilt = true;
       else if (qe && qe.heilt) heilt = true;
-      if (heilt && zeit >= d.schutzBis) {
+      if (heilt && d.gesundheit > 0 && zeit >= d.schutzBis) {      // wer in diesem Schritt tödlich aufschlägt, wird nicht vorher noch geheilt (24.12.)
         d.gesundheit = Math.min(GESUNDHEIT_MAX, d.gesundheit + NACHTANK_HEILUNG * dt);
       }
     }
@@ -311,6 +315,14 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
     };
   }
 
+  /** Mehrspieler-Client: Schaden rechnet der Server – hier nur die Rückmeldung (Tick und Zeichen beim Treffen, roter Rand und Wackeln beim Einstecken) */
+  function netzRueckmeldung(dt, t, hits, quellen, eigener, verlust) {
+    zeit = t; wackeln = Math.max(0, wackeln - dt * 1.2);
+    for (let i = meldungen.length - 1; i >= 0; i--) if (meldungen[i].bis <= zeit) meldungen.splice(i, 1);
+    for (const [idS, e] of Object.entries(hits || {})) { const d = verwaltung.finde(+idS), a = eigener && e[eigener.art]; if (!d || !d.lebt || (d.netzPhase && d.netzPhase !== "f" && d.netzPhase !== "p") || !a || d.team === eigener.team) continue; const s = schuetzeVon(eigener.art, d.gruppe.position, quellen); if (s === eigener) trefferMarkeBis = zeit + TREFFER_MARKE_DAUER; }
+    if (verlust > 0.5) { rotRandBis = zeit + 0.5; wackeln = Math.min(1, wackeln + 0.25 + verlust * 0.01); }
+  }
+
   function meldungsTexte() {
     return meldungen.map(m => m.text);
   }
@@ -320,11 +332,12 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
     trefferMarkeBis = -1; rotRandBis = -1; wackeln = 0;
   }
 
-  return { aktualisiere, feedback, meldungsTexte, raeume, melde,   // melde: Prüfhaken (Anzeige der Abschuss-Meldungen)
+  return { aktualisiere, netzRueckmeldung, feedback, meldungsTexte, raeume, melde,   // melde: Prüfhaken (Anzeige der Abschuss-Meldungen)
     // Claude 15.12.: Beim Rundenbeginn nur die Meldungen leeren (die Abschussliste zählt modus.js selbst weiter) –
     // sonst stand die letzte Meldung der alten Runde noch bis zu 5 s in der neuen (Fund im Spieler-Durchlauf).
+    setzeMeldeCb: (fn) => { meldeCb = fn; },
     raeumeMeldungen: () => { meldungen.length = 0; },
-    abschuesse: () => abschussListe.map(a => ({ ...a })),
+    abschuesse: () => abschussListe.map(a => ({ ...a })), anzahlAbschuesse: () => abschussListe.length,
     konstanten: { GESUNDHEIT_MAX },
   };
 }

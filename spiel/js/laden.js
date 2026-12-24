@@ -33,7 +33,7 @@ THREE.DefaultLoadingManager.onProgress = (url, geladen, gesamt) => {
 const naechstesBild = () => new Promise(r => requestAnimationFrame(r));
 
 /** Nach dem Aufbau der Szene aufrufen (Spielschleife läuft schon). */
-export async function beendeLaden({ renderer, szene, kamera }) {
+export async function beendeLaden({ renderer, szene, kamera, vorab = null }) {
   zeige(0.82, "Landschaft wird vorbereitet");
   await naechstesBild();
   // alle Texturen jetzt hochladen statt beim ersten Anblick
@@ -50,6 +50,7 @@ export async function beendeLaden({ renderer, szene, kamera }) {
     if (renderer.compileAsync) await renderer.compileAsync(szene, kamera);
     else renderer.compile(szene, kamera);
   } catch (e) { console.warn("Shader-Vorbereitung:", e); }
+  if (vorab) await vorab();
   zeige(0.96, "Gleich geht's los");
   // ein paar echte Bilder zeichnen lassen (Schatten-Shader, Puffer), dann weich ausblenden
   for (let i = 0; i < 6; i++) await naechstesBild();

@@ -27,7 +27,7 @@ export function erzeugeVulkanregie({ baeche, ton, komfort = () => false }) {
   return { aktualisiere,
     /** Rundenende: art = "feuer" | "wasser" (Sieger) */
     ende(sieger) { if (endeGezeigt) return; endeGezeigt = true; if (sieger === "feuer") { pause = 0; ausbruch(1.6, false); } else if (sieger === "wasser") { baeche().beruhige(); bogen(60); ton()?.glocken?.(); } },
-    neueRunde() { scharf50 = scharf25 = true; tief = false; pause = 0; bogenBis = -1; naechster = zeit + 150; endeGezeigt = false; },
+    neueRunde() { wackelnBis = -1; try { baeche().beruhige(); } catch { /* Welt im Umbau */ } scharf50 = scharf25 = true; tief = false; pause = 0; bogenBis = -1; naechster = zeit + 150; endeGezeigt = false; },
     /** Beben der Kamera 0…0,5 */
     beben: () => { if (zeit > wackelnBis || komfort()) return 0; const r = Math.min(1, (wackelnBis - zeit) / 5); return wackeln * r * (0.75 + 0.25 * Math.sin(zeit * 2.1)); },
     probe: { ausbruch, bogen } };

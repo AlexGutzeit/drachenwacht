@@ -135,7 +135,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     const i = drachen.findIndex(d => d.id === id);
     if (i < 0) return false;
     const d = drachen[i];
-    szene.remove(d.gruppe); szene.remove(d.schutzMesh); szene.remove(d.blitzMesh);
+    szene.remove(d.gruppe); szene.remove(d.schutzMesh); szene.remove(d.blitzMesh); d.schutzMesh.geometry.dispose(); d.blitzMesh.geometry.dispose();
     drachen.splice(i, 1);
     return true;
   }
@@ -241,7 +241,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
       pos = plaetze[Math.max(0, team.indexOf(d)) % plaetze.length];
     }
     const yaw = yawNachMitte(pos);
-    d.nestYaw = yaw;
+    d.nestYaw = yaw; d.modell.griffRuhe();
     d.flug.setze({ pos: [pos.x, pos.y, pos.z], kurs: (-yaw * 180 / Math.PI + 360) % 360 });
     d.gruppe.position.copy(pos);
     d.gruppe.rotation.set(0, yaw, 0);
@@ -326,7 +326,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
    *  Schutz-/Blitz-Meshs wie im Flugphyik-Zweig pflegen. */
   function aktualisiereFern(d, dt, zeit) {
     const fl = d.fernLage;
-    const spucken = !!(fl && fl.spucken);
+    const spucken = !!(fl && fl.spucken) && !(griffPose && griffPose(d));
     // Strahl-Quellen in kern.js werten letzteEingabe.spucken aus
     d.letzteEingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken };
     if (fl && Array.isArray(fl.pos) && fl.pos.length === 3) {
@@ -339,7 +339,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         rollwinkel: fl.roll, kurs: (-fl.yaw * 180 / Math.PI + 360) % 360,
         nicken: 0, tempo: fl.tempo, boostAktiv: false, steigt: false };
       d.modell.aktualisiere(dt, { tempo: fl.tempo, nicken: 0, boost: false, steigt: false,
-        pitch: fl.pitch, yaw: fl.yaw, rolleRichtung: 0, spucken, schwebt: fl.tempo < 1 });
+        pitch: fl.pitch, yaw: fl.yaw, rolleRichtung: 0, spucken, schwebt: fl.tempo < 1, ...(griffPose ? griffPose(d) : null) });
     }
     schutzUndBlitz(d, zeit);
   }
@@ -369,9 +369,13 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
 
   /** ferngesteuerte Lage setzen (Mehrspieler-Server, Etappe 6b1). */
   function setzeFernLage(d, lage) { d.fernLage = lage; }
+  let eingabeFilter = null, griffPose = null;      // griff.js: Eingaben unter Last; Haltung (greift/gepackt) fürs Modell
 
   function aktualisiere(dt, zeit) {
     jetzt = zeit;
+    // Claude 23.12.: Erst entscheiden ALLE KIs, dann bewegen sich alle. Vorher dachte und flog einer nach dem anderen – wer später in der
+    // Liste steht (Feuer), sah die Gegner schon an ihrer neuen Stelle und zielte jeden Schritt knapp 0,5 m genauer (39 % statt 50 % Siege).
+    for (const d of drachen) d.entscheidung = d.eingabeFn && d.lebt && d.phase === "flug" && d.steuerung !== "fern" ? d.eingabeFn(dt, zeit, d) || null : undefined;
     for (const d of drachen) {
       // ---- Katapult-Parkposition (Etappe 5a): stillstehen, kein Schaden
       // durch Flugphysik; Kampfschaden bleibt möglich (kampf.js)
@@ -384,6 +388,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         }
         d.modell.aktualisiere(dt, { tempo: 0, nicken: 0, boost: false,
           steigt: false, pitch: 0, yaw: d.nestYaw, rolleRichtung: 0, spucken: false });
+        schutzUndBlitz(d, zeit);      // Treffer am Katapult blitzen auch; der Schild blieb sonst in der Luft hängen (24.12.)
         if (zeit >= d.abhebenZeit) abhebenHier(d, zeit);
         continue;
       }
@@ -391,7 +396,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
       if (d.phase === "nest" && d.lebt) {
         d.modell.aktualisiere(dt, { tempo: 0, nicken: 0, boost: false,
           steigt: false, pitch: 0, yaw: d.nestYaw, rolleRichtung: 0, spucken: false });
-        if (d.schutzMesh.visible === false && zeit < d.blitzBis) { /* blitz unten */ }
+        schutzUndBlitz(d, zeit);
         if (zeit >= d.abhebenZeit) abheben(d, zeit);
         continue;
       }
@@ -409,7 +414,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         d.gruppe.rotation.x += d.sturzDreh.x * dt;
         d.gruppe.rotation.y += d.sturzDreh.y * dt;
         d.gruppe.rotation.z += d.sturzDreh.z * dt;
-        rauchWolke(d, 1);
+        rauchWolke(d, 1); if (d.modell.tot) d.modell.tot(dt);
         const gh = hohen.hill(d.gruppe.position.x, d.gruppe.position.z);
         const boden = Math.max(gh, WASSER_HOEHE) + 1.2;
         if (d.gruppe.position.y <= boden) {
@@ -426,7 +431,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         continue;
       }
       if (d.phase === "todt") {
-        d.blitzMesh.visible = false;
+        d.blitzMesh.visible = false; if (d.modell.tot) d.modell.tot(dt);
         if (zeit - d.zeitPhase > 1.5) {
           d.phase = "wartet";
           d.zeitPhase = zeit;
@@ -449,7 +454,8 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
 
       // ---- Flugphase: Eingabe bestimmen und Flugphysik rechnen
       let eingabe = d.eingabe;
-      if (d.eingabeFn) eingabe = d.eingabeFn(dt, zeit, d) || eingabe;
+      if (d.eingabeFn) { eingabe = (d.entscheidung !== undefined ? d.entscheidung : d.eingabeFn(dt, zeit, d)) || eingabe; d.entscheidung = undefined; }
+      if (eingabeFilter) eingabe = eingabeFilter(d, eingabe);      // Greifen (griff.js): unter Last nur abwärts, als Beute gar nicht
       d.letzteEingabe = eingabe;
       d.flug.setzeSimZeit(zeit);
       const fz = d.flug.aktualisiere(dt, eingabe);
@@ -484,7 +490,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         tempo: fz.tempo, nicken: eingabe.nicken || 0,
         boost: fz.boostAktiv, steigt: fz.steigt, pitch: fz.pitch,
         yaw: fz.yaw, rolleRichtung: fz.rolleRichtung, spucken: !!(eingabe && eingabe.spucken),
-        schwebt: !!fz.schwebt, kopfExtra: fz.kopfExtra || 0,
+        schwebt: !!fz.schwebt, kopfExtra: fz.kopfExtra || 0, ...(griffPose ? griffPose(d) : null),
       });
 
       schutzUndBlitz(d, zeit);
@@ -522,6 +528,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     drachen, hinzu, finde, entferne, aktualisiere, kugeln, uebersicht,
     sterbe, wiedereinstieg, spielerDrache, setzeNest, abheben, nestInfo,
     parkiere, abhebenHier, setzeFernLage,
+    setzeGriff: (filter, pose) => { eingabeFilter = filter; griffPose = pose; },
     spielerId: () => { const s = spielerDrache(); return s ? s.id : null; },
     konstanten: { GESUNDHEIT_MAX, WIEDEREINSTIEG_WARTEN, SCHUTZ_DAUER },
     // Test-/Debug-Hilfen

@@ -17,5 +17,6 @@ Zahlen in Klammern sind Nummern auf freesound.org.
 - **Flügelschläge:** selbst erzeugt
 - **Musik** (opengameart.org, CC0): „Beautiful Forest“ von nene, „Fantasy Orchestral Theme“ von Joth, „Determined Pursuit“ von Emma_MA,
   „Epic Boss Battle“ von Juhani Junkala (SubspaceAudio), „Battle Theme A“ von cynicmusic
+- **Schaf 1–3:** mikewest (414342), Yuval (210511) · **Fallender Bewohner:** „Wilhelm Scream“, qubodup (813308)
 - **Vulkan (Knall):** craigsmith (675740) · **Vulkan (Grollen):** „Volcanic Eruption“, craigsmith (438689) · **Glocken:** „Bells – Tocsin“, Vrymaa (770122)
 - **Wassertornado:** „Rushing River Loop“, ThanksForTheInspiration (523022), mit dem Sturmwind von FunWithSound (361487)

@@ -46,6 +46,7 @@ export function installiereSpielTest(spiel) {
     zielpunkt: () => spiel.zielpunkt(),
     spielerId: () => spiel.spielerId(),
     kampfFeedback: () => spiel.kampfFeedback(),
+    tonProtokoll: (an) => spiel.tonProtokoll(an),   // Bild und Ton im Gleichlauf (test/gleichlauf.mjs)
     ton: () => spiel.tonMessung(),   // Prüfung der Geräusche: ausgelöste Einzelgeräusche, Pegel, Schleifen
     tonAufnahme: (sek) => spiel.tonAufnahme(sek),
     melde: (text) => spiel.meldeTest(text),   // Abschuss-Meldung anzeigen (Prüfung der Lage im Hochformat)

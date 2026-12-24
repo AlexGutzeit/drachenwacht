@@ -50,7 +50,7 @@ function erzeugeArt(szene, teile, kapazitaet, schatten) {
     setze(i, matrix) { for (const im of meshes) im.setMatrixAt(i, matrix); },
     anzahl(n) {
       for (const im of meshes) {
-        im.count = n;
+        im.count = n; im.visible = n > 0;      // leere Arten kosteten je Bild eine volle Material-Einrichtung (23.12.)
         // nur den belegten Teil hochladen
         im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, n * 16);
         im.instanceMatrix.needsUpdate = true;
@@ -270,9 +270,10 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
     hindernisse.push({ art: "baum", x: b.x, z: b.z, fuss: b.y, stamm: 0.5 * b.groesse, stammBis: h * 0.45,
       y: b.y + h * (b.nadel ? 0.5 : 0.62), rx: h * (b.nadel ? 0.27 : 0.3), ry: h * (b.nadel ? 0.45 : 0.36) });
   }
+  const KOLLISION_RAND = 1.2;          // halbe Dicke von Körper/Flügel
   const HINDERNIS_RASTER = 24, hindernisRaster = new Map();
   for (const o of hindernisse) {
-    const r = Math.max(o.rx, o.rz || o.rx);
+    const r = Math.max(o.rx, o.rz || o.rx) + KOLLISION_RAND;      // samt Rand – sonst fehlten Treffer knapp jenseits einer Rastergrenze (24.12.)
     for (let i = Math.floor((o.x - r) / HINDERNIS_RASTER); i <= Math.floor((o.x + r) / HINDERNIS_RASTER); i++)
       for (let j = Math.floor((o.z - r) / HINDERNIS_RASTER); j <= Math.floor((o.z + r) / HINDERNIS_RASTER); j++) {
         const k = i * 100000 + j;
@@ -281,7 +282,6 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
       }
   }
   const hindernisPos = new THREE.Vector3();
-  const KOLLISION_RAND = 1.2;          // halbe Dicke von Körper/Flügel
   /** Trifft Punkt p (Welt) einen Baum oder Felsen? → { art, position } oder null */
   function kollidiert(p) {
     const liste = hindernisRaster.get(Math.floor(p.x / HINDERNIS_RASTER) * 100000 + Math.floor(p.z / HINDERNIS_RASTER));

@@ -65,6 +65,7 @@ export const SCHUB = { SCHUB_SCHWEBEN, SCHUB_REISE, SCHUB_BOOST };
 /** Ausdauer eines Drachen (flug.js führt sie als `boost`). */
 export function ausdauerVon(d) {
   if (!d) return 1;
+  if (d.flug && d.flug.ausdauer) return d.flug.ausdauer();      // (info() rechnet dafür Boden und Lage mit)
   const i = d.flug && typeof d.flug.info === "function" ? d.flug.info() : null;
   return i ? i.boost : 1;
 }
@@ -130,6 +131,10 @@ export function erzeugeSchubRegler({ holeFz, feindVon, hoehe, holeAusweich = () 
       if (wunsch < SCHUB_SCHWEBEN && ausdauer < KI_SCHWENKE_AUSDAUER) wunsch = KI_SCHUB_GRUND;
       if (wunsch >= SCHUB_BOOST && ausdauer < KI_BOOST_AUSDAUER) wunsch = KI_SCHUB_GRUND;
     }
+    // Claude 24.12.: auch im Notfall nur boosten, solange Ausdauer da ist. Der Hebel blieb auf „Boost“ stehen, dabei erholt sich nichts – die KI flog den
+    // Rest der Jagd ohne Boost und ohne Rolle
+    if (ausdauer <= 0.03) ki.boostLeer = true; else if (ausdauer > 0.35) ki.boostLeer = false;
+    if (ki.boostLeer && wunsch >= SCHUB_BOOST) wunsch = KI_SCHUB_GRUND;
     wunsch = Math.max(0, Math.min(1, wunsch));
 
     ki.schub = wunsch;

@@ -17,6 +17,7 @@ const pruefe = (n, b, i = "") => { b ? ok++ : schlecht++; console.log(`${b ? "OK
 async function starteServer(env = {}) {
   const p = spawn(process.execPath, ["spielserver.mjs"], { cwd: new URL("../server", import.meta.url).pathname,
     env: { ...process.env, PORT: String(PORT), DW_TEST: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  process.on("exit", () => { try { p.kill(); } catch {} });
   p.aus = ""; p.stdout.on("data", d => { p.aus += d; }); p.stderr.on("data", d => { p.aus += d; });
   p.beendet = false; p.on("exit", () => { p.beendet = true; });
   for (let i = 0; i < 50; i++) { try { if ((await gesund()).ok) break; } catch {} await pause(100); }
@@ -97,7 +98,7 @@ class C {
   await x1.warte("raum");
   x2.s({ t: "erstelle", name: "B" });
   const f = await x2.warte("fehler", 2000);
-  pruefe("zweiter Raum von derselben Adresse abgelehnt", !!f && /schon einen Raum/.test(f.text), f ? f.text : "");
+  pruefe("zweiter Raum von derselben Adresse abgelehnt", !!f && /schon einen offenen Raum/.test(f.text), f ? f.text : "");
   const viele = [];
   for (let i = 0; i < 8; i++) viele.push(new C());
   await pause(1200);
@@ -130,7 +131,7 @@ class C {
 
 // ---------------------------------------------------------------- 5) Schrott + Lage unter der Erde
 {
-  const srv = await starteServer({});
+  const srv = await starteServer({ DW_MAX_RAEUME: "9", DW_RAEUME_PRO_ADRESSE: "9" });
   const a = new C(); a.mitZustand = true; await a.offen;
   a.s({ t: "erstelle", name: "Fuzz" });
   await a.warte("raum");
@@ -144,14 +145,17 @@ class C {
     { t: "annehmen", spieler: {} }, { t: "entfernen", spieler: "__proto__" }, { t: "chat", text: "x".repeat(3000) },
     { t: "chat", text: 5 }, { t: "wieder", schluessel: {} }, { t: "zurueckInRaum", schluessel: "constructor" },
     { t: "raumname", name: 7 }, { t: "abheben", id: 99 }, { t: "start" }, { t: "zurueck" }, "x".repeat(5000)];
-  for (let runde = 0; runde < 3; runde++) for (const sx of schrott) {
-    if (a.zu) { const neu = new C(); neu.mitZustand = true; await neu.offen; a.ws = neu.ws; a.zu = false; }
-    a.s(sx); await pause(20);
+  // Claude 24.12.: Jede Runde wieder in einem Raum mit laufender Runde – vorher prüfte nur der erste Durchgang wirklich, danach hing die neue Verbindung in keinem Raum
+  const antworten = []; let c = a;
+  for (let runde = 0; runde < 3; runde++) {
+    if (runde) { antworten.push(...c.n); if (!c.zu) c.s({ t: "verlassen" }); c = new C(); c.mitZustand = true; await c.offen; c.s({ t: "erstelle", name: "Schrott" + runde }); await c.warte("raum"); c.s({ t: "einstellungen", dauerMin: 1, bots: { art: "gleich", plus: 0 } }); c.s({ t: "start" }); await c.warte("los", 15000); }
+    for (const sx of schrott) { if (c.zu) break; c.s(sx); await pause(60); }
   }
+  antworten.push(...c.n);
   await pause(800);
   let lebt = false; try { lebt = (await gesund()).ok; } catch {}
   pruefe("Dienst übersteht Schrott-Nachrichten", lebt && !srv.beendet);
-  const intern = a.n.filter(x => x.t === "fehler").map(x => x.text).filter(t => /rechnung:|nachricht:|start:|\/home|\/usr|\.mjs|\.js\b|at /.test(t));
+  const intern = antworten.filter(x => x.t === "fehler").map(x => x.text).filter(t => /rechnung:|nachricht:|start:|\/home|\/usr|\.mjs|\.js\b|at /.test(t));
   pruefe("keine internen Fehlertexte an den Client", intern.length === 0, intern.slice(0, 2).join(" | "));
   // frische Verbindung, neue Runde, Lage unter der Erde melden
   const b = new C(); b.mitZustand = true; await b.offen;
@@ -169,7 +173,7 @@ class C {
   b.n.length = 0;
   const z1 = await b.warte("zustand", 2000);
   const ich = z1.daten.drachen.find(d => d.i === los2.dracheId);
-  pruefe("Position unter der Erde wird auf den Boden angehoben", ich && ich.p[1] > 0, JSON.stringify(ich && ich.p));
+  pruefe("Position unter der Erde wird auf den Boden angehoben", ich && ich.ph === "f" && ich.p[1] > 20, JSON.stringify(ich && [ich.ph, ich.p]));      // die Nester liegen auf gut 40 m – im Berg (y ≈ 1) wäre falsch
   await stoppe(srv);
 }
 // ---------------------------------------------------------------- 6) Versionsabgleich

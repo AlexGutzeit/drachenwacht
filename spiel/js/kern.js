@@ -27,6 +27,7 @@ import { erzeugeKI } from "./ki.js";
 import { erzeugeKampf } from "./kampf.js";
 import { erzeugePartikelSystem } from "./partikel.js";
 import { erzeugeStrahlen } from "./strahlen.js";
+import { erzeugeGriffSystem } from "./griff.js";
 import { erzeugeFeuerSystem } from "./feuer.js";
 import { erzeugeBrennSystem } from "./brennen.js";
 import { erzeugeDampfSystem, STRAHL_DAMPF_STAERKE, STRAHL_DAMPF_MAX, STRAHL_DAMPF_RADIUS, TORNADO_DAMPF_STAERKE,
@@ -82,7 +83,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   const dampfSys = erzeugeDampfSystem();
   if (!netzModus) strahlen.setzeHausTreffer((art, zielTyp, id, menge, pos) => {
     if (zielTyp === "haus") brennen.reaktionHaus(id, art, menge, pos);
-    else if (zielTyp === "boden" && art === "feuer") brennen.feuerNaehe(pos, menge);
+    else if (zielTyp === "boden") { if (art === "feuer") brennen.feuerNaehe(pos, menge); else brennen.wasserNaehe(pos, menge); }
     // Etappe 5a: Wasser trifft ein brennendes Haus -> Dampffeld
     if (art === "wasser" && zielTyp === "haus") {
       const haus = stadt.haeuser.find(h => h.id === id);
@@ -174,19 +175,26 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       abgeliefert: (i) => { modus.ereignisEi("abgeliefert", i.id); modus.abgeliefern(i); },
     } });
 
+  // Greifen (Alex 23.12.2026, griff.js): Drachen packen Drachen
+  const griffSys = erzeugeGriffSystem({ verwaltung, hohen: welt.hohen, stadt, lavaAbstand: (x, z) => quellenSys.feldAbstand(x, z), holeEi: () => eiSys, netz: () => netzModus });
+  verwaltung.setzeGriff((d, e) => griffSys.filtere(d, e), (d) => griffSys.packt(d) ? { greift: true } : griffSys.gebunden(d) ? { gepackt: true } : null);
+  griffSys.beiEreignis((e) => emit(e)); eiSys.setzeGesperrt((d) => griffSys.gebunden(d));
+
   // KI-Steuerung (Etappe 3b)
   const ki = erzeugeKI({ verwaltung, hohen: welt.hohen, stadt, hoehlen: hoehlenSys, strahlen,
-    quellen: quellenSys, katapult: katapultSys, tornado: tornadoSys, dampf: dampfSys,
+    quellen: quellenSys, katapult: katapultSys, tornado: tornadoSys, dampf: dampfSys, griff: griffSys,
     holeEi: () => eiSys });
 
   // ---------------------------------------------------------------
   // Etappe 6b2: Netz-Modus – Übernahme des Server-Zustands
   let eigeneDracheId = null;             // Drache-Id des eigenen Drachen (aus "los")
-  let abhebenGemeldet = false;           // Client hat "abheben" gemeldet – Server-Phasen "n" nicht mehr nachziehen
+  let netzVerlust = 0;                   // Client: seit dem letzten Schritt verlorene eigene Gesundheit (Rückmeldung)
+  let abhebenSeit = 0, abhebenGemeldet = false;           // Client hat "abheben" gemeldet – Server-Phasen "n" nicht mehr nachziehen
   let einmalNetzLage = false;            // Etappe 6c: Wiederverbinden – eigene Lage einmal vom Server übernehmen
   const ferneDrachen = new Map();        // Server-Drache-Id -> {d, zustand}
   let rundeDaten = { modus: "stadt", laeuft: false, zeitRest: 0, rundeNr: 1, rundenSiege: {} };
   let katapultDaten = null;
+  const netzNamen = new Map();      // Mehrspieler-Client: Server-Drachen-Id -> Spielername (aus „los“)
   let tornadoLadungNetz = null;   // Claude 12.12.: {w, f, aw, af} Ladung + Abklingzeit vom Server (HUD im Mehrspieler)
 
   /** Server-Zustand (zustand.daten, 20×/s) übernehmen: fremde Drachen
@@ -200,6 +208,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       if (s.i === eigeneDracheId) {
         const d = spieler;
         if (!d) continue;
+        if (d.lebt && s.ph === "f" && d.gesundheit - s.g > 0) netzVerlust += d.gesundheit - s.g;
         d.gesundheit = s.g;
         // Tank/Glut: der Server rechnet (Dampf, Brunnen, Glut saugen) – die eigene Anzeige folgt ihm
         if (Array.isArray(s.v)) strahlen.setzeVorrat(d.id, { tank: +s.v[0] || 0, glut: +s.v[1] || 0 });
@@ -214,25 +223,33 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         if (s.ph === "n") {
           // Nach einem gemeldeten Abheben darf der Server (der noch nicht
           // bestätigt hat) den lokalen Drache nicht zurück in das Nest ziehen.
-          if (!abhebenGemeldet && d.phase !== "nest" && d.lebt) verwaltung.setzeNest(d, zeit);
+          // Claude 23.12.: Meldet der Server „im Nest“, gilt das auch für einen Drachen, der hier noch tot ist (Tod im Hintergrund oder im Zwischenbild) oder unsichtbar
+          // (ein verspätetes „wartet“) – vorher blieb der eigene Drache dann bis zum Rundenende tot bzw. unsichtbar
+          if (!d.lebt || d.phase === "wartet" || !d.gruppe.visible) { abhebenGemeldet = false; verwaltung.wiedereinstieg(d, zeit); }
+          else if (!abhebenGemeldet && d.phase !== "nest") verwaltung.setzeNest(d, zeit);
+          else if (abhebenGemeldet && zeit - abhebenSeit > 1.2) { abhebenSeit = zeit; emit({ typ: "abhebenNochmal" }); }      // die Meldung ging unterwegs verloren – sonst flöge er nur auf dem eigenen Bildschirm
         }
         else if (s.ph === "f") {
           abhebenGemeldet = false;
           if (!d.lebt) verwaltung.wiedereinstieg(d, zeit);
         }
         else if ((s.ph === "s" || s.ph === "t") && d.lebt) verwaltung.sterbe(d, zeit);
-        else if (s.ph === "w" && d.phase !== "wartet") { d.phase = "wartet"; d.gruppe.visible = false; }
+        else if (s.ph === "w" && d.phase !== "wartet" && !(d.lebt && d.phase === "nest")) { d.phase = "wartet"; d.gruppe.visible = false; abhebenGemeldet = false; }
         continue;
       }
       let eintrag = ferneDrachen.get(s.i);
       if (!eintrag && s.ph !== "w" && s.ph !== "t") {
         const d = verwaltung.hinzu({ art: s.a ? "feuer" : "wasser", team: s.t ? "feuer" : "wasser",
           steuerung: "fern", spielerId: "netz" + s.i });
+        d.netzId = s.i; d.spielerName = netzNamen.get(s.i) || "";
         eintrag = { d };
         ferneDrachen.set(s.i, eintrag);
       }
       if (!eintrag) continue;
-      if (s.ph === "w" || s.ph === "t") { eintrag.d.gruppe.visible = false; continue; }
+      eintrag.d.netzTot = s.ph === "s" || s.ph === "t" || s.ph === "w";      // für den Todesschrei (ton.js)
+      // Claude 24.12.: Leben und Tod der anderen übernehmen. Vorher standen ihre Balken immer auf 100 %, und über Abgeschossenen schwebte der Balken weiter
+      eintrag.d.gesundheit = s.g; eintrag.d.lebt = !eintrag.d.netzTot; eintrag.d.netzPhase = s.ph;
+      if (s.ph === "w" || s.ph === "t") { eintrag.d.gruppe.visible = false; if (eintrag.zustand) eintrag.zustand.sp = 0; continue; }
       eintrag.d.gruppe.visible = true;
       eintrag.zustand = s;
     }
@@ -252,7 +269,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     // zeichnet sie mit der vorhandenen Optik, der Einschlag kommt als Ereignis)
     katapultDaten = daten.katapult || null;
     tornadoLadungNetz = daten.tl || null;
-    if (netzModus) katapultSys.uebernehmeNetz(katapultDaten ? katapultDaten.f : []);
+    if (netzModus) katapultSys.uebernehmeNetz(katapultDaten ? katapultDaten.f : [], katapultDaten);
     // ---- Ei (nur Anzeige; die Regeln rechnet der Server)
     if (daten.ei && daten.ei.z) {
       if (rundeDaten.modus === "ei") {
@@ -271,6 +288,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     const tl = Array.isArray(daten.tornados) ? daten.tornados : [];
     if (netzModus) tornadoSys.uebernehme(tl);
     // ---- Rundenstand
+    if (netzModus) griffSys.uebernehme(daten.griff, (i) => i === eigeneDracheId ? spieler : (ferneDrachen.get(i) || {}).d || null);
     if (daten.runde) rundeDaten = daten.runde;
   }
 
@@ -301,7 +319,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     spieler.gruppe.position.set(h.ausgang.x, h.ausgang.y, h.ausgang.z);
     spieler.gruppe.rotation.set(0, yaw, 0);
     spieler.gesundheit = 100;
-    spieler.lebt = true;
+    spieler.lebt = true; spieler.aufprallZeit = -100;      // sonst galt die Wartezeit nach dem nächsten Tod schon als abgelaufen (24.12.)
     spieler.phase = "flug";
   }
 
@@ -338,7 +356,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     kampf.raeumeMeldungen();   // keine Abschuss-Meldung der alten Runde in die neue mitnehmen
     katapultSys.reset();
     quellenSys.reset();
-    tornadoSys.reset();
+    tornadoSys.reset(); griffSys.raeume();
     spur.reset();
     ki.alleEntfernen();
     // Etappe 6b1: Mehrspieler – ferngesteuerte Drache in ihre Nester, Bots
@@ -366,6 +384,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       spieler.gruppe.visible = false;
       spieler.flug.setze({ pos: [480, 130, 480], kurs: 135 });
       spieler.gruppe.position.set(480, 130, 480);
+      // Claude 24.12.: wirklich aus dem Spiel. Der unsichtbare Drache flog sonst über die Karte, schluckte Strahlen, fing Feuerbälle ab und zählte beim Tornado als Wasserdrache mit
+      spieler.lebt = false; spieler.phase = "wartet"; spieler.aufprallZeit = -100;
     }
     // Teams 3 gegen 3: ohne Spieler 3 KI im eigenen Team, sonst 2 + Spieler
     for (let i = 0; i < (runde.ohneSpieler ? 3 : 2); i++) {
@@ -382,7 +402,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
    * mit ihrer Id erhalten – der Client kennt seine Drache-Id. */
   function aufstellungMehrspieler(runde) {
     for (const m of msKonfig.spieler) {
-      let d = verwaltung.drachen.find(x => x.steuerung === "fern" && x.spielerId === m.id) || null;
+      let d = verwaltung.drachen.find(x => x.spielerId === m.id && x.steuerung !== "spieler") || null;
+      if (d && d.steuerung !== "fern") { d.steuerung = "fern"; d.eingabeFn = null; }      // war gerade auf dem Heimflug (Verbindung weg) – sonst entstand ein zweiter Drache
       if (d && (d.art !== m.art || d.team !== m.team)) {
         verwaltung.entferne(d.id);   // Team/Art darf sich vor dem Start nicht ändern – Absicherung
         d = null;
@@ -485,7 +506,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       // Frischer Schuss: „Spucken“ (das noch gehalten wird) löst kein Abheben aus
       if (gesperrtSpucken.get(d.id) && !(eg || {}).spucken) gesperrtSpucken.delete(d.id);
       // Etappe 5a: Nest-/Katapult-Phase – Eingabe (oder Tipp) hebt ab
-      const imZielmodus = katapultSys.zielmodusAktiv();
+      const imZielmodus = katapultSys.zielmodusAktiv() && katapultSys.info().benutzer === d.id;      // nur der eigene Zielmodus sperrt das Abheben (24.12.)
       const wartend = (d.phase === "nest" ||
         (d.phase === "geparkt" && !imZielmodus)) && d.lebt;
       if (!wartend) nestTipp = false;
@@ -497,6 +518,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           const zielAn = katapultSys.zielmodusAktiv();
           if (d.phase === "geparkt") verwaltung.abhebenHier(d, zeit);
           else verwaltung.abheben(d, zeit);
+          if (netzModus) emit({ typ: "abgehoben" });      // der Server muss es erfahren – auch bei gehaltenem Knüppel oder Gamepad (23.12.)
           if (zielAn) { katapultSys.verlasseZielmodus(); emit({ typ: "katapultZiel", aktiv: false }); }
         }
         d.eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false };
@@ -510,6 +532,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     if (!netzModus) ki.aktualisiere(zeit);
 
     verwaltung.aktualisiere(dt, zeit);
+    griffSys.aktualisiere(dt, zeit);
 
     // Quellen (Etappe 4): Tank/Glut/Heilen für ALLE Drachen nach den
     // aktuellen Positionen prüfen (gleiche Regeln für Spieler und KI)
@@ -534,7 +557,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       // Die WIRKSAME Eingabe zählt (KI liefert sie per eingabeFn)
       const wirksam = d.letzteEingabe || d.eingabe;
       const spucken = !!(wirksam && wirksam.spucken);
-      if (!spucken) continue;
+      if (!spucken || griffSys.gebunden(d)) continue;
       const md = maulDaten(d);
       const fz = d.letztesErgebnis;
       const tempo = fz ? fz.tempo : 20;
@@ -559,10 +582,11 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       quellen: strahlQuellen, drachentreffer: strahlen.holeDrachentreffer(),
       quellenErgebnisse,
     });
+    else { kampf.netzRueckmeldung(dt, zeit, strahlen.holeDrachentreffer(), strahlQuellen, spieler, netzVerlust); netzVerlust = 0; }
 
     // Netz-Modus: Häuser-State kommt vom Server (kein lokales Brennen),
     // Tornado/Ei/Modus/Katapult rechnet ebenfalls nur der Server.
-    if (!netzModus) brennen.aktualisiere(dt, zeit);
+    if (!netzModus) brennen.aktualisiere(dt, zeit); else brennen.netzSchritt(dt);
     // Etappe 5b: Tornado (Ladung/Kreis-Erkennung, Zug, Wirkung, Optik)
     // (Netz-Modus: der Client folgt der Server-Lage weich – 6b3)
     if (!netzModus) tornadoSys.aktualisiere(dt, verwaltung.drachen);
@@ -645,7 +669,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         if (!pd.lebt || pd.phase !== "flug" || dist > katapultSys.konstanten.KATAPULT_NAHE + 10 ||
             bodenAbstand > katapultSys.konstanten.KATAPULT_HOEHE) pd.katapultSperre = false;
       }
-      if (!spielerAmKatapult && kz.bereit && !katapultSys.zielmodusAktiv()) {
+      if (!spielerAmKatapult && (netzModus ? !!(katapultDaten && katapultDaten.b) : kz.bereit) && !katapultSys.zielmodusAktiv()) {      // am Client gilt der Ladestand des Servers
         // Heranfliegen < 25 m und < 30 m über Grund -> Zielmodus
         // (Etappe 6b1: jeder Spieler-/Fern-Drache, nicht nur der Einzel-Spieler)
         for (const pd of verwaltung.drachen) {
@@ -653,14 +677,14 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           // Zielmodus (ferne Drachen parkt der Server, nicht der Client)
           if (netzModus && pd.steuerung !== "spieler") continue;
           if ((pd.steuerung !== "spieler" && pd.steuerung !== "fern") ||
-              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer" || pd.katapultSperre) continue;
+              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer" || pd.katapultSperre || griffSys.gebunden(pd) || griffSys.faengtSich(pd)) continue;      // mitten im Griff parkt niemand
           const dist = Math.hypot(pd.gruppe.position.x - kz.x,
             pd.gruppe.position.z - kz.z);
           const bodenAbstand = pd.gruppe.position.y - Math.max(welt.hohen.hill(
             pd.gruppe.position.x, pd.gruppe.position.z), 0);
           if (dist < katapultSys.konstanten.KATAPULT_NAHE &&
               bodenAbstand < katapultSys.konstanten.KATAPULT_HOEHE) {
-            katapultSys.oeffneZielmodus(pd);
+            katapultSys.oeffneZielmodus(pd); spuckenVorher.set(pd.id, true);      // beim Anflug gehaltenes Spucken feuert nicht sofort
             emit({ typ: "katapultZiel", aktiv: true });
             break;
           }
@@ -696,7 +720,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           tempo: fz ? +fz.tempo.toFixed(1) : 0,
           phase: d.phase,
           gesundheit: Math.round(d.gesundheit),
-          spuckt: !!(d.letzteEingabe && d.letzteEingabe.spucken),
+          spuckt: !!(d.lebt && d.phase === "flug" && d.letzteEingabe && d.letzteEingabe.spucken),      // Tote spuckten beim Mitspieler weiter (24.12.)
           // Claude 12.12.: Vorrat der Spielerdrachen mitschicken (Anzeige am Client = Stand am Server)
           ...(d.steuerung === "fern" ? { vorrat: (() => { const v = strahlen.vorrat(d.id); return [+v.tank.toFixed(2), +v.glut.toFixed(2)]; })() } : {}),
         };
@@ -705,7 +729,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         id: h.id, zustand: h.zustand, feuer: h.feuer,
         gesundheit: h.gesundheit, aufbau: h.aufbau, naesse: Math.round((h.naesse || 0) * 20) / 20,   // 5-%-Schritte (weniger Netz)
       })),
-      tornados: tornadoSys.tornados(),
+      tornados: tornadoSys.tornados(), griff: griffSys.bild(),
       katapult: katapultSys.info(),
       tornadoLadung: { l: tornadoSys.ladung(), a: tornadoSys.abklingen(), k: tornadoSys.kreisStand() },
       ei: eiSys.info(),
@@ -734,7 +758,8 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     // Etappe 6b2: Netz-Modus (Mehrspieler-Client)
     istNetz: () => netzModus,
     setzeEigeneDracheId: (id) => { eigeneDracheId = id; },
-    setzeAbhebenGemeldet: (an) => { abhebenGemeldet = !!an; },
+    setzeNetzNamen: (liste) => { netzNamen.clear(); for (const [id, name] of liste || []) netzNamen.set(id, String(name)); },
+    setzeAbhebenGemeldet: (an) => { abhebenGemeldet = !!an; abhebenSeit = zeit; },
     // Etappe 6c: beim Wiederverbinden die eigene Lage einmal aus dem Server-Zustand übernehmen
     setzeEinmalNetzLage: (an) => { einmalNetzLage = !!an; },
     uebernehme,
@@ -743,6 +768,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     holeKatapultNetz: () => katapultDaten,
     holeTornadoLadungNetz: () => tornadoLadungNetz,
     /** Tornado-Ruf (Claude 13.12.): Ein lebender menschlicher Drache ruft sein Team zum Tornado. true = angenommen. */
+    griffSys, greifTaste: (dracheId) => griffSys.taste(dracheId),
     rufeTornado: (dracheId) => {
       const d = verwaltung.finde(dracheId);
       if (!d || !d.lebt || !d.spieler) return false;

@@ -19,7 +19,7 @@
 // hoehlen.js bleibt unverändert).
 
 import * as THREE from "three";
-import { baueLavafeld, LAVAFELD_HALBACHSEN } from "./lavaspalte.js";
+import { baueLavafeld, LAVAFELD_HALBACHSEN, setzeLavafeldFlaeche } from "./lavaspalte.js";
 
 // ---- Konstanten (Gleichgewichtstabelle; Notiz in NOTIZEN.md)
 const QUELLE_GROSS_RATE = 0.3;      // Vorrat/s an der großen Quelle
@@ -27,19 +27,31 @@ const HEILUNG_RATE = 5;             // Gesundheit/s NUR an der großen Quelle
 const NACHTANK_HOEHE = 12;          // m über See/Lava (Tankhöhe)
 // Lavafeld (Alex 07.12.: eine 30-m-Spalte ist zum Heilen viel zu kurz – über dem See kann man kreisen):
 // Heil-/Tankbereich = Ellipse über dem ganzen Feld (Halbachsen aus lavaspalte.js, Kurvenkreis bei 25 m/s ≈ 44 m)
-const LAVASPALTE_LAENGE = LAVAFELD_HALBACHSEN.laengs * 2;   // m (für info/quellen())
-const LAVASPALTE_BREITE = LAVAFELD_HALBACHSEN.quer * 2;
+const ZONE_MIN = 7500;              // m²: so groß ist jede Heilzone mindestens (kleine Seen bekommen den Uferstreifen dazu) – 23.12.
 const BRUNNEN_RATE = 0.15;          // Vorrat/s am Brunnen
 const BRUNNEN_NACHFUELLEN = 0.02;   // Brunnen-Vorrat/s
 const BRUNNEN_SEITLICH = 10;        // m seitliche Reichweite
 const BRUNNEN_HOEHE = 15;           // m darüber
 const GLUT_HAEUSER_RATE = 0.15;     // Vorrat/s an brennenden Häuser
 const GLUT_HAEUSER_DISTANZ = 15;    // m
-const FEUERHOEHLE_REICHweite = 20;  // m um den Ausgang der Feuerhöhle
+const HOEHLE_REICHweite = 20;       // m um den Ausgang der eigenen Höhle
 
 export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer, hoehlen, brennen }) {
   const see = hohen.see;
   const markt = stadt.markt;
+  // Claude 23.12.: beide Heilzonen gleich groß. Seefläche auszählen (3-m-Raster, wie pruefeSee); ist der See zu klein, gilt der flachste
+  // Uferstreifen mit, bis ZONE_MIN erreicht ist (seeGrenze = Geländehöhe, bis zu der geheilt wird). Danach das Lavafeld auf dieselbe Fläche.
+  let seeGrenze = 0, zone = 0;
+  {
+    const R = see.radius * 1.05, werte = []; let nass = 0;
+    for (let x = -R; x <= R; x += 3) for (let z = -R; z <= R; z += 3) { if (x * x + z * z >= R * R) continue; const h = hohen.hill(see.x + x, see.z + z); if (h <= 0) nass++; else werte.push(h); }
+    const noetig = Math.ceil(ZONE_MIN / 9);
+    if (nass < noetig) { werte.sort((a, b) => a - b); seeGrenze = werte[Math.min(werte.length - 1, noetig - nass - 1)] || 0; nass = noetig; }
+    zone = nass * 9;
+  }
+  hohen.seeGrenze = seeGrenze;                                       // auch für den Tornado-Kreis (tornado.js)
+  setzeLavafeldFlaeche(zone);
+  const FELD = { ...LAVAFELD_HALBACHSEN };
 
   // ------------------------------------------------------------ Lavaspalte: Ort
   // Gleich weit vom Marktplatz wie die Seemitte, gegenüberliegend, auf Land
@@ -58,7 +70,7 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
   function tauglich(p) {
     const h = hohen.hill(p.x, p.z);
     // das ganze Feld muss auf Land liegen und darf nicht in den Hang laufen
-    const { laengs, quer } = LAVAFELD_HALBACHSEN;
+    const { laengs, quer } = FELD;
     for (const [lx, lz] of [[laengs, 0], [-laengs, 0], [0, quer], [0, -quer]]) {
       const q = feldPunkt(p, lx, lz), hq = hohen.hill(q.x, q.z);
       if (hq < 1.5 || Math.abs(hq - h) > 14) return false;
@@ -91,7 +103,7 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
     // (auch von tornado.js benutzt: Kreisbereich über der Lavaspalte)
     const dx = x - lavaspalte.x, dz = z - lavaspalte.z;
     const lx = dx * Math.cos(lavaWinkel) - dz * Math.sin(lavaWinkel), lz = dx * Math.sin(lavaWinkel) + dz * Math.cos(lavaWinkel);
-    return Math.hypot(lx / LAVAFELD_HALBACHSEN.laengs, lz / LAVAFELD_HALBACHSEN.quer);
+    return Math.hypot(lx / FELD.laengs, lz / FELD.quer);
   }
 
   // ------------------------------------------------------------ Lavafeld: Optik (lavaspalte.js)
@@ -131,7 +143,7 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
   function pruefeSee(d, out) {
     const p = d.gruppe.position;
     const h = hohen.hill(p.x, p.z);
-    if (!(h <= 0 && Math.hypot(p.x - see.x, p.z - see.z) < see.radius * 1.05)) return;
+    if (!(h <= seeGrenze && Math.hypot(p.x - see.x, p.z - see.z) < see.radius * 1.05)) return;
     if (p.y > NACHTANK_HOEHE) return;
     const hoeheUeber = Math.max(0, p.y);
     const rate = QUELLE_GROSS_RATE * (1 - 0.5 * Math.min(1, hoeheUeber / NACHTANK_HOEHE));
@@ -176,16 +188,18 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
     }
   }
 
-  function pruefeFeuerhoehle(d, out) {
+  // Claude 23.12.: gilt für BEIDE Seiten – die Lava an der Feuerhöhle bzw. der Wasserfall an der Wasserhöhle. Vorher heilte und tankte nur
+  // Feuer am eigenen Nest (182 gegen 65 Heilbeginne in 16 Runden Team-Kampf).
+  function pruefeHoehle(d, out) {
     if (!hoehlen || !hoehlen.hoehlen) return;
-    const h = hoehlen.hoehlen.feuer;
+    const h = hoehlen.hoehlen[d.art];
     if (!h) return;
     const p = d.gruppe.position;
     const a = h.ausgang;
     const dist = Math.hypot(p.x - a.x, p.z - a.z);
-    if (dist > FEUERHOEHLE_REICHweite || p.y - a.y > NACHTANK_HOEHE + 4) return;
-    strahlen.fuelleVorrat(d.id, 0, QUELLE_GROSS_RATE * dtAkt);
-    out.heilt = true; out.tanktGross = true; out.quelle = "feuerhoehle";
+    if (dist > HOEHLE_REICHweite || p.y - a.y > NACHTANK_HOEHE + 4) return;
+    if (d.art === "feuer") strahlen.fuelleVorrat(d.id, 0, QUELLE_GROSS_RATE * dtAkt); else strahlen.fuelleVorrat(d.id, QUELLE_GROSS_RATE * dtAkt, 0);
+    out.heilt = true; out.tanktGross = true; out.quelle = d.art + "hoehle";
   }
 
   function pruefeBrennendeHaeuser(d, out) {
@@ -242,10 +256,11 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
       const out = { heilt: false, tanktGross: false, quelle: null };
       if (d.art === "wasser") {
         pruefeSee(d, out);
+        if (!out.tanktGross) pruefeHoehle(d, out);
         if (!out.tanktGross) pruefeBrunnen(d, out);
       } else {
         pruefeLavaspalte(d, out);
-        if (!out.tanktGross) pruefeFeuerhoehle(d, out);
+        if (!out.tanktGross) pruefeHoehle(d, out);
         if (!out.tanktGross) pruefeBrennendeHaeuser(d, out);
       }
       ergebnisse.set(d.id, out);
@@ -258,7 +273,7 @@ export function erzeugeQuellen({ szene, partikel, hohen, stadt, strahlen, feuer,
       see: { x: see.x, z: see.z, radius: see.radius },
       lavaspalte: {
         x: +lavaspalte.x.toFixed(1), z: +lavaspalte.z.toFixed(1),
-        laenge: LAVASPALTE_LAENGE, breite: LAVASPALTE_BREITE, y: +lavaY.toFixed(1),
+        laenge: +(FELD.laengs * 2).toFixed(1), breite: +(FELD.quer * 2).toFixed(1), flaeche: Math.round(zone), y: +lavaY.toFixed(1),
       },
       brunnen: {
         x: +markt.x.toFixed(1), z: +markt.z.toFixed(1),

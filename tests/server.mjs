@@ -409,18 +409,12 @@ const abgelehntP = await (async () => {
 })();
 pruefe("ablehnen → P erfährt „abgelehnt“", !!abgelehntP && abgelehntP.master === "S", JSON.stringify(abgelehntP || null));
 
-// Raum C: alle weg → laufende Runde ohne Spieler: Etappe 6c wartet erst
-// DW_LEERZEIT_RUNDE (hier 3 s) – Wiederverbinden soll möglich bleiben.
-let gesund = await (await fetch(GESUND)).json();
+// Raum C: der letzte Spieler verlässt die laufende Runde bewusst → der Raum ist sofort frei (24.12.2026; vorher rechnete er noch 2 min weiter und belegte einen
+// der wenigen Plätze, obwohl niemand zurückkann). Bei einem Verbindungsabriss bleibt er stehen: test/rueckkehr.mjs.
 c2.sende({ t: "verlassen" });
 await pause(500);
-gesund = await (await fetch(GESUND)).json();
-const raumCNochDa = gesund.raeume.some(r => r.id === raumC.id);
-await pause(3200);
-gesund = await (await fetch(GESUND)).json();
-pruefe("laufender Raum ohne Spieler wartet DW_LEERZEIT_RUNDE, dann zu",
-  raumCNochDa && !gesund.raeume.some(r => r.id === raumC.id),
-  `nach 0,5 s: ${raumCNochDa ? "da" : "weg"}, nach 3,7 s: ${gesund.raeume.some(r => r.id === raumC.id) ? "da" : "weg"}`);
+let gesund = await (await fetch(GESUND)).json();
+pruefe("letzter Spieler verlässt die laufende Runde: Raum sofort frei", !gesund.raeume.some(r => r.id === raumC.id), JSON.stringify(gesund.raeume.map(r => r.zustand)));
 pruefe("Speicher je Worker in /gesund", typeof gesund.speicher === "object" && "rssMB" in gesund.speicher);
 
 // Raum A: A und B verlassen → ebenfalls sofort

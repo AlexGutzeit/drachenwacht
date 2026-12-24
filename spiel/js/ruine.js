@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 
-const ASCHE = new THREE.MeshStandardMaterial({ color: 0x2b2724, roughness: 1 });
+const ASCHE = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const SCHUTT = new THREE.MeshStandardMaterial({ color: 0x4a4440, roughness: 1, flatShading: true });
 const KOHLE = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.9, emissive: 0x000000 });
 const GLUT_GEO = new THREE.IcosahedronGeometry(0.35, 0);
@@ -16,10 +16,16 @@ function rauschen(x, z, k) {
   return s - Math.floor(s);
 }
 
-export function baueRuine(geometrie, material, { breite, tiefe, hoehe, zufall = Math.random }) {
+const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node), feinSpeicher = new WeakMap();
+/** Verfeinerte Hausgeometrie; im Browser gemerkt, damit main.js sie in Leerlaufzeiten vorrechnen kann (sonst 15–35 ms Stocken beim Einsturz). */
+export function feineGeometrie(geometrie) {
+  const da = IM_BROWSER && feinSpeicher.get(geometrie); if (da) return da;
+  const g = verfeinere(geometrie.index ? geometrie.toNonIndexed() : geometrie, 1.4); if (IM_BROWSER) feinSpeicher.set(geometrie, g); return g;
+}
+
+export function baueRuine(geometrie, material, { breite, tiefe, hoehe, zufall = Math.random, boden = () => 0.15 }) {
   const gruppe = new THREE.Group();
-  if (geometrie.index) geometrie = geometrie.toNonIndexed();      // z. B. Kirche (prozedural, indiziert)
-  geometrie = verfeinere(geometrie, 1.4);                         // große Wanddreiecke würden sonst zu Riesenscherben
+  geometrie = feineGeometrie(geometrie);                          // große Wanddreiecke würden sonst zu Riesenscherben
   const k = zufall() * 100;
   const wandHoehe = Math.min(hoehe * 0.62, 6.5);
 
@@ -80,17 +86,16 @@ export function baueRuine(geometrie, material, { breite, tiefe, hoehe, zufall = 
   gruppe.add(resteMesh);
 
   // ---- Ascheboden (etwas größer als der Grundriss, unregelmäßiger Rand)
-  const bodenForm = new THREE.Shape();
-  const rx = breite / 2 + 1.6, rz = tiefe / 2 + 1.6, ecken = 14;
-  for (let i = 0; i < ecken; i++) {
-    const a = (i / ecken) * Math.PI * 2, f = 0.85 + 0.25 * rauschen(i, 1, k);
-    const x = Math.cos(a) * rx * f, z = Math.sin(a) * rz * f;
-    if (i === 0) bodenForm.moveTo(x, z); else bodenForm.lineTo(x, z);
-  }
-  const boden = new THREE.Mesh(new THREE.ShapeGeometry(bodenForm).rotateX(Math.PI / 2), ASCHE);
-  boden.position.y = 0.08;
-  boden.receiveShadow = true;
-  gruppe.add(boden);
+  // Claude 24.12.: weich auslaufend und ans Gelände geschmiegt (zeigte vorher nach unten und lag unter der Wiese)
+  const rx = breite / 2 + 1.4, rz = tiefe / 2 + 1.4, ecken = 28, ap = [], af = [], ai = [];
+  const punkt = (a, s, deck) => { const f = s * (0.86 + 0.30 * rauschen(Math.round(a * 4.456), 1, k)), x = Math.cos(a) * rx * f, z = Math.sin(a) * rz * f; ap.push(x, boden(x, z) + 0.10, z); af.push(0.017, 0.014, 0.012, deck); };
+  ap.push(0, boden(0, 0) + 0.10, 0); af.push(0.017, 0.014, 0.012, 0.95);
+  for (const [s, deck] of [[0.45, 0.95], [0.82, 0.85], [1.05, 0.45], [1.34, 0]]) for (let e = 0; e < ecken; e++) punkt(e / ecken * Math.PI * 2, s, deck);
+  for (let e = 0; e < ecken; e++) { const n = (e + 1) % ecken; ai.push(0, 1 + n, 1 + e); for (let q = 0; q < 3; q++) { const a = 1 + q * ecken + e, b = 1 + q * ecken + n, c = a + ecken, d = b + ecken; ai.push(a, b, c, b, d, c); } }
+  const ag = new THREE.BufferGeometry(); ag.setAttribute("position", new THREE.Float32BufferAttribute(ap, 3)); ag.setAttribute("color", new THREE.Float32BufferAttribute(af, 4)); ag.setIndex(ai); ag.computeVertexNormals();
+  const asche = new THREE.Mesh(ag, ASCHE); asche.renderOrder = 1;
+  asche.receiveShadow = true;
+  gruppe.add(asche);
 
   // ---- Schutthaufen (unregelmäßige Brocken) und umgestürzte, verkohlte Balken
   const brocken = new THREE.IcosahedronGeometry(1, 0);

@@ -4,8 +4,12 @@
 // Zielhilfe, Wiedereinstieg. Die KI-Steuerung kommt in Etappe 3b.
 import * as THREE from "three";
 import { beendeLaden } from "./laden.js";   // zuerst: zählt das Laden aller Modelle mit
+import { feineGeometrie, baueRuine } from "./ruine.js";
+import { baueFeuerball } from "./katapult-modell.js";
 import { erzeugeKern } from "./kern.js";    // Etappe 6a: Spielkern (Simulation)
 import { erzeugeZielhilfe } from "./zielhilfe.js";
+import { tornadoSchauer } from "./tornadowolke.js";
+import { erzeugeTornadoprall } from "./tornadoprall.js";      // Wasser- und Feuertornado prallen aufeinander (Claude 24.12.)
 import { erzeugeSteuerung } from "./steuerung.js";
 import { erzeugeKamera } from "./kamera.js";
 import { erzeugeOberflaeche } from "./oberflaeche.js";
@@ -53,7 +57,8 @@ installiereFehlerAnzeige(renderer.domElement);   // Absturz/angehaltene Grafik m
 
 const nachbild = erzeugeNachbild({ renderer });
 beiTageszeit((t) => nachbild.strahlFarbe.setRGB(...t.strahlen));
-let basisPixelRatio = Math.min(window.devicePixelRatio, "ontouchstart" in window ? 1.5 : 2);
+const lesePixelRatio = () => Math.min(window.devicePixelRatio || 1, "ontouchstart" in window ? 1.5 : 2);
+let basisPixelRatio = lesePixelRatio();
 let qualitätsStufe = 0; // 0 = voll, höher = runtergefahren
 
 function anwendenPixelRatio() {
@@ -102,13 +107,15 @@ spur.setzeRauch((x, z, frische) => partikel.dampf.spawn({   // Rauch über der f
 
 let lichter = erzeugeLichterPool({ szene });
 let braende = erzeugeBraende({ szene, stadt, hohen: welt.hohen }); partikel.brandBild = true;
-let flugspuren = erzeugeFlugspuren({ szene, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe });
+let flugspuren = erzeugeFlugspuren({ szene, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe, vorrat: (id) => strahlen.vorrat(id) });
 const neuesStrahlbild = (sz) => { partikel.strahlBild = true; return erzeugeStrahlbild({ szene: sz, pruefe: (x, y, z) => strahlen.pruefeKollision(x, y, z), vorrat: (id) => strahlen.vorrat(id) }); };
 let strahlbild = neuesStrahlbild(szene);
-let stadtleben = erzeugeStadtleben({ szene, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt });
+let stadtleben = erzeugeStadtleben({ szene, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt }); stadtleben.beiFort((e) => ton.greif(e.typ, e.pos));
 let wiese = erzeugeWiese({ szene, welt, stadt }); kamera.layers.enable(WIESE_EBENE);
 const neuesWetter = (sz) => erzeugeWetter({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, donner: (sek, weit, ort) => ton.donner && ton.donner(sek, weit, ort) });
 let wetter = neuesWetter(szene);
+const neuerPrall = (sz) => { partikel.prallBild = true; return erzeugeTornadoprall({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, ton: () => ton }); };
+let tornadoprall = neuerPrall(szene);
 const ton = erzeugeTon({ strahlen });   // EINE Instanz – neue Welten melden sich per ton.setzeStrahlen an
 const vulkanregie = erzeugeVulkanregie({ baeche: () => welt.baeche, ton: () => ton });
 function tonOrteSetzen() { const v = welt.hohen.vulkanOrt, k = stadt.haeuser.find(h => h.art === "kirche"); ton.setzeOrte(v ? [v.x, 330, v.z] : null, k ? [k.position.x, k.position.y + k.hoehe * 0.8, k.position.z] : null); }
@@ -127,6 +134,12 @@ const zielhilfe = erzeugeZielhilfe({
   // Etappe 5a: Pause wie ❚❚/P/Esc (Tests + HUD-Knopf). Claude 11.12.: auch
   // am Katapult echte Pause – Weiterfliegen geht über den Knopf „Abheben“.
   function pausiereOderWeiter() {
+    // Claude 24.12.: Esc/P in Einstellungen und Anleitung sprang aus der Pause mitten ins Spiel – jetzt wie die Zurück-Taste eine Ebene zurück
+    if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || "") && document.activeElement.type !== "range") { document.activeElement.blur(); return; }
+    if (_sichtbar("einstellungen-bildschirm")) return oberflaeche.einstellungenZurueck.click();
+    if (_sichtbar("anleitung-bildschirm")) return document.getElementById("anleitung-zurueck").click();
+    if (_sichtbar("raum-bildschirm")) return;                       // den Raum verlässt man nur über den Knopf
+    if (_sichtbar("mehrspieler-bildschirm")) return document.getElementById("ms-zurueck").click();
     // Claude 11.12. (Alex: „in der Pause das Spiel verlassen“): im Mehrspieler gibt es keine echte Pause –
     // ❚❚/P/Esc öffnet dort ein Menü über dem weiterlaufenden Spiel (vorher: ❚❚ ohne Wirkung)
     if (zustand === "netz") { zeigeNetzMenue(!netzMenueOffen); return; }
@@ -138,7 +151,7 @@ const zielhilfe = erzeugeZielhilfe({
   const steuerung = erzeugeSteuerung({
     onPause: pausiereOderWeiter,
     aufAbheben: () => katapultAbheben(),   // Gamepad-Knopf B
-    aufTornadoRuf: () => rufeTornado(),     // Taste T / Gamepad-Knopf X
+    aufTornadoRuf: () => rufeTornado(), aufGreifen: () => greifTaste(),     // Taste T / Gamepad-Knopf X
   });
 let kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen });
 const oberflaeche = erzeugeOberflaeche();
@@ -173,7 +186,7 @@ function schliesseEinstellungen() {
 }
 oberflaeche.einstellungenKnopf.addEventListener("click", oeffneEinstellungen);
 oberflaeche.einstellungenPauseKnopf.addEventListener("click", oeffneEinstellungen);
-oberflaeche.einstellungenZurueck.addEventListener("click", schliesseEinstellungen);
+oberflaeche.einstellungenZurueck.addEventListener("click", () => { schliesseEinstellungen(); if (zustand === "netz") zeigeNetzMenue(true); });
 // Claude 11.12.: Anleitung (vom Start- und Pause-Bildschirm), „Zurück“ dorthin, wo man herkam
 let anleitungVorher = "start";
 function oeffneAnleitung() {
@@ -193,7 +206,7 @@ function oeffneAnleitung() {
 }
 document.getElementById("anleitung-knopf").addEventListener("click", oeffneAnleitung);
 document.getElementById("anleitung-pause").addEventListener("click", oeffneAnleitung);
-document.getElementById("anleitung-zurueck").addEventListener("click", () => oberflaeche.zeigeBildschirm(anleitungVorher));
+document.getElementById("anleitung-zurueck").addEventListener("click", () => { oberflaeche.zeigeBildschirm(anleitungVorher); if (zustand === "netz") zeigeNetzMenue(true); });
 oberflaeche.schalterFlugzeug.addEventListener("click", () => setzeFlugzeug(!einstellungen.flugzeug));
 // Schubhebel-Steuerung (Testflug, Claude 08.12.)
 const schalterSchub = document.getElementById("schalter-schubhebel");
@@ -230,12 +243,15 @@ function kernEreignisse(e) {
         ? det.wertung.zeilen.find(z => spieler && z.id === spieler.id) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
-      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endszeneStart = null;
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endSieger = det.ergebnis; endszeneStart = null;
       setzeZustand("ende");
     }
       break;
+    case "abhebenNochmal": netz.sende({ t: "abheben" }); break;
+    case "abgehoben": kern.setzeAbhebenGemeldet(true); letztesAbhebenSenden = performance.now(); netz.sende({ t: "abheben" }); break;
+    case "griff": case "griffEnde": case "griffAufschlag": case "griffGefangen": greifEreignis(e); break;
     case "rundenwechsel":   // Etappe 5f: Zwischenbildschirm mit Rundenstand
-      oberflaeche.zeigeRundenende(e.d);
+      oberflaeche.zeigeRundenende(e.d); tonEiRunde(e.d, spielerArt);
       setzeZustand("zwischen");
       break;
     case "hauptmenue":
@@ -258,17 +274,23 @@ function kernEreignisse(e) {
       oberflaeche.zeigeHinweis("Ausdauer leer – Reisetempo");
       break;
     case "puffer":
-      if (e.rolle) steuerung.verbraucheRollePuffer();
-      if (e.looping) steuerung.verbraucheLoopingPuffer();
+      if (e.rolle) { steuerung.verbraucheRollePuffer(); tonManoever.rolle = true; }
+      if (e.looping) { steuerung.verbraucheLoopingPuffer(); tonManoever.looping = true; }
       break;
+    case "katapultEinschlag": ton.feuerball("einschlag", e.pos); break;
+    case "katapultAbgefangen": ton.feuerball("abgefangen", e.pos); break;
   }
 }
 kern.beiEreignis(kernEreignisse);
 oberflaeche.zeigeArtModus(spielerArt);
 
+const tonManoever = { rolle: false, looping: false };      // Rolle/Looping gelten nur einen Rechenschritt – der Ton schaut 20×/s hin und verpasste zwei von drei
+/** Zwischenrunde beim Goldenen Ei: Fanfare fürs Abliefern */
+function tonEiRunde(d, meinTeam) { const l = d && d.ei && d.ei.letzteRunde; if (l && l.ablieferte) ton.ereignis("eiAb", { gut: l.ablieferte === meinTeam }); }
 function starteStadtRunde(opts = {}) {
+  if (kern.istNetz()) { location.reload(); return; }
   modusGestartet = true;
-  kern.starteRunde(opts); vulkanregie.neueRunde();
+  kern.starteRunde(opts); tornadoprall.ruhe(); vulkanregie.neueRunde(); braende.neueRunde(); ton.ereignis("start");
   setzeZustand("laeuft");
 }
 
@@ -305,7 +327,7 @@ oberflaeche.weiterKnopf.addEventListener("click", () => {
 // Claude 11.12.: Menü im Mehrspieler (Pause-Bildschirm über dem weiterlaufenden Spiel)
 let netzMenueOffen = false;
 function zeigeNetzMenue(an) {
-  netzMenueOffen = !!an;
+  netzMenueOffen = !!an; document.body.classList.toggle("im-menue", netzMenueOffen); if (an) steuerung.beendeZeigersperre();
   document.getElementById("pause-bildschirm").hidden = !an;
   document.getElementById("pause-titel").textContent = an ? "Menü" : "Pause";
   document.getElementById("pause-netz-hinweis").hidden = !an;
@@ -347,13 +369,13 @@ oberflaeche.startStadtKnopf.addEventListener("click", () => {
 // Etappe 5f: Zwischenbildschirm – nächste Runde desselben Matches
 oberflaeche.eiWeiterKnopf.addEventListener("click", () => {
   const r = modus.weiterRunde();
-  if (r) setzeZustand("laeuft");
+  if (r) { setzeZustand("laeuft"); ton.ereignis("start"); }
 });
 oberflaeche.eiZwischenHauptmenue.addEventListener("click", () => modus.zumHauptmenue());
 oberflaeche.endeNochMalKnopf.addEventListener("click", () => {
   if (netzAktiv) return;
-  const r = modus.nochMal();
-  if (r) setzeZustand("laeuft");
+  const r = modus.nochMal(); tornadoprall.ruhe(); vulkanregie.neueRunde(); braende.neueRunde();      // sonst läuteten zu Beginn die Glocken, wenn die Stadt vorher unter 50 % lag
+  if (r) { setzeZustand("laeuft"); ton.ereignis("start"); }
 });
 // Claude 11.12. (Alex): „Abheben“ am Katapult – mit oder ohne Schuss sofort
 // weiterfliegen (vorher „Abbrechen“ + zweiter Tipp). Rechner: Umschalt.
@@ -387,6 +409,8 @@ oberflaeche.endeHauptmenueKnopf.addEventListener("click", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && zustand === "laeuft") setzeZustand("pause");
+  ton.imHintergrund(document.hidden);      // Musik und Geräusche schweigen, solange die Seite nicht zu sehen ist (23.12.)
+  messungNeu();
 });
 
 // ------------------------------------------------------------------
@@ -430,6 +454,7 @@ function starteNetzWelt(los) {
   stoppeWiederverbindung();
   entsorgeWelt(szene);
   szene.clear();                       // alte Welt raus
+  spur.reset();                        // Brandspuren gehören zur alten Welt
   zielhilfe.haengeEin(szene);
   const gruppe = new THREE.Group();
   szene.add(gruppe);
@@ -448,14 +473,14 @@ function starteNetzWelt(los) {
   // Etappe 6c: nach dem Wiederverbinden den eigenen Drache an Ort und Stelle
   // übernehmen (Bot hatte ggf. übernommen – der Drache bleibt derselbe)
   if (los.wieder) kern.setzeEinmalNetzLage(true);
-  kern.beiEreignis(kernEreignisse);
+  kern.beiEreignis(kernEreignisse); verbindeRingen();
   lichter = erzeugeLichterPool({ szene: szeneProxy });
   braende.abmelden(); braende = erzeugeBraende({ szene: szeneProxy, stadt, hohen: welt.hohen }); partikel.brandBild = true;
-  flugspuren.abmelden(); flugspuren = erzeugeFlugspuren({ szene: szeneProxy, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe });
+  flugspuren.abmelden(); flugspuren = erzeugeFlugspuren({ szene: szeneProxy, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe, vorrat: (id) => strahlen.vorrat(id) });
   strahlbild.abmelden(); strahlbild = neuesStrahlbild(szeneProxy);
-  stadtleben.abmelden(); stadtleben = erzeugeStadtleben({ szene: szeneProxy, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt });
+  stadtleben.abmelden(); stadtleben = erzeugeStadtleben({ szene: szeneProxy, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt }); stadtleben.beiFort((e) => ton.greif(e.typ, e.pos));
   wiese = erzeugeWiese({ szene: szeneProxy, welt, stadt }); stelleWiese();
-  wetter.abmelden(); wetter = neuesWetter(szeneProxy);
+  wetter.abmelden(); wetter = neuesWetter(szeneProxy); tornadoprall.ruhe(); tornadoprall = neuerPrall(szeneProxy);
   ton.setzeStrahlen(strahlen); tonOrteSetzen(); vulkanregie.neueRunde();
   eiModell = baueEi();
   gruppe.add(eiModell.gruppe);
@@ -467,23 +492,27 @@ function starteNetzWelt(los) {
     tornadoSys, eiSys, katapultSys });
   zielhilfe.verstecke();               // (blendet sich im Flug nach der Einstellung wieder ein)
   setzeStufe(qualitätsStufe);          // Claude 12.12.: die neue Welt bekommt die laufende Qualitätsstufe (kam sonst mit voller)
-  netzLos = los;
+  netzLos = los; spassFang = null; netzStille = 0; oberflaeche.versteckeHinweis();
+  kern.setzeNetzNamen(los.namen);
   netzAktiv = true;
   modusGestartet = true;
   letzteDaten = null;
+  // nur Vorarbeit: Schattierer der neuen Welt nebenher übersetzen (23.12.), dann das Seltene ein paar Bilder lang mitzeichnen
+  try { const vorrat = legeSeltenesBereit(gruppe); renderer.compileAsync(szene, kamera).then(() => { vorrat.visible = true; setTimeout(() => { vorrat.visible = false; }, 150); return welt.zier.spiegel.waermeAuf(renderer, szene); }).catch(() => {}); } catch { /* dann eben beim ersten Mal */ }
   zeitLageSenden = 0;
   // Etappe 6c: Wiederverbindungs-Schlüssel merken (Browser, mit Ablauf)
-  if (los.schluessel) {
-    speichereWieder({ schluessel: los.schluessel, ablauf: Date.now() + (los.dauer + 240) * 1000 });
-  }
+  merkeWieder();
   starteNetzSim();
-  setzeZustand("netz");
+  setzeZustand("netz"); if (!los.wieder) ton.ereignis("start");
 }
+
+/** Rückkehr-Schlüssel merken – beim Goldenen Ei zu jeder Zwischenrunde neu (er lief sonst mitten im Spiel ab, 24.12.) */
+function merkeWieder() { if (netzLos && netzLos.schluessel) speichereWieder({ schluessel: netzLos.schluessel, ablauf: Date.now() + (netzLos.dauer + 240) * 1000 }); }
 
 // Im Netz-Modus läuft die Simulation im 16-ms-Timer (nicht am rAF-Takt):
 // auf langsam rendernden Seiten (Software-GPU, Hintergrund-Tab) sonst Zeitdehnung
 // und Nachziehen aller Drachen. Kamera/HUD bleiben am rAF-Takt.
-let netzSimTimer = null;
+let netzSimTimer = null, netzStille = 0;
 function starteNetzSim() {
   if (netzSimTimer) return;
   let letzte = performance.now();
@@ -516,7 +545,7 @@ function netzEreignis(e) {
         ? det.wertung.zeilen.find(z => z.id === netzLos.dracheId) : null;
       if (meine) det.stats = { abschuesse: meine.abschuesse, entzuendet: meine.entzuendet, geloescht: meine.geloescht };
       oberflaeche.zeigeEnde(det);
-      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endszeneStart = null;
+      ton.ereignis("ende", { sieg: det.ergebnis === "unentschieden" ? null : !!det.sieg }); vulkanregie.ende(det.ergebnis); endSieger = det.ergebnis; endszeneStart = null;
       setzeZustand("ende");
       // Etappe 6c: Endbildschirm im Mehrspieler – „Zurück in den Raum“ + Chat,
       // kein „Nochmal“/Hauptmenü, kein Zeitablauf. Schlüssel ist tot.
@@ -530,25 +559,23 @@ function netzEreignis(e) {
     case "rundenwechsel":
       // Claude 22.12.: Der Server schaltet von selbst weiter – die Knöpfe des Einzelspielers wirken hier nicht. Zurück ins Spiel
       // geht es, sobald ein Zustand der neuen Runde kommt (netzZwischenrunde, siehe beiZustand); vorher blieb „Runde vorbei“ stehen
-      oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter }, e.sekundenBisWeiter);
+      oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter }, e.sekundenBisWeiter); tonEiRunde(e.d, netzLos && netzLos.team);
       netzZwischenrunde = letzteDaten && letzteDaten.runde ? letzteDaten.runde.rundeNr : 0;
-      setzeZustand("zwischen");
+      setzeZustand("zwischen"); merkeWieder();
       break;
+    case "meldung": kampf.melde(String(e.text || "")); break;
     case "katapultZiel": katapultPlatzHud(); break;
+    case "spass": { const q = kern.fernEintraege ? [...kern.fernEintraege()].find(([i]) => i === e.d) : null; if (q && netzLos && e.d !== netzLos.dracheId) { q[1].d.modell.setzeTraegt(e.an ? e.wer : null); if (e.an) stadtleben.nimm(e.wer, e.i, q[1].d); else stadtleben.lasse(e.wer, e.i, e.v); if (e.an === (e.wer === "schaf")) { const p = q[1].d.gruppe.position; ton.greif(e.wer === "schaf" ? "maeh" : "hilfe", [p.x, p.y - 3, p.z]); } } break; }
+    case "griffEnde": case "griffGefangen": case "griffAufschlag": { const da = (i) => i === (netzLos && netzLos.dracheId) ? spieler : ((kern.fernEintraege ? [...kern.fernEintraege()].find(([k]) => k === i) : null) || [0, {}])[1].d; greifEreignis({ ...e, a: (da(e.a) || {}).id, o: (da(e.o) || {}).id }); break; }
     case "katapultEinschlag":
       // Etappe 6b3: Feuerball des Servers eingeschlagen – Optik zeigen
-      if (katapultSys) katapultSys.einschlagNetz(e.pos);
+      if (katapultSys) katapultSys.einschlagNetz(e.pos); ton.feuerball("einschlag", e.pos);
       break;
     case "katapultAbgefangen":
       // Etappe 5g: Wasserdrache hat den Ball gelöscht – Dampfwolke statt Einschlag
-      if (katapultSys) katapultSys.abfangNetz(e.pos);
+      if (katapultSys) katapultSys.abfangNetz(e.pos); ton.feuerball("abgefangen", e.pos);
       break;
   }
-}
-
-/** Pro Bild: nichts Besonderes – Interpolation und Lage-Meldung laufen
- *  im 50-ms-Timer (unabhängig von der Bildrate). */
-function netzFrame() {
 }
 
 /** Fremde Drachen: zwischen zwei Zuständen interpolieren (~100 ms zurück). Claude 23.12.: auch vor jedem Rechenschritt des Netzspiels –
@@ -570,6 +597,8 @@ function setzeFernLagen(jetzt) {
 setInterval(() => {
   if (!netzAktiv || !kern.istNetz()) return;
   const jetzt = performance.now();
+  // Claude 24.12.: Bleibt der Server in der Runde 6 s stumm (sonst 20 Meldungen je Sekunde), ist die Leitung tot – selbst neu verbinden. Der Browser merkt das bei einem Funkloch erst nach Minuten
+  if (zustand === "netz" && !document.hidden) { netzStille += 0.05; if (netzStille > 6) { netzStille = 0; netz.schliesse(); verbindungVerloren(null); return; } }
   setzeFernLagen(jetzt);
   if (!netzLos || !netz.istVerbunden() || !spieler) return;
   if (jetzt - zeitLageSenden < 50) return;
@@ -585,12 +614,13 @@ setInterval(() => {
   netzSendeZaehler++;
   netz.sende({ t: "lage",
     pos: [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)],
-    yaw: fz ? fz.yaw : 0, pitch: fz ? fz.pitch : 0,
-    roll: fz ? (fz.rollwinkel || 0) : 0,
+    yaw: fz ? fz.yaw : 0, pitch: fz ? falte(fz.pitch) : 0,
+    roll: fz ? falte(fz.rollwinkel || 0) : 0,
     tempo: fz ? fz.tempo : 0,
-    spucken: !!(egLocal && egLocal.spucken),
+    // Im Flug zählt, was wirklich gespuckt wird (Zupacken/Loslassen liegt auf derselben Taste); am Katapult die rohe Taste – ein kurzer Tipp zwischen zwei Meldungen bleibt gemerkt
+    spucken: spieler.phase === "flug" ? !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken) : !!(egLocal && egLocal.spucken) || spuckMerk,
     // Etappe 6b3: Katapult-Zielmodus – Zielkreis-Bewegung am Server
-    vn: egLocal ? egLocal.nicken : 0, vk: egLocal ? egLocal.kurve : 0 });
+    vn: egLocal ? egLocal.nickenRoh ?? egLocal.nicken : 0, vk: egLocal ? egLocal.kurve : 0, au: +spieler.flug.ausdauer().toFixed(2) }); spuckMerk = false;
 }, 50);
 
 /** HUD aus dem Server-Zustand (Stadt/Waffe lokal, Runde/Katapult vom Server). */
@@ -709,14 +739,16 @@ function verbindungVerloren(ereignis) {
   netzAktiv = false;
   stoppeWiederverbindung();
   if (ereignis && ereignis.code === 4001) {   // derselbe Schlüssel wurde in einem anderen Fenster benutzt – nicht zurückholen (Pingpong)
-    oberflaeche.zeigeHinweis("Das Spiel läuft jetzt in einem anderen Fenster weiter.");
+    setzeZustand("abgeloest"); document.getElementById("fremd-bildschirm").hidden = false;      // vorher flog man hier unbemerkt allein in einer stehenden Welt weiter
     return;
   }
   // Etappe 6c: Drache fliegt selbst ins Nest (Server); der Client verbindet
   // neu und übernimmt seinen Drachen an Ort und Stelle.
-  oberflaeche.zeigeHinweis("Verbindung unterbrochen – verbinde neu …");
+  oberflaeche.zeigeHinweis("Verbindung unterbrochen – verbinde neu …", Infinity);      // bleibt stehen, bis sie wieder da ist
   starteWiederverbindung();
 }
+
+document.getElementById("fremd-weiter").addEventListener("click", () => location.reload());      // holt die Runde mit dem gemerkten Schlüssel hierher
 
 // Etappe 6c: „Zurück in den Raum“ vom Endbildschirm (kein Zeitablauf)
 document.getElementById("ende-zurueck").addEventListener("click", () => {
@@ -728,9 +760,14 @@ document.getElementById("ende-zurueck").addEventListener("click", () => {
 (function pruefeWiederverbindung() {
   const w = laeseWieder();
   if (!w) return;
-  netz.verbinde(serverUrl()).then(() => {
-    netz.sende({ t: "wieder", schluessel: w.schluessel });
-  }).catch(() => { vergissWieder(); });
+  // Claude 24.12.: mehrmals versuchen. Ein einziger Fehlschlag (schwaches Netz) löschte den Schlüssel, und die Rückkehr in die laufende Runde war verloren
+  let mal = 0;
+  const versuch = () => {
+    const da = laeseWieder();
+    if (!da || netzAktiv || zustand !== "start" || !document.getElementById("mehrspieler-bildschirm").hidden || !document.getElementById("raum-bildschirm").hidden) return;      // die Raumliste versucht es selbst
+    netz.verbinde(serverUrl()).then(() => { netz.sende({ t: "wieder", schluessel: da.schluessel }); }).catch(() => { if (++mal < 12) setTimeout(versuch, 1500 + mal * 1000); });
+  };
+  setTimeout(versuch, 0);
 })();
 
 const mehrspielerMenue = erzeugeMehrspielerMenue({
@@ -738,14 +775,19 @@ const mehrspielerMenue = erzeugeMehrspielerMenue({
   beiLos: starteNetzWelt,
   beiEreignis: netzEreignis,
   beiZustand: (daten) => {
-    letzteDaten = daten;
-    if (zustand === "zwischen" && netzAktiv && daten.runde && daten.runde.laeuft && daten.runde.rundeNr !== netzZwischenrunde) setzeZustand("netz");
+    letzteDaten = daten; netzStille = 0;
+    if (zustand === "zwischen" && netzAktiv && daten.runde && daten.runde.laeuft && daten.runde.rundeNr !== netzZwischenrunde) { setzeZustand("netz"); ton.ereignis("start"); }
     if (kern.istNetz()) {
       interp.neuerZustand(daten.drachen || []);
       kern.uebernehme(daten);
     }
   },
   beiVerbindungVerloren: verbindungVerloren,
+  // Aus der Runde genommen (Raummaster, Serverfehler): Runde hier beenden – sie lief hinter dem Menü weiter
+  beiRundeWeg: () => { if (!netzAktiv) return; netzAktiv = false; stoppeWiederverbindung(); vergissWieder(); if (zustand === "netz" || zustand === "zwischen") setzeZustand("abgeloest"); },
+  wertungHtml: (w) => oberflaeche.wertungHtml(w),
+  // Nach einer Mehrspieler-Runde zurück auf die Startseite: Der Kern gehört dann noch dem Server (keine KI, keine Uhr) – Seite frisch laden (23.12.)
+  beiStartseite: () => { if (kern.istNetz()) { vergissWieder(); location.reload(); } },
 });
 document.getElementById("mit-freunden").addEventListener("click", () => {
   mehrspielerMenue.zeige("mehrspieler");
@@ -755,9 +797,12 @@ document.getElementById("mit-freunden").addEventListener("click", () => {
 // Zustand: "start" | "laeuft" | "pause" | "netz" (Mehrspieler)
 let zustand = "start";
 
+let endSieger = null;
 function setzeZustand(neu) {
   const vorher = zustand;
-  zustand = neu;
+  if (spassFang && (neu === "ende" || neu === "zwischen" || neu === "start")) lasseSpass();      // sonst fiel das Schaf erst zu Beginn der nächsten Runde
+  if (neu !== "laeuft" && neu !== "netz" && neu !== "pause") lichter.raeume();      // sonst leuchtete das Feuer aus dem Maul ohne Strahl weiter
+  zustand = neu; if (neu !== "laeuft" && neu !== "netz") steuerung.beendeZeigersperre();      // sonst blieb der Mauszeiger in Pause und Endbild gefangen
   if (netzMenueOffen) zeigeNetzMenue(false);   // Claude 11.12.: Mehrspieler-Menü schließt mit jedem Zustandswechsel
   if (neu === "pause" && typeof setzeHauptmenueKnopf === "function") setzeHauptmenueKnopf(false);
   if (spieler) katapultPlatzHud();   // Claude 11.12.: Abheben-Knopf nur im laufenden Spiel
@@ -784,21 +829,27 @@ let einzelstartGestartet = false;   // 3 Feuer-KIs nur beim ersten Spielstart
 // Kern (Etappe 6a); hier läuft drumherum nur die Darstellung.
 
 // Etappe 5a: Abheben aus dem Nest – beliebige Eingabe (Tipp/Taste/Knüppel)
-window.addEventListener("keydown", () => { if (zustand === "laeuft") kern.setzeNestTipp(true);
+window.addEventListener("keydown", (e) => { if (/^(KeyP|Escape|KeyT|KeyM|KeyG|F\d+)$/.test(e.code)) return;      // Pause, Ruf, Ton, Greifen heben nicht ab (23.12.)
+  if (zustand === "laeuft") kern.setzeNestTipp(true);
   else if (zustand === "netz") { kern.setzeNestTipp(true); netzAbhebenFallsNest(); } });
 window.addEventListener("pointerdown", (e) => {
   if (zustand === "laeuft" && e.target && e.target.id !== "knopf-pause") kern.setzeNestTipp(true);
-  if (zustand === "netz" && e.target && !e.target.closest(".bildschirm")) { kern.setzeNestTipp(true); netzAbhebenFallsNest(); }
+  if (zustand === "netz" && e.target && !e.target.closest(".bildschirm") && e.target.id !== "knopf-pause") { kern.setzeNestTipp(true); netzAbhebenFallsNest(); }
 });
 
 // Drachen außerhalb des Bildes nicht zeichnen (13 000 Dreiecke je Stück; Skelett-Netze sortiert three hier nicht selbst aus). Nur das Netz, nicht die Gruppe – die fragt das Spiel ab.
 const _dSicht = new THREE.Frustum(), _dPV = new THREE.Matrix4(), _dKugel = new THREE.Sphere(new THREE.Vector3(), 16);
 function blendeDrachenAus() {
   _dSicht.setFromProjectionMatrix(_dPV.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
-  for (const d of verwaltung.drachen) { if (d === spieler) continue; d._netze ??= (() => { const l = []; d.gruppe.traverse(o => { if (o.isSkinnedMesh) l.push(o); }); return l; })(); _dKugel.center.copy(d.gruppe.position); const an = _dSicht.intersectsSphere(_dKugel); for (const o of d._netze) o.visible = an; }
+  const G = kern.griffSys; for (const d of verwaltung.drachen) d.modell.setzePaar(!!(G.opferVon(d) || G.griffAn(d)));
+  for (const d of verwaltung.drachen) { if (d === spieler) continue; d._netze ??= (() => { const l = []; d.gruppe.traverse(o => { if (o.isSkinnedMesh) l.push(o); }); return l; })(); _dKugel.center.copy(d.gruppe.position); const an = d._imBild = _dSicht.intersectsSphere(_dKugel); for (const o of d._netze) o.visible = an; if (an) d.modell.zier(); }
+  if (spieler) { spieler._imBild = true; spieler.modell.zier(); }
+  // Umklammerung (24.12.): erst wenn beide ihre Grundhaltung haben, greift der eine um den anderen. Nur wenn man sie sieht; der Biss nur aus der Nähe
+  for (const d of verwaltung.drachen) { const o = G.opferVon(d); if (o && (d._imBild || o._imBild) && d.gruppe.visible && o.gruppe.visible) { if (!d._imBild) d.modell.zier(); if (!o._imBild) o.modell.zier(); d.modell.umklammert(o.modell, (G.griffAn(o) || {}).wehr || 0, d.gruppe.position.distanceToSquared(kamera.position) < 14400); } }
 }
 // Claude 23.12.2026: Zwischenbilder. Gerechnet wird 60×/s, gezeichnet so oft der Bildschirm kann (S23 Ultra: 120×). Ohne das hier stand ein Drache zwischen zwei Schritten still,
 // während die Kamera weiterlief – kleine Sprünge. Zum Zeichnen steht er jetzt anteilig zwischen den letzten beiden Schritten; danach gilt wieder die gerechnete Lage.
+let spuckMerk = false; const falte = (w) => Math.atan2(Math.sin(w), Math.cos(w));      // Rolle und Looping zählen bis ±2π – der Server verwarf solche Lagen, der Drache stand für alle anderen still (24.12.)
 let netzUhr = null;      // {akk, letzte} des Netz-Rechentakts
 function merkeLage(nach) {
   for (const d of verwaltung.drachen) {
@@ -809,14 +860,16 @@ function merkeLage(nach) {
 function zwischenlage() {
   const a = zustand === "laeuft" ? akkumulator / SIM_DT : netzUhr ? (netzUhr.akk + (performance.now() - netzUhr.letzte) / 1000) / SIM_DT : 1; if (!(a < 1)) return;
   for (const d of verwaltung.drachen) { const z = d._zw; if (!z || !z.da || z.p0.distanceToSquared(z.p1) > 25 || z.p1.distanceToSquared(d.gruppe.position) > 1e-6) continue;      // Sprung (Wiedereinstieg) oder inzwischen versetzt: nicht verwischen
-    z.e.copy(d.gruppe.rotation); z.an = true; d.gruppe.position.lerpVectors(z.p0, z.p1, Math.max(0, a)); d.gruppe.quaternion.slerpQuaternions(z.q0, z.q1, Math.max(0, a)); }
+    z.e.copy(d.gruppe.rotation); z.an = true; d.gruppe.position.lerpVectors(z.p0, z.p1, Math.max(0, a)); d.gruppe.quaternion.slerpQuaternions(z.q0, z.q1, Math.max(0, a)); if (d.schutzMesh && d.schutzMesh.visible) d.schutzMesh.position.copy(d.gruppe.position); if (d.blitzMesh && d.blitzMesh.visible) d.blitzMesh.position.copy(d.gruppe.position); }
 }
 function rechenlage() { for (const d of verwaltung.drachen) { const z = d._zw; if (z && z.an) { z.an = false; d.gruppe.position.copy(z.p1); d.gruppe.rotation.copy(z.e); } } }
 
 function simulationsschritt(dt) {
+  // Greifhaltung zurücknehmen, bevor gerechnet wird – NICHT schon nach jedem Bild: bei 120 Hz fehlte sie sonst in jedem zweiten (24.12.)
+  for (const d of verwaltung.drachen) d.modell.nachBild();
   merkeLage(false);
   // Spieler-Eingabe (Steuerung) an den Kern geben
-  kern.setzeEingabe(spieler.id, steuerung.aktuelleEingabe());
+  const eingabeJetzt = steuerung.aktuelleEingabe(); if (eingabeJetzt.spucken) spuckMerk = true; kern.setzeEingabe(spieler.id, eingabeJetzt);
   kern.schritt(dt);
   // je Schritt nur, was an der Bahn hängt (Strahl und Flugspuren setzen je Schritt ein Stück an)
   strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera);
@@ -848,7 +901,7 @@ function darstellungsschritt() {
   }
 
   // ---- Zielhilfe des Spielers
-  if (einstellungen.zielhilfe && spieler.lebt && spieler.phase === "flug") {
+  if (einstellungen.zielhilfe && spieler.lebt && spieler.phase === "flug" && zustand !== "ende") {      // sonst blieb der Zielkreis im Schlussbild in der Luft stehen (24.12.)
     const md = maulDaten(spieler);
     const fz = spieler.letztesErgebnis;
     if (fz) {
@@ -877,11 +930,11 @@ function darstellungsschritt() {
   }
   feuerSys.lichtQuellen(lichtQuellen);
   lichter.aktualisiere(dt, lichtQuellen);
-  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera);
+  schauer = tornadoSchauer(tornadoSys.tornados(), kamera.position, welt.hohen.hill); wetter.setzeHier(schauer.regen); stadtleben.setzeAscheHier(schauer.asche);      // unter der Wolke eines Tornados regnet es bzw. fällt Asche (nur Bild und Ton)
+  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera); tornadoprall.aktualisiere(dt, kamera, tornadoSys.begegnung(), tornadoSys.tornados(), tornadoSys.bilder());
   { const rr = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(); vulkanregie.aktualisiere(dt, { laeuft: !!(rr && rr.laeuft), modus: rr && rr.modus, prozent: stadt.zustandsUebersicht().zustandProzent }); }
   blendeDrachenAus(); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei);
 
-  if (eiModell.gruppe.visible) eiSys.zeichne();   // Etappe 5f: Ei-Optik
   welt.aktualisiere(dt, spieler.gruppe.position);
   partikel.schreibeAlle();
 
@@ -898,11 +951,11 @@ function darstellungsschritt() {
 // Wichtig: vor JEDEM Render die Punktgrößen-Skalierung aktualisieren
 // (Zeichenhöhe in Gerätepixeln + aktuelles fov), sonst wirken die
 // Partikel bei kleinen Viewports/dPR falsche Größen.
-let schattenBild = -1;
+let schattenZeit = -1e9;
 function zeichneAktuell() {
   partikel.setzeViewport(renderer.domElement.height, kamera.fov); wiese.aktualisiere(kamera);
   if (welt.vorZeichnen) welt.vorZeichnen(renderer, szene, kamera);   // Spiegelbild für den See (eigener Durchgang, landschaft.js)
-  { const takt = qualitätsStufe >= 2 ? 3 : qualitätsStufe === 1 ? 2 : 1; renderer.shadowMap.autoUpdate = takt === 1; if (takt > 1 && ++schattenBild % takt === 0) renderer.shadowMap.needsUpdate = true; }      // Schattenkarte auf den unteren Stufen seltener
+  { const ms = qualitätsStufe >= 2 ? 48 : qualitätsStufe === 1 ? 31 : 0, j = performance.now(); renderer.shadowMap.autoUpdate = !ms; if (ms && j - schattenZeit >= ms) { schattenZeit = j; renderer.shadowMap.needsUpdate = true; } }      // Schattenkarte auf den unteren Stufen seltener
   nachbild.zeichne(szene, kamera, welt.sonnenRichtung, tageszeitWerte().strahlKraft, flugspuren.kameraNass());
 }
 
@@ -952,11 +1005,12 @@ function aktualisiereKampfHud() {
 // HUD-Zeile + Randpfeil für den Ei-Modus (Etappe 5f)
 function eiDracheName(d) {
   if (d.spieler) return "Du";
+  if (d.spielerName) return d.spielerName;      // Mitspieler (24.12.: hießen hier „Wasser-KI 1“)
   // wie die Wertung: „Wasser-KI 1“ … (zählt je Art in ID-Reihenfolge)
   const art = d.art;
   const kIs = verwaltung.drachen
-    .filter(x => !x.spieler && x.art === art)
-    .sort((a, b) => a.id - b.id);
+    .filter(x => !x.spieler && !x.spielerName && x.art === art)
+    .sort((a, b) => (a.netzId ?? a.id) - (b.netzId ?? b.id));
   const n = kIs.findIndex(x => x.id === d.id) + 1;
   return `${art === "wasser" ? "Wasser" : "Feuer"}-KI ${n}`;
 }
@@ -992,7 +1046,7 @@ function tonLage() {
       lava: lv ? { x: lv.x, y: welt.hohen.hill(lv.x, lv.z) + 3, z: lv.z } : null };
   }
   const ks = tornadoSys.kreisStand ? tornadoSys.kreisStand() : null;
-  return {
+  return { gegriffen: (d) => kern.griffSys.gepackt(d),
     tornados: tornadoSys.tornados(), katapult: katapultSys.info(), dampf: dampfSys.info(),
     ei: r && r.modus === "ei" && r.laeuft ? eiSys.info() : null,
     runde: { rest: r && r.laeuft ? r.zeitRest : null },
@@ -1040,12 +1094,19 @@ let letzteZeichnung = -1e9;
 // einem Feuersieg vor dem ausbrechenden Vulkan, bei einem Wassersieg gegen den Regenbogen. Nur Bild: gerechnet wird keine Runde mehr.
 let endszeneStart = null;
 function endszene(dt) {
-  if (!endszeneStart) { endszeneStart = { t: 0, feuer: welt.baeche.info().ausbruch.wucht > 1.5 }; }
+  strahlbild.aktualisiere(dt, [], kamera); partikel.dampf.aktualisiere({ dt, gravitaet: 0, aufwind: 1.1, luft: 0.5, wackel: 0.5, wind: [0, 0] }); partikel.gischt.aktualisiere({ dt, gravitaet: 9, luft: 0.8 }); partikel.schreibeAlle();      // ein Strahl beim Schlusspfiff blieb sonst in der Luft stehen
+  kamera.up.set(0, 1, 0);      // endete die Runde im Looping, stand der Horizont schief
+  // die Drachen ziehen weiter ihre Bögen, statt in der Luft zu stehen
+  for (const d of verwaltung.drachen) { if (!d.lebt || d.phase !== "flug" || !d.gruppe.visible || d.unverwundbar) continue; const g = d.gruppe, yaw = Math.atan2(2 * (g.quaternion.w * g.quaternion.y + g.quaternion.x * g.quaternion.z), 1 - 2 * (g.quaternion.y ** 2 + g.quaternion.x ** 2)) + 0.14 * dt, boden = Math.max(welt.hohen.hill(g.position.x, g.position.z), 0) + 32;
+    d.modell.nachBild(); g.rotation.set(0, yaw, -0.2); g.position.x += Math.sin(yaw) * 20 * dt; g.position.z += Math.cos(yaw) * 20 * dt; g.position.y += (Math.max(boden, g.position.y) - g.position.y) * Math.min(1, dt); d.modell.aktualisiere(dt, { tempo: 22, pitch: 0, yaw }); for (const o of d._netze || []) o.visible = true; d.modell.zier(); }
+  if (!endszeneStart) { endszeneStart = { t: 0, feuer: endSieger === "feuer" };  /* die Wucht des Ausbruchs stand im Mehrspieler hier noch nicht fest – die Kamera schaute zum Regenbogen */ }
   const e = endszeneStart; e.t += dt; const v = welt.hohen.vulkanOrt, s = LICHT.uSonne.value, zx = e.feuer ? v.x : -s.x * 900, zz = e.feuer ? v.z : -s.z * 900, l = Math.hypot(zx, zz) || 1, w = Math.atan2(-zx / l, -zz / l) + Math.sin(e.t * 0.05) * 0.30, r = 185 - Math.min(35, e.t * 1.2);
   kamera.position.set(Math.sin(w) * r, Math.max(welt.hohen.hill(Math.sin(w) * r, Math.cos(w) * r), 0) + 46 + 8 * Math.sin(e.t * 0.07), Math.cos(w) * r); kamera.lookAt(zx * 0.25, e.feuer ? 95 : 62, zz * 0.25); kamera.updateMatrixWorld(true);
   hoehlenSys.aktualisiere(dt); welt.baeche.aktualisiere(dt, window.innerHeight); braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, []); wetter.aktualisiere(dt, kamera); vulkanregie.aktualisiere(dt, { laeuft: false }); welt.aktualisiere(dt, _endMitte);
 }
+let schauer = { regen: 0, asche: 0 };
 const _endMitte = new THREE.Vector3(0, 0, 0);
+const imRaum = () => document.body.classList.contains("ms-menue");      // Raum oder Raumliste liegt vor dem Schlussbild
 // Claude 23.12.2026: gleichmäßige Bilder. Kommt die Grafikkarte nicht nach, stapelt der Browser Aufträge und hält dann alles 150–200 ms an (gemessen etwa zweimal je Sekunde). Darum
 // höchstens zwei Bilder in Arbeit: Ist das vorletzte noch nicht fertig, wird dieses ausgelassen – gerechnet wird weiter.
 const _gl = renderer.getContext(), _marken = []; let bildZähler = 0, gezeichnetFps = 0;
@@ -1056,6 +1117,7 @@ function grafikFrei() {
 }
 function merkeBild() { if (!_gl.fenceSync || _gl.isContextLost()) return; const m = _gl.fenceSync(_gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (m) { _marken.push(m); _marken.seit = performance.now(); _gl.flush(); } }
 
+let tonZeit = 0;
 function schleife(zeit) {
   requestAnimationFrame(schleife);
   const dtSek = Math.min((zeit - letzteZeit) / 1000, 0.25);
@@ -1083,18 +1145,19 @@ function schleife(zeit) {
         akkumulator -= SIM_DT;
       }
     }
-    darstellungsschritt(); zwischenlage();
+    darstellungsschritt(); aktualisiereGreifen(dtRahmen); zwischenlage(); stadtleben.haengeNach(); if (eiModell.gruppe.visible) eiSys.zeichne(Math.min(dtRahmen, 0.1));
     // Im Nest gibt es keinen Flugzustand des Spielers (er fliegt ja nicht) → eigener Zustand für die Nestansicht
     const imNest = spieler.phase === "nest";
     const nestZustand = imNest ? { pos: spieler.gruppe.position, yaw: spieler.nestYaw, pitch: 0, tempo: 0, looping: 0,
       schräglage: 0, erschuetterung: 0 } : null;
     if (letzterFlugZustand || imNest) {
       // Erschütterung aus Flugkollision UND Kampftreffern zusammenführen
-      const fz = imNest ? nestZustand : letzterFlugZustand;
+      // tot: ruhig dem Sturz zusehen (Blickrichtung vom Augenblick des Abschusses)
+      const fz = imNest ? nestZustand : !spieler.lebt ? { pos: spieler.gruppe.position, yaw: letzterFlugZustand.yaw, pitch: 0, tempo: 20, looping: 0, schräglage: 0, erschuetterung: 0, fest: true } : letzterFlugZustand;
       const fb = kampf.feedback();
       kameraCtrl.aktualisiere(Math.max(dtRahmen, 0.001),
         { ...fz, ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
-          erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben()),
+          erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben(), greifBeben, tornadoprall.beben(kamera.position)),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
         spielerGruppe());
       // Etappe 5a: Katapult-Zielmodus – Kamera schräg von oben auf den Zielkreis
@@ -1152,12 +1215,12 @@ function schleife(zeit) {
     aktualisiereKampfHud();
     }
   }
-  if (zustand === "ende" && !eingefroren) endszene(Math.min(dtRahmen, 0.1)); else endszeneStart = null;
+  if (zustand === "ende" && !eingefroren && !imRaum()) endszene(Math.min(dtRahmen, 0.1)); else endszeneStart = null;
   // Ton (Claude): läuft nur im Spiel, sonst blendet er aus
   // Claude 19.12.: der Ton liest nur den sichtbaren Zustand (Tornados, Katapult, Ei, Dampf, Uhr …) – er ändert nichts
-  ton.aktualisiere(dtRahmen, { laeuft: (zustand === "laeuft" || zustand === "netz") && !eingefroren, spieler, drachen: verwaltung.drachen, kamera,
+  tonZeit += dtRahmen; if (tonZeit >= 0.045) { const dtTon = tonZeit; tonZeit = 0; ton.aktualisiere(dtTon, { laeuft: (zustand === "laeuft" || zustand === "netz") && !eingefroren, spieler, drachen: verwaltung.drachen, kamera,
     haeuser: stadt.haeuser, flug: letzterFlugZustand, erschuetterung: letzterFlugZustand ? letzterFlugZustand.erschuetterung || 0 : 0,
-    wasserBei: flugspuren.wasserBei, ...tonLage() });
+    wasserBei: flugspuren.wasserBei, manoever: { ...tonManoever }, regenHier: schauer.regen, ende: zustand === "ende", ...tonLage() }); tonManoever.rolle = tonManoever.looping = false; }      // rund 20× je Sekunde genügen (vorher jedes Bild)
   // Etappe 6b2: im Netz-Modus auf langsamen Renderern (Software-GPU) das
   // Zeichnen drosseln, damit Simulation/Netz-Timer nicht verhungern.
   const netzSparZeichne = zustand === "netz" && letzteFps > 0 && letzteFps < 20
@@ -1167,7 +1230,7 @@ function schleife(zeit) {
   // (gemessen: Bildfolge „zeichnen, leeren“). Jetzt wird VOR dem Zeichnen umgeschaltet.
   automatischeQualitaet(zeit, gezeichnetFps);      // im Spiel zählen die wirklich gezeichneten Bilder
   // Claude 23.12.: hinter Menü und Pause genügen 30 Bilder/s (schont Akku und Lüfter)
-  const menueSpar = zustand !== "laeuft" && zustand !== "netz" && zustand !== "ende" && zeit - letzteZeichnung < 30;
+  const menueSpar = zustand !== "laeuft" && zustand !== "netz" && (zustand !== "ende" || imRaum()) && zeit - letzteZeichnung < 30;
   if (performance.now() > renderSperreBis && !netzSparZeichne && !menueSpar && (zeichenflaecheGeleert || grafikFrei())) {
     letzteZeichnung = zeit; bildZähler++;
     zeichne(0); merkeBild();
@@ -1205,14 +1268,19 @@ function setzeStufe(n) {
   braende.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.45); flugspuren.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5); strahlbild.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.75 : 0.5); stadtleben.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); wetter.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5);
   welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
   // Bauwerke (bauwerke.js): ab dieser Entfernung die einfache Fernfassung der Häuser
-  if (stadt.bauwerke) stadt.bauwerke.setzeFernAbstand(qualitätsStufe < 0 ? 420 : qualitätsStufe === 0 ? 260 : qualitätsStufe === 1 ? 180 : 120);
-  nachbild.setzeStufe(NACHBILD_STUFE[qualitätsStufe] || 0); setzeRelief(qualitätsStufe <= 0); stelleWiese(); VULKAN_ANTEIL.value = qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.6 : 0.35; TORNADO_SCHRITTE.value = [40, 34, 26, 18, 13, 10][qualitätsStufe + 2];
+  if (stadt.bauwerke) { stadt.bauwerke.setzeFernAbstand(qualitätsStufe < -1 ? 420 : qualitätsStufe < 0 ? 300 : qualitätsStufe === 0 ? 180 : qualitätsStufe === 1 ? 95 : 60); stadt.bauwerke.setzeSchattenEinfach(qualitätsStufe >= 1); }
+  nachbild.setzeStufe(NACHBILD_STUFE[qualitätsStufe] || 0); setzeRelief(qualitätsStufe <= 0); stelleWiese(); VULKAN_ANTEIL.value = qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.6 : 0.35; TORNADO_SCHRITTE.value = [46, 38, 28, 19, 14, 11][qualitätsStufe + 2];
   anwendenPixelRatio();
   oberflaeche.setzeFpsZusatz(STUFEN_NAME[qualitätsStufe] + (einstellungen.qualitaet === "auto" ? " (auto)" : ""));
 }
+let messSpiel = false, messRuheBis = 0;
+function messungNeu() { bildZähler = 0; letzteFpsZeit0 = performance.now(); gezeichnetFps = 0; messRuheBis = performance.now() + 1600; }
 function automatischeQualitaet(zeit, fps) {
   const dt = (zeit - fpsMessStart) / 1000;
   fpsMessStart = zeit;
+  // Claude 23.12.: Nach einer Lücke (App-Wechsel, Weltaufbau) und nach Menü/Pause erst neu messen – vorher zählte die Abwesenheit als „zu langsam“ und kostete dauerhaft eine Stufe
+  const imSpiel = (zustand === "laeuft" || zustand === "netz") && !eingefroren; if (dt > 0.5 || imSpiel !== messSpiel) { messSpiel = imSpiel; messungNeu(); }
+  if (performance.now() < messRuheBis) { unter40Seit = 0; ueber55Seit = 0; if (autoPruefung) autoPruefung.bis += dt * 1000; return; }
   if (einstellungen.qualitaet !== "auto" || autoAus || !(zustand === "laeuft" || zustand === "netz") || eingefroren) {
     unter40Seit = 0; ueber55Seit = 0; return;
   }
@@ -1237,7 +1305,8 @@ function automatischeQualitaet(zeit, fps) {
     }
   } else if (fps > 55) {
     ueber55Seit += dt; unter40Seit = 0;
-    if (ueber55Seit > 25 && qualitätsStufe > Math.max(autoBeste, autoObergrenze)) { ueber55Seit = 0; setzeStufe(qualitätsStufe - 1); }
+    if (ueber55Seit > 25 && (spieler.phase === "nest" || !spieler.lebt) && qualitätsStufe > Math.max(autoBeste, autoObergrenze))      // nur im Nest oder nach einem Absturz: die neue Stufe übersetzt Schattierer – mitten im Flug stockte das
+      { ueber55Seit = 0; setzeStufe(qualitätsStufe - 1); }
   } else { unter40Seit = 0; ueber55Seit = 0; }
 }
 /** Einstellung „Grafik“ anwenden (auto = Startstufe + Automatik). */
@@ -1259,6 +1328,7 @@ document.getElementById("schalter-qualitaet")?.addEventListener("click", () => {
 function pruefeGroesse() {
   kamera.aspect = window.innerWidth / window.innerHeight;
   kamera.updateProjectionMatrix();
+  basisPixelRatio = lesePixelRatio();      // anderer Bildschirm oder Browser-Zoom (24.12.)
   anwendenPixelRatio();
 }
 window.addEventListener("resize", pruefeGroesse);
@@ -1311,6 +1381,66 @@ function rufeTornado() {
   kern.rufeTornado(spieler.id);
 }
 oberflaeche.setzeTornadoRufCb(rufeTornado);
+
+// ------------------------------------------------------------------
+// Greifen (Alex 23.12.2026). Eine Taste (G / Knopf / rechter Stick): Drachen von hinten oben packen, loslassen, sich losreißen – sonst Schafe und Bewohner zum Spaß hochnehmen.
+let greifBeben = 0, spassFang = null, spassAb = 0, spassSeit = 0, _greifText = "";
+const greifKnopf = document.getElementById("greif-knopf"), greifKnopfT = greifKnopf.querySelector("b"), greifKnopfS = greifKnopf.querySelector("small"), greifKnopfB = greifKnopf.querySelector("i");
+greifKnopf.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); greifTaste(); });
+const imFlug = () => (zustand === "laeuft" || zustand === "netz") && spieler && spieler.lebt && spieler.phase === "flug";
+function sendeSpass(an, v) { if (zustand === "netz" && spassFang) { try { netz.sende({ t: "spass", wer: spassFang.wer, i: spassFang.i, an, ...(v ? { v } : null) }); } catch { /* Verbindung weg */ } } }
+function lasseSpass() { if (!spassFang) return; if (spieler) spieler.modell.setzeTraegt(null); const f = spieler && spieler.letztesErgebnis, c = f ? Math.cos(f.pitch) * f.tempo : 0, v = f ? [Math.sin(f.yaw) * c, Math.sin(f.pitch) * f.tempo, Math.cos(f.yaw) * c].map(x => +x.toFixed(1)) : [0, 0, 0]; stadtleben.lasse(spassFang.wer, spassFang.i, v); { const p = spieler && spieler.gruppe.position; ton.greif(spassFang.wer === "schaf" ? "maeh" : "hilfe", p ? [p.x, p.y - 4, p.z] : null); } sendeSpass(false, v); spassFang = null; }
+function greifTaste() {
+  if (!imFlug()) return; const g = kern.griffSys, tun = () => { if (zustand === "netz") { try { netz.sende({ t: "greif" }); } catch { /* Verbindung weg */ } } else kern.greifTaste(spieler.id); };
+  if (g.gepackt(spieler)) return;      // befreien geht mit Rolle links/rechts
+  if (g.gebunden(spieler)) { tun(); return; }
+  if (spassFang) { lasseSpass(); return; }
+  if (g.moeglich(spieler)) { tun(); return; }
+  const b = stadtleben.greifbar(spieler.gruppe.position, spieler.letztesErgebnis ? spieler.letztesErgebnis.yaw : 0);
+  if (b && performance.now() > spassAb && !(eiSys.info().traeger === spieler.id)) { spassFang = { wer: b.wer, i: b.i }; spassSeit = performance.now(); stadtleben.nimm(b.wer, b.i, spieler); spieler.modell.setzeTraegt(b.wer); sendeSpass(true); if (b.wer === "schaf") ton.greif("maeh", null); return; }
+  tun();      // Druck gilt einen Moment vor: kommt der Gegner gleich in Reichweite, packt der Drache zu
+}
+function greifEreignis(e) {
+  const ich = spieler && (e.a === spieler.id || e.o === spieler.id), a = verwaltung.finde(e.a), o = verwaltung.finde(e.o), p = (o || a) ? (o || a).gruppe.position : null, ort = e.pos || (p ? [p.x, p.y, p.z] : null);
+  if (e.typ === "griff") { if (e.a === spieler?.id) { lasseSpass();  } else if (e.o === spieler?.id) { lasseSpass();  greifBeben = 0.8; } ton.greif && ton.greif("griff", ich ? null : ort); }
+  else if (e.typ === "griffEnde") { if (ich) spassAb = performance.now() + 900;      // der (zu) späte Druck soll nicht gleich einen Bewohner schnappen
+    if (e.wie === "gerissen" && ich) oberflaeche.zeigeHinweis(e.o === spieler.id ? "Losgerissen!" : "Er hat sich losgerissen."); if (e.wie === "schmerz" && e.a === spieler?.id) oberflaeche.zeigeHinweis("Getroffen – du musstest loslassen."); }
+  else if (e.typ === "griffAufschlag") { if (ort) { staubwolke(ort, e.tempo || 30); ton.greif && ton.greif("aufschlag", ich ? null : ort); } if (ich) greifBeben = 1; if (ich) { const ichO = e.o === spieler.id, wohin = { see: "in den See", lava: "in die Lava", bau: "gegen ein Bauwerk", fels: "auf den Boden" }[e.wo] || "auf den Boden", hart = !(e.schaden >= 0) ? "" : e.schaden >= 45 ? " Volle Wucht!" : e.schaden >= 15 ? "" : " Nur ein leichter Aufprall."; oberflaeche.zeigeHinweis((e.beide ? `Ihr seid beide ${wohin} gekracht!` : ichO ? `Du bist ${wohin} gekracht!` : `Er ist ${wohin} gekracht!`) + hart + (e.fremd ? " Das fremde Element schadet zusätzlich." : "")); } }
+  else if (e.typ === "griffGefangen" && e.a === spieler?.id) oberflaeche.zeigeHinweis("Zu früh losgelassen – er hat sich gefangen.");
+}
+/** Aufschlag: Kranz aus Staub bzw. Gischt (nur Bild) */
+function staubwolke([x, y, z], tempo) {
+  const nass = welt.hohen.hill(x, z) <= 0, pool = nass ? partikel.gischt : partikel.dampf, n = nass ? 70 : 34; for (let i = 0; i < n; i++) { const w = Math.random() * 6.283, v = 4 + Math.random() * tempo * 0.35;
+    pool.spawn({ x: x + Math.cos(w) * 1.5, y: y + 0.3, z: z + Math.sin(w) * 1.5, vx: Math.cos(w) * v, vy: nass ? 5 + Math.random() * 11 : 1.5 + Math.random() * 3.5, vz: Math.sin(w) * v, groesse: nass ? 0.7 + Math.random() : 2.2 + Math.random() * 2.4, grow: nass ? 0.6 : 2.6, leben: nass ? 1.2 + Math.random() * 0.7 : 1.4 + Math.random() * 1.3,
+      r: nass ? 0.85 : 0.42, g: nass ? 0.93 : 0.36, b: nass ? 1 : 0.27, r1: nass ? 0.9 : 0.55, g1: nass ? 0.95 : 0.5, b1: nass ? 1 : 0.42, deckkraft: nass ? 0.85 : 0.42, fadeStart: 0.25, ohneKollision: true }); }
+}
+// Kräftemessen im Griff: Balken (links = festgehalten, rechts = frei), leuchtende Knöpfe; Drücke gehen im Mehrspieler an den Server
+const ringEl = document.getElementById("ring-anzeige"), spuckKnopf = document.getElementById("knopf-spucken"), ringT = ringEl.querySelector("b"), ringF = ringEl.querySelector("i"), ringL = ringEl.querySelector("small"); let _ring = "", packbar = false;
+function verbindeRingen() { kern.griffSys.beiRingen((d, s) => { if (d !== spieler) return; if (s) steuerung.verbraucheRollePuffer(); ringEl.classList.remove("ruck"); void ringEl.offsetWidth; ringEl.classList.add("ruck"); if (zustand === "netz") { try { netz.sende(s ? { t: "ringen", s } : { t: "greif" }); /* 0 = Spucken gedrückt: loslassen */ } catch { /* Verbindung weg */ } } }); }
+verbindeRingen();
+function zeigeRingen() {
+  const g = imFlug() ? kern.griffSys.griffAn(spieler) || kern.griffSys.griffVon(spieler) : null, beute = !!g && g.o === spieler, seite = g ? (beute ? g.ringO : g.ringA).seite : 0, matt = !!g && spieler.flug.ausdauer() < 0.035, p = spieler.gruppe.position, hoehe = g && !beute ? Math.max(0, Math.round(p.y - Math.max(welt.hohen.hill(p.x, p.z), 0))) : -1, jetzt = hoehe >= 0 && hoehe < kern.griffSys.losHoehe(spieler) + 5, neu = !g ? (packbar ? "pack" : "") : [hoehe, jetzt, beute, seite, Math.round(g.wehr * 40), matt].join(); if (neu === _ring) return; _ring = neu;
+  ringEl.hidden = !g; const K = document.body.classList, halte = hoehe >= 0; K.toggle("ring-halten", halte || packbar && !g); K.toggle("ring-los", jetzt || packbar && !g); spuckKnopf.innerHTML = !g && packbar ? "<span><b>Zupacken!</b></span>" : halte ? `<span><b>${jetzt ? "Loslassen!" : "Loslassen"}</b><br><small>noch ${hoehe} m</small></span>` : K.contains("katapult-ziel") ? "Feuer!" : "Spucken"; K.toggle("ring", !!g); K.toggle("ring-links", !!g && seite === 1); K.toggle("ring-rechts", !!g && seite !== 1); if (!g) return;
+  const w = Math.max(0, Math.min(1, g.wehr)), ich = beute ? w : 1 - w; ringT.textContent = matt ? "Keine Ausdauer mehr!" : (beute ? "Befreien: " : "Festhalten: ") + (K.contains("touch") ? "Rolle ◀ ▶ ◀ ▶" : steuerung.amPad() ? "LB RB LB RB" : "Q E Q E"); ringL.hidden = !halte || K.contains("touch"); ringL.textContent = `${steuerung.amPad() ? "A" : "Leertaste"}: loslassen · noch ${hoehe} m`; ringL.className = jetzt ? "jetzt" : "";
+  ringF.style.width = Math.round(ich * 100) + "%"; ringEl.classList.toggle("gut", ich > 0.6); ringEl.classList.toggle("schlecht", ich <= 0.3);
+}
+/** Knopf und Lage einmal je Bild */
+function aktualisiereGreifen(dt) {
+  greifBeben = Math.max(0, greifBeben - dt * 1.6); if (spassFang && !imFlug()) lasseSpass();
+  packbar = false; let t = "", s = "", k = "", b = 0; const taste = document.body.classList.contains("touch") ? "" : steuerung.amPad() ? "rechten Stick drücken" : "Taste G";
+  if (imFlug() && !eingefroren) {
+    const g = kern.griffSys, p = spieler.gruppe.position, am = g.griffAn(spieler);
+    if (g.packt(spieler)) { /* kein eigener Knopf: Spucken lässt los, siehe zeigeRingen */ }
+    else if (am) { /* kein eigener Knopf: Rolle links/rechts, Anzeige zeigeRingen */ }
+    else if (spassFang) { t = "Loslassen"; s = taste; }
+    else if (g.moeglich(spieler)) { packbar = true; if (!document.body.classList.contains("touch")) { t = "Zupacken!"; s = steuerung.amPad() ? "Knopf A" : "Leertaste"; k = "jetzt"; } }      // am Handy wird der Spucken-Knopf dazu
+    else if (stadtleben.greifbar(p, spieler.letztesErgebnis ? spieler.letztesErgebnis.yaw : 0, true)) { t = "Greifen"; s = taste; }
+  }
+  kameraCtrl.setzeNah(!imFlug() ? 0 : kern.griffSys.packt(spieler) || kern.griffSys.griffAn(spieler) ? 1 : spassFang && performance.now() < spassSeit + 1900 ? 0.8 : 0);
+  zeigeRingen();
+  const neu = t + "|" + s + "|" + k + "|" + Math.round(b * 20); if (neu === _greifText) return; _greifText = neu;
+  greifKnopf.hidden = !t; if (t) { greifKnopfT.textContent = t; greifKnopfS.textContent = s; greifKnopf.className = k; greifKnopfB.style.width = Math.round(b * 100) + "%"; }
+}
 // Hinweise fürs eigene Team: Ruf angenommen / die Gefährten sammeln sich von selbst (je höchstens alle 30 s)
 let _tornadoVor = { ruf: 0, kreiser: 0 }, _tornadoHinweisBis = 0;
 function tornadoHinweise(d) {
@@ -1336,7 +1466,7 @@ installiereZurueckTaste({
     !["einstellungen-bildschirm", "anleitung-bildschirm", "mehrspieler-bildschirm", "raum-bildschirm"].some(_sichtbar),
   zurueck: () => {
     // Unterseiten (auch aus der Pause heraus geöffnet): eine Ebene zurück
-    if (_sichtbar("einstellungen-bildschirm")) return schliesseEinstellungen();
+    if (_sichtbar("einstellungen-bildschirm")) return oberflaeche.einstellungenZurueck.click();
     if (_sichtbar("anleitung-bildschirm")) return document.getElementById("anleitung-zurueck").click();
     if (_sichtbar("raum-bildschirm")) return;                       // den Raum verlässt man nur über „Raum verlassen“
     if (_sichtbar("mehrspieler-bildschirm")) return document.getElementById("ms-zurueck").click();
@@ -1395,13 +1525,34 @@ setInterval(() => {
   }
   radar.zeichne({ pos: p, yaw, punkte: _radarPunkte, zeit: performance.now() / 1000 });
 }, 100);
+/** Claude 24.12.: Feuerball, Ruine und nachwachsendes Haus (Schnittebene) einmal unsichtbar tief unter der Welt bereitlegen. Ihre Schattierer entstanden sonst erst
+ *  beim ersten Schuss, Einsturz und Wiederaufbau – je 80–130 ms Stillstand am Laptop. Für ein paar Bilder „sichtbar“ gestellt, werden sie wirklich übersetzt. */
+function legeSeltenesBereit(ziel) {
+  const g = new THREE.Group(); g.name = "Vorrat Seltenes"; g.position.set(0, -600, 0); g.visible = false; renderer.localClippingEnabled = true;
+  try {
+    g.add(baueFeuerball(1.2, { schweif: true }).gruppe);
+    const h = stadt.haeuser.find(x => x.brennbar && x.mesh && x.mesh.isMesh);
+    if (h) {
+      const vorlage = h.originalMat || h.mesh.material, r = baueRuine(h.ruinenGeo ? h.ruinenGeo() : h.mesh.geometry, vorlage, { breite: 8, tiefe: 6, hoehe: h.hoehe || 8, zufall: () => 0.5 }); r.setzeGlut(1); g.add(r.gruppe);
+      const mat = vorlage.clone(); mat.onBeforeCompile = vorlage.onBeforeCompile; mat.customProgramCacheKey = vorlage.customProgramCacheKey; mat.clipShadows = true; mat.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6)];
+      const haus = new THREE.Mesh(h.mesh.geometry, mat); haus.castShadow = haus.receiveShadow = true; g.add(haus);
+    }
+  } catch (e) { console.warn("Vorrat:", e); }
+  g.traverse(o => { o.frustumCulled = false; }); ziel.add(g); return g;
+}
+
 requestAnimationFrame(schleife);
 // Ladebildschirm erst ausblenden, wenn Shader übersetzt und Texturen hochgeladen sind (kein Nachladen im Flug)
-beendeLaden({ renderer, szene, kamera });
+const seltenes = legeSeltenesBereit(szene);
+beendeLaden({ renderer, szene, kamera, vorab: async () => { try { await welt.zier.spiegel.waermeAuf(renderer, szene); } catch { /* nur Vorarbeit */ } seltenes.visible = true; } }).then(() => {
+  seltenes.visible = false;
+  // Ruinen vorrechnen, je Leerlauf ein Haus (stadt.js/ruine.js): Beim ersten Einsturz stockte das Spiel sonst
+  const L = stadt.haeuser.filter(h => h.brennbar), ruhe = window.requestIdleCallback || ((f) => setTimeout(f, 60)); const naechstes = () => { const h = L.pop(); if (!h) return; try { feineGeometrie(h.ruinenGeo ? h.ruinenGeo() : h.mesh.geometry); } catch { /* entsteht dann beim Einsturz */ } setTimeout(() => ruhe(naechstes), 120); }; ruhe(naechstes);
+});
 
 // Debug-Zugriff für Tests: ?debug=1 macht Szene/Kamera/Renderer verfügbar
 if (new URLSearchParams(location.search).has("debug")) {
-  window.__d = { vulkanregie, get tornadoSys() { return tornadoSys; }, wiese: () => wiese, wetter: () => wetter, nachbild, flugspuren, stadtleben: () => stadtleben, braende: () => braende, setzeTageszeit, katapultSys, szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
+  window.__d = { prall: () => tornadoprall, vulkanregie, get tornadoSys() { return tornadoSys; }, wiese: () => wiese, wetter: () => wetter, nachbild, flugspuren, stadtleben: () => stadtleben, griff: () => kern.griffSys, greifTaste: () => greifTaste(), braende: () => braende, setzeTageszeit, katapultSys, szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
     partikel, strahlen, feuerSys, lichter, brennen, quellenSys, modus, tornadoSys, eiSys,
     dracheInfo: () => spieler.flug.info() };
 }
@@ -1632,7 +1783,7 @@ installiereSpielTest({
   wertung: () => modus.wertung(),
   // Kampfrückmeldung (HUD-Regler: Treffer-Markierung, roter Rand, Wackeln)
   kampfFeedback: () => kampf.feedback(),
-  tonMessung: () => ton.messung(), tonAufnahme: (s) => ton.aufnahme(s),
+  tonMessung: () => ton.messung(), tonProtokoll: (an) => ton.protokoll(an), tonAufnahme: (s) => ton.aufnahme(s),
   meldeTest: (text) => kampf.melde(text),   // Prüfung: Abschuss-Meldung anzeigen (Lage im Hochformat)
   // Kampf-HUD sofort rechnen (für Tests/Bilder, auch im eingefrorenen Zustand)
   kampfHudJetzt: () => aktualisiereKampfHud(),

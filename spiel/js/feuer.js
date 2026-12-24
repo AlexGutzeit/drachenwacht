@@ -54,7 +54,7 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
       brennt: staerke > 0,
       gebunden: false,     // true, solange main das Licht gerade nutzt
       aufwind: 0,
-      zuletztTreffer: -10,
+      zuletztTreffer: -10, hausId: null,
     };
     if (!f.brennt) f.letzterRauch = 0;
     liste.push(f);
@@ -218,7 +218,8 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
         const drossel = f.fest ? herdenDrossel : 1;
         // Flammen: additive Partikel, weiß-gelb -> rot (kollidieren nicht,
         // sonst träfe jede Flamme sofort ihre eigene Feuerkugel)
-        let n = (f.fest ? HERDEN_FLAMMEN_RATE : FLAMMEN_RATE) * s * dt * drossel;
+        // Hausflammen zeichnet im Browser braende.js – hier gar nicht erst erzeugen (bis zu 900 unsichtbare Teilchen je Schritt; Löschwasser schlucken sie seit 23.12. nicht mehr)
+        let n = f.fest && partikel.brandBild ? 0 : (f.fest ? HERDEN_FLAMMEN_RATE : FLAMMEN_RATE) * s * dt * drossel;
         let ganz = Math.floor(n);
         if (Math.random() < n - ganz) ganz++;
         for (let k = 0; k < ganz; k++) {
@@ -232,21 +233,20 @@ export function erzeugeFeuerSystem({ szene, partikel, hohen }) {
             leben: 0.45 + Math.random() * 0.45,
             rot: (Math.random() - 0.5) * 0.35, rotV: (Math.random() - 0.5) * 0.5,
             r: 1.0, g: 0.78, b: 0.32, r1: 0.85, g1: 0.18, b1: 0.03,
-            // Hausflammen gehören zum Spiel (sie schlucken Löschwasser); im Browser zeichnet braende.js das Feuer, hier bleiben sie durchsichtig
-            deckkraft: f.fest && partikel.brandBild ? 0 : 0.75, fadeStart: 0.35, ohneKollision: true,
+            deckkraft: 0.75, fadeStart: 0.35, ohneKollision: true,
           });
         }
         // Glut-Schein am Fuß (wenige große, weiche Teilchen → Volumen statt Einzelzungen)
-        if (Math.random() < dt * 8 * s * drossel) {
+        if (!(f.fest && partikel.brandBild) && Math.random() < dt * 8 * s * drossel) {
           partikel.feuer.spawn({
             x: p.x, y: p.y + 0.6, z: p.z, vx: 0, vy: 0.8, vz: 0,
             groesse: 3.5 + s * 3, grow: 0.3, leben: 0.5, rot: Math.PI, rotV: 0,
             r: 0.9, g: 0.35, b: 0.06, r1: 0.6, g1: 0.12, b1: 0.02,
-            deckkraft: f.fest && partikel.brandBild ? 0 : 0.28, fadeStart: 0.2, ohneKollision: true,
+            deckkraft: 0.28, fadeStart: 0.2, ohneKollision: true,
           });
         }
         // Rauch
-        let rn = (f.fest ? HERDEN_RAUCH_RATE : RAUCH_RATE) * s * dt * drossel;
+        let rn = f.fest && partikel.brandBild ? 0 : (f.fest ? HERDEN_RAUCH_RATE : RAUCH_RATE) * s * dt * drossel;      // im Browser zeichnet braende.js den Rauch
         let rg = Math.floor(rn);
         if (Math.random() < rn - rg) rg++;
         for (let k = 0; k < rg; k++) {

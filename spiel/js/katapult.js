@@ -80,6 +80,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   }));
   kreis.renderOrder = 11;
+  kreis.name = "Zielkreis";
   kreis.visible = false;
   szene.add(kreis);
 
@@ -100,6 +101,12 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     ziel.set(x, y, z);
   }
   setzeZielPos(0, 0);   // Standard: Stadtmitte
+
+  /** Ball aus der Welt nehmen und seinen Grafikspeicher freigeben (blieb bis 24.12.2026 je Schuss liegen). */
+  function loescheBall(ball) {
+    szene.remove(ball.gruppe);
+    ball.gruppe.traverse(o => { if (o.isMesh) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  }
 
   // ---- Feuerball
   function feueren(x, z, schuetzeId) {
@@ -220,7 +227,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     const p = f.ball.gruppe.position;
     dampfWolke(p);
     const pos = [p.x, p.y, p.z];
-    szene.remove(f.ball.gruppe);
+    loescheBall(f.ball);
     if (abfangCb) {
       try { abfangCb({ pos, dracheId: drache.id, schuetze: f.schuetze }); } catch { /* Anzeige darf nicht brechen */ }
     }
@@ -266,7 +273,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       const schutz = brennen.schutzFaktor ? brennen.schutzFaktor(haus) : 1;
       if (brennen.trockne) brennen.trockne(haus, 0.6);
       const staerke = (0.8 - 0.4 * (d / brandRadius)) * schutz;
-      if (staerke >= 0.12) brennen.entzuende(haus, staerke);
+      if (staerke >= 0.12) brennen.entzuende(haus, staerke, f.schuetze);
       ziele.push(dachPunkt(haus, staerke < 0.12));
     }
     splitter.starte(p, ziele);
@@ -331,7 +338,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     vorwaerts.normalize();   // IMMER normalisieren
     const rechts = new THREE.Vector3(vorwaerts.z, 0, -vorwaerts.x);
     let vx = 0, vz = 0;
-    const v = (eingabe && eingabe.nicken) || 0;
+    const v = (eingabe && (eingabe.nickenRoh ?? eingabe.nicken)) || 0;
     const k = (eingabe && eingabe.kurve) || 0;
     vx += vorwaerts.x * v + rechts.x * k;
     vz += vorwaerts.z * v + rechts.z * k;
@@ -355,10 +362,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     // Benutzer verschwunden (abgeschossen/entfernt)? -> Modus schließen
     // Claude 11.12.: auch „flug“ schließt – sonst blieb am Server nach dem
     // Abheben ohne Schuss der Zielmodus offen (Spucken im Flug hätte gefeuert)
-    if (benutzer && (!benutzer.lebt || benutzer.phase !== "geparkt")) {
-      benutzer = null;
-      kreis.visible = false;
-    }
+    pruefeBenutzer();
     zielmodusFrist(dt);
     // Nachladen
     if (!bereit) {
@@ -366,13 +370,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       if (ladung >= 1) { bereit = true; kat.setzeBereit(true, 1); }
       else kat.setzeBereit(false, ladung);
     }
-    // Arm-Animation: 0 -> 1 in ~0,4 s, dann langsam zurück
-    if (armZeit >= 0) {
-      armZeit += dt;
-      if (armZeit < 0.4) kat.setzeArm(armZeit / 0.4);
-      else if (armZeit < 2.4) kat.setzeArm(1 - (armZeit - 0.4) / 2);
-      else { kat.setzeArm(0); armZeit = -1; }
-    }
+    bewegeArm(dt);
     // Feuerbälle
     for (let i = fluege.length - 1; i >= 0; i--) {
       const f = fluege[i];
@@ -397,16 +395,24 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       schweifPartikel(x, y, z, f.letzt);
       f.letzt = { x, y, z };
       if (f.t >= 1) {
-        szene.remove(f.ball.gruppe);
+        loescheBall(f.ball);
         einschlag(f);
         fluege.splice(i, 1);
       }
     }
-    // Zielkreis mitführen (Höhe am Boden)
-    if (kreis.visible) {
-      const y = Math.max(hohen.hill(ziel.x, ziel.z), 0) + 0.8;
-      kreis.position.set(ziel.x, y, ziel.z);
-    }
+    fuehreKreis();
+  }
+  /** Zielkreis mitführen (Höhe am Boden) */
+  function fuehreKreis() { if (kreis.visible) kreis.position.set(ziel.x, Math.max(hohen.hill(ziel.x, ziel.z), 0) + 0.8, ziel.z); }
+  /** Benutzer verschwunden (abgeschossen/entfernt/abgehoben)? -> Modus schließen */
+  function pruefeBenutzer() { if (benutzer && (!benutzer.lebt || benutzer.phase !== "geparkt")) { benutzer = null; kreis.visible = false; } }
+  /** Arm-Animation: 0 -> 1 in ~0,4 s, dann langsam zurück */
+  function bewegeArm(dt) {
+    if (armZeit < 0) return;
+    armZeit += dt;
+    if (armZeit < 0.4) kat.setzeArm(armZeit / 0.4);
+    else if (armZeit < 2.4) kat.setzeArm(1 - (armZeit - 0.4) / 2);
+    else { kat.setzeArm(0); armZeit = -1; }
   }
 
   // Claude 11.12.: mit y – die Zielkamera (main.js) rechnet zi.y + 95; ohne y
@@ -434,12 +440,17 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   }
 
   /** Server-Zustand übernehmen: Bälle anlegen/entfernen, Bahndaten merken. */
-  function uebernehmeNetz(fb) {
+  function uebernehmeNetz(fb, stand) {
     const da = Array.isArray(fb) ? fb : [];
+    // Claude 24.12.: Ladung vom Server – das Modell zeigte im Mehrspieler immer den glühenden Brocken; ist sie weg (Schuss, Wasser), endet auch das Zielen
+    if (stand) {
+      bereit = !!stand.b; ladung = typeof stand.l === "number" ? stand.l : bereit ? 1 : 0; kat.setzeBereit(bereit, ladung);
+      if (!bereit && benutzer) verlasseZielmodus();
+    }
     for (const id of [...netzBaelle.keys()]) {
       if (!da.some(f => f.i === id)) {
         const e = netzBaelle.get(id);
-        szene.remove(e.ball.gruppe);
+        loescheBall(e.ball);
         netzBaelle.delete(id);
       }
     }
@@ -451,7 +462,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
         szene.add(ball.gruppe);
         e = { ball, von: { x: f.v[0], y: f.v[1], z: f.v[2] },
           nach: { x: f.n[0], y: f.n[1], z: f.n[2] }, t: 0, zeitT: f.t, lt: null };
-        netzBaelle.set(f.i, e);
+        netzBaelle.set(f.i, e); armZeit = 0;      // der Wurfarm schlägt auch hier aus
       }
       e.von = { x: f.v[0], y: f.v[1], z: f.v[2] };
       e.nach = { x: f.n[0], y: f.n[1], z: f.n[2] };
@@ -472,7 +483,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
   }
 
   function aktualisiereNetz(dt) {
-    zielmodusFrist(dt);
+    pruefeBenutzer(); zielmodusFrist(dt); bewegeArm(dt); fuehreKreis();
     splitter.aktualisiere(dt);
     for (const e of netzBaelle.values()) {
       // t folgt dem Server, läuft aber lokal mit (gleichmäßig, keine Sprünge)
@@ -516,7 +527,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     // Ball ist am Ziel: lokale Darstellung entfernen
     for (const id of [...netzBaelle.keys()]) {
       const e = netzBaelle.get(id);
-      szene.remove(e.ball.gruppe);
+      loescheBall(e.ball);
       netzBaelle.delete(id);
     }
   }
@@ -527,7 +538,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     if (Array.isArray(pos)) dampfWolke({ x: pos[0], y: pos[1], z: pos[2] });
     for (const id of [...netzBaelle.keys()]) {
       const e = netzBaelle.get(id);
-      szene.remove(e.ball.gruppe);
+      loescheBall(e.ball);
       netzBaelle.delete(id);
     }
   }
@@ -538,9 +549,9 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     kat.setzeBereit(true, 1);
     if (benutzer) { const d = benutzer; benutzer = null; kreis.visible = false;
       if (d.lebt && d.phase === "geparkt") verwaltung.abhebenHier(d); }
-    for (const f of fluege) szene.remove(f.ball.gruppe);
+    for (const f of fluege) loescheBall(f.ball);
     fluege.length = 0;
-    for (const e of netzBaelle.values()) szene.remove(e.ball.gruppe);
+    for (const e of netzBaelle.values()) loescheBall(e.ball);
     netzBaelle.clear();
   }
 
@@ -559,7 +570,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
       radius: brandRadius, ladezeit, ladezeitAktuell: ladezeit,
       ziel: holeZiel(), benutzer: benutzer ? benutzer.id : null,
       // Etappe 6b3: fliegende Feuerbälle (Netz-Übertragung)
-      fb: fluegeInfo(),
+      fb: netzBaelle.size ? [...netzBaelle].map(([i, e]) => ({ i, v: [e.von.x, e.von.y, e.von.z], n: [e.nach.x, e.nach.y, e.nach.z], t: e.t })) : fluegeInfo(),
     }),
     setze: ({ radius, ladezeit: lz, bereit: b } = {}) => {
       if (typeof lz === "number" && lz > 0) ladezeit = lz;

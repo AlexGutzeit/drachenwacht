@@ -132,7 +132,7 @@ export function erzeugeFlug({ hohen, stadt, startPos, startYaw = 0 }) {
     // ---- Nicken (im Looping gesperrt – dort fährt der Kreis den Nickwinkel)
     //      Schubhebel: je langsamer, desto weiter darf man nach unten zielen (im Stand ~70°)
     const langsam = schubModus ? THREE.MathUtils.clamp(1 - tempo / 15, 0, 1) : 0;
-    const nickUnten = MAX_NICK + (NICK_UNTEN_STAND - MAX_NICK) * langsam;
+    const nickUnten = eingabe.sturz ? 1.1 : MAX_NICK + (NICK_UNTEN_STAND - MAX_NICK) * langsam;      // sturz: mit Beute in den Krallen (griff.js)
     if (!loopAktiv) {
       const n = eingabe.nicken || 0;
       const nickZiel = n * (n < 0 ? nickUnten : MAX_NICK);
@@ -376,6 +376,6 @@ export function erzeugeFlug({ hohen, stadt, startPos, startYaw = 0 }) {
   // Ei-Träger (Modus Goldenes Ei): langsamer, kein Boost. setzeTraeger(false) hebt es auf.
   function setzeTraeger(an, faktor = 0.85) { tempoFaktor = an ? faktor : 1; ohneBoost = !!an; }
 
-  return { aktualisiere, info, setzeSimZeit, setze, setzeAusdauer, gruppePos: pos, setzeTraeger,
+  return { aktualisiere, info, ausdauer: () => boost, setzeSimZeit, setze, setzeAusdauer, gruppePos: pos, setzeTraeger,
     setzeFluegelQuelle: (fn) => { fluegelQuelle = fn; } };
 }

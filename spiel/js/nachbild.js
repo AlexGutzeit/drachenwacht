@@ -20,7 +20,7 @@ const LESETIEFE = `
 
 export function erzeugeNachbild({ renderer }) {
   let stufe = 0, b = 0, h = 0, ziel = null;
-  let ao = null, aoTmp = null, glut = [], strahl = null;
+  let ao = null, aoTmp = null, glut = [], glutAb = [], glutAuf = [], strahl = null;
   const flaeche = new THREE.Mesh(new THREE.BufferGeometry(), null);
   flaeche.geometry.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   flaeche.geometry.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
@@ -112,7 +112,7 @@ export function erzeugeNachbild({ renderer }) {
   const rt = (br, ho, typ = THREE.UnsignedByteType, format = THREE.RGBAFormat) => new THREE.WebGLRenderTarget(Math.max(1, br | 0), Math.max(1, ho | 0), { type: typ, format, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   function freigeben() {
     for (const z of [ziel, ao, aoTmp, strahl, ...glut]) if (z) { if (z.depthTexture) z.depthTexture.dispose(); z.dispose(); }
-    ziel = ao = aoTmp = strahl = null; glut = []; b = h = 0;
+    ziel = ao = aoTmp = strahl = null; glut = []; glutAb = []; glutAuf = []; b = h = 0;
   }
   function anlegen(nb, nh) {
     freigeben(); b = nb; h = nh;
@@ -120,8 +120,8 @@ export function erzeugeNachbild({ renderer }) {
     ziel.texture.colorSpace = THREE.SRGBColorSpace; ziel.texture.internalFormat = "RGBA8"; ziel.isXRRenderTarget = true;   // wie der Bildschirm behandeln (siehe oben)
     ziel.depthTexture = new THREE.DepthTexture(b, h, THREE.UnsignedIntType);   // wird punktweise gelesen (kein Verschleifen über Kanten)
     if (stufe >= 2) { const t = stufe >= 3 ? 1 : 2; ao = rt(b / t, h / t); aoTmp = rt(b / t, h / t); mAo.defines.PROBEN = stufe >= 3 ? 18 : 10; mAo.needsUpdate = true; }
-    for (let i = 0, br = b / 2, ho = h / 2; i < 6 && br > 8 && ho > 8; i++, br /= 2, ho /= 2) glut.push([rt(br, ho, THREE.HalfFloatType), i < 5 ? rt(br, ho, THREE.HalfFloatType) : null]);
-    glut = glut.flat().filter(Boolean);
+    for (let i = 0, br = b / 2, ho = h / 2; i < 6 && br > 8 && ho > 8; i++, br /= 2, ho /= 2) glutAb.push(rt(br, ho, THREE.HalfFloatType));
+    glutAuf = glutAb.slice(0, -1).map(z => rt(z.width, z.height, THREE.HalfFloatType)); glut = [...glutAb, ...glutAuf];      // bei kleinen Bildern gibt es weniger Stufen – die alte Zählung verrutschte dann (24.12.)
     strahl = rt(b / 4, h / 4);
   }
   function lauf(m, nach) { flaeche.material = m; renderer.setRenderTarget(nach); renderer.render(buehne, auge); }
@@ -148,8 +148,8 @@ export function erzeugeNachbild({ renderer }) {
       g.tBild.value = aoTmp.texture; g.uSchritt.value.set(0, 1 / ao.height); lauf(mAoGlatt, ao);
       e.tAo.value = ao.texture; e.uAo.value = 0.85 * an.ao;
     } else e.uAo.value = 0;
-    if (an.glut) {
-      const n = (glut.length + 1) / 2, ab = i => glut[i < n - 1 ? 2 * i : glut.length - 1], auf = i => glut[2 * i + 1];
+    if (an.glut && glutAb.length) {
+      const n = glutAb.length, ab = i => glutAb[i], auf = i => glutAuf[i];
       mHell.uniforms.tBild.value = ziel.texture; mHell.uniforms.uPx.value.set(0.5 / b, 0.5 / h); lauf(mHell, ab(0));
       for (let i = 1; i < n; i++) { mAb.uniforms.tBild.value = ab(i - 1).texture; mAb.uniforms.uPx.value.set(1 / ab(i - 1).width, 1 / ab(i - 1).height); lauf(mAb, ab(i)); }
       let letzt = ab(n - 1);

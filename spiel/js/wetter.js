@@ -13,7 +13,7 @@ const MISCH = { transparent: true, depthWrite: false, fog: false, toneMapped: fa
 export function erzeugeWetter({ szene, hoehe, donner }) { return ohneSpielZufall(() => baue({ szene, hoehe, donner })); }
 function baue({ szene, hoehe, donner }) {
   const gruppe = new THREE.Group(); gruppe.name = "Wetter"; szene.add(gruppe);
-  const U = { uZeit: { value: 0 }, uStark: { value: 0 }, uFarbe: { value: new THREE.Vector3(0.6, 0.68, 0.78) }, uBlitz: LICHT.uBlitz }; let soll = 0, anteil = 1, zeit = 0;
+  const U = { uZeit: { value: 0 }, uStark: { value: 0 }, uFarbe: { value: new THREE.Vector3(0.6, 0.68, 0.78) }, uBlitz: LICHT.uBlitz }; let soll = 0, hier = 0, anteil = 1, zeit = 0;      // hier: Regen aus der Wolke eines Wassertornados (tornadowolke.js), nur um die Kamera
   const N = 2600, viereck = (y0) => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([-0.5, y0, 0, 0.5, y0, 0, 0.5, y0 + 1, 0, -0.5, y0 + 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); return g; };
   const zahlen = (n) => new THREE.InstancedBufferAttribute(Float32Array.from({ length: n * 4 }, zufall), 4);
   const g1 = viereck(0); g1.setAttribute("iZ", zahlen(N)); g1.instanceCount = 0;
@@ -36,12 +36,13 @@ function baue({ szene, hoehe, donner }) {
     bp.needsUpdate = true; if (donner) donner(d / 343, d, { x: cx, y: 300, z: cz }); return d;
   }
   const ab = beiTageszeit((t) => { soll = t.regen || 0; if (!soll) { LICHT.uBlitz.value = 0; bahn.visible = false; } });
+  LICHT.uBlitz.value = 0;      // ein Blitz der vorigen Welt blieb sonst hell stehen
   let naechster = 6, blitz = -1, doppelt = 0, kx = 0;
   function aktualisiere(dt, kamera) {
-    if (!soll && U.uStark.value < 0.01) { if (gruppe.visible) gruppe.visible = false; return; } gruppe.visible = true; zeit += dt; U.uZeit.value = zeit; U.uStark.value += (soll - U.uStark.value) * Math.min(1, dt * 1.5); g1.instanceCount = Math.round(N * anteil); const kp = kamera.position;
+    if (!soll && !hier && U.uStark.value < 0.01) { if (gruppe.visible) gruppe.visible = false; return; } gruppe.visible = true; zeit += dt; U.uZeit.value = zeit; U.uStark.value += (Math.max(soll, hier) - U.uStark.value) * Math.min(1, dt * 1.5); g1.instanceCount = Math.round(N * anteil); const kp = kamera.position;
     for (let n = Math.min(24, Math.ceil(dt * 700 * anteil)); n > 0; n--) { const r = Math.sqrt(zufall()) * 20, a = zufall() * 6.283, x = kp.x + Math.cos(a) * r, z = kp.z + Math.sin(a) * r, y = Math.max(0, hoehe(x, z)); if (kp.y - y > 40) break; ort.setXYZW(kx, x, y + 0.28, z, zeit + zufall() * 0.1); kx = (kx + 1) % M; } ort.needsUpdate = true;
     if (soll && (naechster -= dt) < 0) { schlage(kp); blitz = 0; doppelt = zufall() < 0.45 ? zw(0.16, 0.3) : 9; naechster = zw(7, 19); }
     if (blitz >= 0) { blitz += dt; const a = Math.exp(-blitz * 7) + (blitz > doppelt ? 0.7 * Math.exp(-(blitz - doppelt) * 6) : 0); LICHT.uBlitz.value = Math.min(1, a) * 0.9; bahn.visible = a > 0.12; bm.opacity = Math.min(1, a * 1.3); if (blitz > 1.6) { blitz = -1; LICHT.uBlitz.value = 0; bahn.visible = false; } }
   }
-  return { aktualisiere, setzeAnteil: (a) => { anteil = a; }, abmelden: ab, probeBlitz: (kp) => { naechster = 60; const d = schlage(kp); blitz = 0; doppelt = 9; return d; }, info: () => ({ regen: U.uStark.value, blitz: LICHT.uBlitz.value }) };
+  return { aktualisiere, setzeHier: (x) => { hier = x; }, setzeAnteil: (a) => { anteil = a; }, abmelden: ab, probeBlitz: (kp) => { naechster = 60; const d = schlage(kp); blitz = 0; doppelt = 9; return d; }, info: () => ({ regen: U.uStark.value, blitz: LICHT.uBlitz.value }) };
 }

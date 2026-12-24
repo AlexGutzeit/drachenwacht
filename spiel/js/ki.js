@@ -51,7 +51,7 @@ const KATAPULT_ZIELZEIT = 4;        // s für Landen, Zielen, Abheben
 // Erkennungsfenster + 10 s Laden; 25 s reichten nie – Befund 5d)
 const TORNADO_EPISODE_SEK = 55;
 // Claude 10.12.: Tornado nach Nutzen statt nach Stadtlage/90-s-Takt
-const TORNADO_SCHNEISE = 24;        // m halbe Breite der erwarteten Schneise (Sog bei ~80 % Kraft)
+const TORNADO_SCHNEISE = 31;        // m halbe Breite der erwarteten Schneise (Sog bei ~80 % Kraft)
 const TORNADO_WERT_MIN = 5;         // (ungenutzt seit 10.12. – siehe ki-modus.js STADT_TORNADO_MIN_HAEUSER)
 const TORNADO_PAUSE = 30;           // s nach einem Selbst-Kreis-Versuch bis zum nächsten
 // Claude 12.12. (Alex: „Wenn keiner in absehbarer Zeit dazu kommt, soll abgebrochen werden und zurück in den Kampf“)
@@ -66,6 +66,7 @@ const TORNADO_RUECKKEHR = 15;       // s nach dem Abbruch: kommt doch noch jeman
 // ihren ersten Tornado bzw. fliegt zum ersten Mal zum Katapult – je Runde und je Seite neu ausgelost (siehe loseAuftakt)
 export const AUFTAKT_MIN = 20;
 export const AUFTAKT_MAX = 90;
+const STOER_WEITE = 260;             // m: so weit fliegt ein Störer zum kreisenden Gegner (23.12.)
 const TORNADO_TORNADO_SCHUSS = 130; // m: KI beschießt Tornados nur so nah
 
 // ---- Flugphysik-Konstanten (Spiegel von flug.js)
@@ -78,6 +79,7 @@ const NACHTANK_HOEHE = 8;   // KI tankt in 8 m (Strahlen erlaubt bis 12 m)
 
 // ---- Quellen (Etappe 4)
 const TANKEN_UNTEN = 0.3;        // Vorrat darunter -> zur Quelle
+const TANKEN_MAX = 40;           // s: dann zurück an die Arbeit, auch wenn die Quelle nicht reicht
 const TANKEN_OBEN = 0.95;        // genug getankt -> zurück zur Arbeit
 const LOESCH_REICHweite = 240;   // m: so weit fliegt die Wasser-KI zum Löschen
 const LOESCH_UEBERFLUG = 12;     // m vor dem Hausrand: ab hier Überflug (nicht mehr aufs Dach zielen)
@@ -120,9 +122,9 @@ const ABBIEGEN_WASSER = 34;      // m
 // gezogen, wie im Luftkampf), schweben = Anteil der Zielhäuser, an denen die KI zum genauen Zielen schwebt.
 // Gilt für ALLE KI-Drachen (Gegner und Gefährten) – jede Stufe bleibt in sich fair.
 const SCHWIERIGKEIT = {
-  leicht:  { fehler: 0.22, reaktion: 0.70, ausweichen: 0.15, vorhalt: 0.35, hausFehler: 0.10, schweben: 0.20 },
-  normal:  { fehler: 0.10, reaktion: 0.35, ausweichen: 0.45, vorhalt: 0.70, hausFehler: 0.03, schweben: 0.35 },
-  schwer:  { fehler: 0.03, reaktion: 0.15, ausweichen: 0.75, vorhalt: 1.00, hausFehler: 0.00, schweben: 0.35 },   // mehr Schweben half Feuer stärker (Stadt Ø 40 % statt 48 %)
+  leicht:  { greifen: 0.15, wehr: 1.8, halten: 1.5, loslassen: 13, fehler: 0.22, reaktion: 0.70, ausweichen: 0.15, vorhalt: 0.35, hausFehler: 0.10, schweben: 0.20 },
+  normal:  { greifen: 0.40, wehr: 3.0, halten: 2.6, loslassen: 8, fehler: 0.10, reaktion: 0.35, ausweichen: 0.45, vorhalt: 0.70, hausFehler: 0.03, schweben: 0.35 },
+  schwer:  { greifen: 0.65, wehr: 4.6, halten: 4.0, loslassen: 3, fehler: 0.03, reaktion: 0.15, ausweichen: 0.75, vorhalt: 1.00, hausFehler: 0.00, schweben: 0.35 },   // mehr Schweben half Feuer stärker (Stadt Ø 40 % statt 48 %)
 };
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -132,7 +134,7 @@ function wrap(a) {
   return a;
 }
 
-export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen, katapult, tornado, dampf, holeEi }) {
+export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen, katapult, tornado, dampf, griff, holeEi }) {
   const kis = new Map();              // drachenId -> KI-Zustand
   // Etappe 5e: Modus-Verhalten (wer kümmert sich um die Stadt, Tornado-Wert im TDM)
   // Etappe 5f: holeEi() liefert das Ei-System (Modus Goldenes Ei)
@@ -174,6 +176,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   // Eigene Scratch-Vektoren für die Kampfrechnung (anvisieren + Manöver
   // dürfen sich nicht in die Quere kommen)
   const _k1 = new THREE.Vector3(), _k2 = new THREE.Vector3(), _k3 = new THREE.Vector3();
+  const _maul = new THREE.Vector3();
   const _w1 = new THREE.Vector3(), _w2 = new THREE.Vector3();   // Scratch
 
   // ------------------------------------------------------------ Helfer
@@ -207,12 +210,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const hJetzt = hohen.hill(fz.pos.x, fz.pos.z);
     if (hJetzt > max) max = hJetzt;
     return max;
-  }
-
-  function überSee(pos) {
-    const see = hohen.see;
-    return hohen.hill(pos.x, pos.z) <= 0 &&
-      Math.hypot(pos.x - see.x, pos.z - see.z) < see.radius * 1.05;
   }
 
   /** Geschwindigkeit eines Drachen aus der Positions-Historie. Sprünge
@@ -357,14 +354,14 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Priorität: wer mich grade trifft / getroffen hat
     if (d.letzteSchuetze !== null && laufendeZeit - d.letzterTrefferZeit < 8) {
       const s = verwaltung.finde(d.letzteSchuetze);
-      if (s && s.lebt && s.team !== d.team &&
+      if (s && s.lebt && s.phase !== "nest" && s.team !== d.team &&
           d.gruppe.position.distanceTo(s.gruppe.position) < KAMPF_REICHE + 20) {
         return s;
       }
     }
     let bester = null, besteDist = Infinity;
     for (const o of verwaltung.drachen) {
-      if (o === d || !o.lebt || o.team === d.team || o.unverwundbar) continue;
+      if (o === d || !o.lebt || o.team === d.team || o.unverwundbar || o.phase === "nest") continue;      // im Nest ist niemand verletzbar
       const dist = d.gruppe.position.distanceTo(o.gruppe.position);
       if (dist < besteDist) { besteDist = dist; bester = o; }
     }
@@ -503,6 +500,14 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       kurve = clamp(kurve + (seit > 0 ? -1 : 1) * 0.8 * gewicht + ki.noiseYaw * 0.2, -1, 1);
     }
 
+    // Claude 23.12.: gegnerischen Tornados ausweichen (sie schaden jetzt spürbar; vorher flog die KI einfach hindurch)
+    if (tornado) for (const t of tornado.tornados()) {
+      if (t.art === d.art) continue;
+      const tx = t.x - fz.pos.x, tz = t.z - fz.pos.z, dist = Math.hypot(tx, tz), weit = (t.radius || 14) * 1.5 + (ki.zustand === "tornadoSchuss" ? 8 : 40);      // wer ihn beschießt, weicht nur dem Rand aus
+      if (dist > weit || dist < 0.01 || (tx * Math.sin(fz.yaw) + tz * Math.cos(fz.yaw)) / dist < -0.2) continue;      // liegt schon hinter mir
+      const seit = tx * Math.cos(fz.yaw) - tz * Math.sin(fz.yaw);      // > 0 = links
+      kurve = clamp(kurve + (seit > 0 ? -1 : 1) * 1.6 * (1 - dist / weit), -1, 1);
+    }
     if (ausweichen) {
       kurve = clamp(kurve + ausweichen.seitlich * 0.6, -1, 1);
       nicken = clamp(nicken + ausweichen.hoch * 0.6, -1, 1);
@@ -738,20 +743,56 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         dist > 60 ? clamp(w.pitch, -0.4, 0.3) : w.pitch, null, true));
     }
     // Tank fast leer -> erst nachtanken
-    if (meinVorrat(d).tank < 0.08) ki.zustand = "tanken";
+    if (meinVorrat(d).tank < 0.08) { ki.zustand = "tanken"; ki.tankSeit = laufendeZeit; }      // ohne den Zeitstempel zählte der vorige Besuch und das Tanken brach sofort ab (24.12.)
+  }
+
+  // ---- Greifen (griff.js, Alex 23.12.2026)
+  /** Gebunden: als Angreifer stürzen und kurz vor dem Boden loslassen, als Beute strampeln. */
+  function griffSchritt(ki, d, fz, eingabe, dt, zeit) {
+    if (griff.packt(d)) {
+      ki.zustand = "greifen"; const h = fz.pos.y - Math.max(hohen.hill(fz.pos.x, fz.pos.z), 0);
+      if (ki.griffFehler === null || ki.griffFehler === undefined) ki.griffFehler = (Math.random() * 1.6 - 0.6) * ki.schwierigkeit.loslassen;      // eher zu früh als zu spät
+      eingabe.nicken = -1; ringeKi(ki, d, dt, ki.schwierigkeit.halten);
+      if (h < griff.losHoehe(d) + ki.griffFehler && griff.taste(d.id) === "los") { ki.griffFehler = null; ki.hochBis = zeit + 1.3; }
+    } else {
+      ki.zustand = "gepackt"; ringeKi(ki, d, dt, ki.schwierigkeit.wehr);
+    }
+    return eingabe;
+  }
+  /** Ringen: takt Drücke je Sekunde, je Griff ±25 % (mal flinker, mal träger), beide im Wechsel links/rechts. */
+  function ringeKi(ki, d, dt, takt) {
+    if (!(ki.ringBis > laufendeZeit - 0.5)) { ki.ringLaune = 0.75 + Math.random() * 0.5; ki.ringAkk = 0; ki.ringSeite = 1; } ki.ringBis = laufendeZeit;
+    ki.ringAkk += dt * takt * ki.ringLaune; while (ki.ringAkk >= 1) { ki.ringAkk -= 1; ki.ringSeite = -ki.ringSeite; griff.ringe(d.id, ki.ringSeite); }
+  }
+  /** Im Luftkampf: hinter dem Gegner? Dann ab und zu statt zu spucken von oben heran und zupacken. true = Eingabe ist gesetzt. */
+  function lauere(ki, d, fz, eingabe, feind, zeit) {
+    if (!griff || d.gesundheit < 40) return false;
+    if (!(ki.lauerBis > zeit)) {
+      if (zeit < (ki.lauerNaechst || 0) || !griff.darf(d) || !griff.lauerbar(d, feind)) return false;
+      ki.lauerNaechst = zeit + 9; if (Math.random() > ki.schwierigkeit.greifen) return false;
+      ki.lauerBis = zeit + 6; ki.lauerZiel = feind.id;
+    }
+    if (feind.id !== ki.lauerZiel || !griff.darf(d) || !griff.lauerbar(d, feind) && fz.pos.distanceTo(feind.gruppe.position) > 14) { ki.lauerBis = 0; return false; }
+    if (griff.moeglich(d) === feind) { griff.taste(d.id); ki.lauerBis = 0; ki.griffFehler = null; return false; }
+    const f = feind.letztesErgebnis || { yaw: 0, tempo: 20, pitch: 0 }, t = Math.min(1.2, fz.pos.distanceTo(feind.gruppe.position) / 40);
+    _k1.copy(feind.gruppe.position); _k1.x += Math.sin(f.yaw) * f.tempo * t; _k1.z += Math.cos(f.yaw) * f.tempo * t; _k1.y += Math.sin(f.pitch) * f.tempo * t + 4.8;
+    const w = zielpunktWinkel(fz, _k1); Object.assign(eingabe, steuere(ki, d, fz, w.yaw, w.pitch, undefined, undefined, true)); ki.schubWunsch = 1; ki.schubNotfall = true; ki.ziel = { typ: "drache", id: feind.id };
+    return true;
   }
 
   function zustandKampf(ki, d, fz, eingabe, feind, zeit) {
-    if (!feind) { zustandFeuerAnflug(ki, d, fz, eingabe); return; }   // Ziel gerade verloren
+    if (feind && lauere(ki, d, fz, eingabe, feind, zeit)) return;
+    if (!feind) { if (d.art === "wasser" || kiFormat.tdmKrieger(d)) zustandPatrouille(ki, d, fz, eingabe); else zustandFeuerAnflug(ki, d, fz, eingabe); return; }   // Ziel gerade verloren
     const fp = feind.gruppe.position;
     tempoVec(ki, feind.id, _k3);          // feindVel in _k3
     const dist = fz.pos.distanceTo(fp);
     ki.ziel = { typ: "drache", id: feind.id };
 
     // Vorhalt-Zielpunkt (Güte je Schwierigkeit)
-    const flugtempo = strahlTempo(fz.tempo);
-    const vorhaltZeit = (dist / flugtempo) * ki.schwierigkeit.vorhalt;
-    _k1.copy(fp).addScaledVector(_k3, vorhaltZeit);   // aimPunkt in _k1
+    // Claude 23.12.: Den Vorhalt rechnet strahlAnvisiere aus der Geschwindigkeit des Ziels. Vorher kam er doppelt (hier und dort) –
+    // die KI zielte auf querfliegende Gegner weit voraus. Die Güte je Schwierigkeit steckt jetzt in der angenommenen Geschwindigkeit.
+    _k1.copy(fp);
+    const vh = ki.schwierigkeit.vorhalt, zielTempo = { x: _k3.x * vh, y: _k3.y * vh, z: _k3.z * vh };
 
     // Anvisieren (das Maul liegt ~1 m vor der Körpermitte – für den
     // Anwinkel vernachlässigbar, hier mit der Körperposition gerechnet)
@@ -768,10 +809,18 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       // Drachengeschwindigkeit des Schützen (der Strahl erbt sie) – Wasser und Feuer gleich
       _k2.set(Math.sin(fz.yaw) * Math.cos(fz.pitch), Math.sin(fz.pitch),
         Math.cos(fz.yaw) * Math.cos(fz.pitch)).multiplyScalar(fz.tempo);
-      const dir = strahlAnvisiere(d.art, fz.pos, _k1, fz.tempo, _k2, _k3);
+      // Claude 23.12.: aus dem MAUL zielen. Es sitzt gut 2 m über dem Körper, und der Strahl zeigt rund 9° tiefer als die Fluglage (Hals und
+      // Kopf); die KI rechnete mit Körper und Flugrichtung und schoss zu tief. Steigendes Feuer glich das teils aus, fallendes Wasser nicht
+      // (Team-Kampf 38 % Wasser; mit vertauschtem Strahl kippte es). Werte geglättet, weil Kopf und Hals im Flügeltakt nicken.
+      const an = d.modell && d.modell.maulAnker;
+      if (an && dist < 90) {
+        an.updateWorldMatrix(true, false); an.getWorldPosition(_maul); const hoch = _maul.y - fz.pos.y; an.getWorldDirection(_maul); const nick = Math.asin(clamp(_maul.y, -1, 1)) - fz.pitch, g = ki.maulNick === undefined ? 1 : 0.08;
+        ki.maulNick = (ki.maulNick || 0) + (nick - (ki.maulNick || 0)) * g; ki.maulHoch = (ki.maulHoch || 0) + (hoch - (ki.maulHoch || 0)) * g;
+      }
+      const dir = strahlAnvisiere(d.art, _maul.copy(fz.pos).setY(fz.pos.y + (ki.maulHoch || 0)), _k1, fz.tempo, _k2, zielTempo);
       if (dir) {
         zielYaw = Math.atan2(dir.x, dir.z);
-        zielPitch = Math.asin(clamp(dir.y, -1, 1));
+        zielPitch = Math.asin(clamp(dir.y, -1, 1)) - (ki.maulNick || 0);
       }
     }
     // Zielfehler auf die Aimlinie addieren, dann sitzt die Augenlinie?
@@ -804,8 +853,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const w = zielpunktWinkel(fz, weg);
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw, w.pitch));
     } else if (zielYaw !== undefined) {
-      _k1.x += Math.cos(fz.yaw) * ki.orbit * 8;
-      _k1.z += -Math.sin(fz.yaw) * ki.orbit * 8;
       Object.assign(eingabe, steuere(ki, d, fz, zielYaw, zielPitch));
     } else {
       // AIM unerreichbar (nur Wasser, sehr weit/steil): Gegner verfolgen
@@ -836,7 +883,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Rückwärts-Looping zum Ausweichen: von hinten verfolgt + beschossen,
     // genug Ausdauer/Höhe -> gelegentlich über Kopf aus dem Anflug tauchen
     // (ein Schritt langer Flanken-Impuls; die Flugphysik löst dann aus)
-    if (getroffen && zeit > ki.loopBereit && d.flug.info().boost >= 0.6 && dist < 70 &&
+    if (getroffen && zeit > ki.loopBereit && d.flug.ausdauer() >= 0.6 && dist < 70 &&
         d.flug.info().bodenAbstand > 45 && Math.random() < 0.5) {
       const cp = Math.cos(fz.pitch);
       const fx = Math.sin(fz.yaw) * cp, fy = Math.sin(fz.pitch), fzDir = Math.cos(fz.yaw) * cp;
@@ -899,9 +946,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     }
     const dist = Math.hypot(zielPos.x - fz.pos.x, zielPos.z - fz.pos.z);
     if (dist > 45) {
-      const w = zielpunktWinkel(fz, _v.set(zielPos.x, Math.max(zielPos.y + 25, 60), zielPos.z));
+      const w = zielpunktWinkel(fz, _v.set(zielPos.x, zielPos.y + 52, zielPos.z));
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw, w.pitch));
-      ki.schubWunsch = meinVorrat(d).tank > 0.3 && d.gesundheit < 40 ? 1 : KI_SCHUB_GRUND;
+      ki.schubWunsch = (d.art === "feuer" ? meinVorrat(d).glut : meinVorrat(d).tank) > 0.3 && d.gesundheit < 40 ? 1 : KI_SCHUB_GRUND;      // Claude 23.12.: eigener Vorrat – vorher für beide der Wassertank, der ist bei Feuer immer voll: Feuer floh stets mit Vollgas
       if (ki.schubWunsch === 1) ki.schubNotfall = true;
     } else {
       // Über Ziel wartend kreisen (Erholung läuft über das Kampfsystem)
@@ -1042,33 +1089,27 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const a = laufendeZeit * 0.5;
       const halt = _v.set(zielPos.x + Math.cos(a) * 5, zielHoehe, zielPos.z + Math.sin(a) * 5);
       const w = zielpunktWinkel(fz, halt);
-      Object.assign(eingabe, steuere(ki, d, fz, w.yaw, clamp(w.pitch, -0.35, 0.3), null, ohneTerrain));
-      // Etappe 5c: nah an der Quelle langsamer (Hebel ~0,35), kurz schweben
-      ki.schubWunsch = dist < 20 ? 0 : KI_TANKEN_SCHUB;
+      // Claude 24.12.: Schweben kann nicht sinken. Die KI blieb 13–14 m über der Quelle stehen, gefüllt wird nur bis 12 m (Feuer: 87 s geschwebt,
+      // 1 s getankt). Jetzt sinkt sie mit wenig Schub auf Tankhöhe, schwebt erst dort und kreist langsam, wenn die Ausdauer knapp wird.
+      const zuHoch = fz.pos.y > zielHoehe + 1, puste = d.flug.ausdauer ? d.flug.ausdauer() : 1;
+      ki.tankPause = puste < 0.32 || (ki.tankPause && puste < 0.7);
+      Object.assign(eingabe, steuere(ki, d, fz, w.yaw, clamp(w.pitch, zuHoch ? -0.7 : -0.35, 0.3), null, ohneTerrain));
+      ki.schubWunsch = zuHoch ? 0.15 : ki.tankPause ? KI_TANKEN_SCHUB : 0;
       const wert = d.art === "wasser" ? v.tank : v.glut;
       const erschoepft = d.art === "wasser" && name === "brunnen"
         && quellen && quellen.info().brunnen.vorrat <= 0.02;
       if (wert >= TANKEN_OBEN || erschoepft) ki.tankBis = laufendeZeit;
     } else {
       // Anflug: aus der Ferne in Höhe, nah schon auf Tankhöhe senken
-      const anflugHoehe = dist < 130 ? zielHoehe + 8 : Math.min(Math.max(45, Math.min(fz.pos.y, 70)), zielHoehe + 8 + (dist - 130) * GLEITPFAD);   // Gleitpfad wie beim Löschen
+      const anflugHoehe = dist < 130 ? zielHoehe + Math.min(8, Math.max(0, (dist - 14) * 0.16)) : Math.min(Math.max(45, Math.min(fz.pos.y, 70)), zielHoehe + 8 + (dist - 130) * GLEITPFAD);   // Gleitpfad wie beim Löschen
       const w = zielpunktWinkel(fz, _v.set(zielPos.x, anflugHoehe, zielPos.z));
       Object.assign(eingabe, steuere(ki, d, fz, w.yaw,
         dist > 60 ? clamp(w.pitch, -0.4, 0.3) : w.pitch, null, ohneTerrain));
+      if (dist < 45) ki.schubWunsch = KI_TANKEN_SCHUB;
     }
   }
 
   // ------------------------------------------------------------ Katapult (Etappe 5a)
-  /** Nur EINE Feuer-KI nutzt das Katapult: die mit der kleinsten ID. */
-  function katapultKandidat(d) {
-    if (!katapult) return false;
-    const kIs = [...kis.keys()]
-      .map(id => verwaltung.finde(id))
-      .filter(dd => dd && dd.art === "feuer" && dd.lebt)
-      .map(dd => dd.id).sort((a, b) => a - b);
-    return kIs.length > 0 && kIs[0] === d.id;
-  }
-
   function katapultLohnt(ki, d) {
     const inf = katapult.info();
     if (!inf.bereit) return false;
@@ -1078,8 +1119,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const p = d.gruppe.position, meine = Math.hypot(inf.x - p.x, inf.z - p.z);
     for (const [id, k] of kis) {
       if (id === d.id) continue;
-      if (k.zustand === "katapult") return false;            // ein anderer fliegt schon hin
       const o = verwaltung.finde(id);
+      if (k.zustand === "katapult" && o && o.lebt && o.phase !== "nest") return false;            // ein anderer fliegt schon hin (Tote sperrten es, 24.12.)
       if (o && o.art === "feuer" && o.lebt && o.phase === "flug" &&
           Math.hypot(inf.x - o.gruppe.position.x, inf.z - o.gruppe.position.z) < meine) return false;   // der Nächste geht
     }
@@ -1143,18 +1184,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     }
   }
 
-  /** Solange das Katapult lädt: in der Nähe kreisen, bereit = sofort hin. */
-  function zustandKatapultWarten(ki, d, fz, eingabe) {
-    const inf = katapult.info();
-    ki.ziel = { typ: "katapult-warten" };
-    const a = laufendeZeit * 0.3;
-    const r = 70;
-    _v.set(inf.x + Math.cos(a) * r, inf.y + 45, inf.z + Math.sin(a) * r);
-    const w = zielpunktWinkel(fz, _v);
-    Object.assign(eingabe, steuere(ki, d, fz, w.yaw, clamp(w.pitch, -0.3, 0.3), null, true));
-    ki.schubWunsch = 1;   // Etappe 5c: Warte-Kreis ohne Bremsen
-  }
-
   // ------------------------------------------------------------ Entscheidungen
 
   // ------------------------------------------------------------ Etappe 5b: Tornado
@@ -1163,7 +1192,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     const inf = quellen ? quellen.info() : null;
     const c = d.art === "wasser"
       ? { x: hohen.see.x, z: hohen.see.z, y: 16, r: 25 }
-      : { x: inf.lavaspalte.x, z: inf.lavaspalte.z, y: inf.lavaspalte.y + 14, r: TORNADO_KREIS_RADIUS };
+      : { x: inf.lavaspalte.x, z: inf.lavaspalte.z, y: inf.lavaspalte.y + 14, r: 25 };          // Kreis wie über dem See (23.12.)
     const kreisR = c.r || TORNADO_KREIS_RADIUS;
     // Kreisbahn: Winkel läuft stetig in EINER Richtung (kein Hin und Her).
     // Drehsinn an einen bereits kreisenden Verbündeten angleichen (sonst
@@ -1179,6 +1208,15 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       }
       ki.kreisRichtung = r;
     }
+    // Claude 24.12.: Kreisen die anderen überwiegend andersherum, umdrehen (ein Mensch gibt den Drehsinn vor, unter KIs die kleinere Kennung)
+    if (tornado) {
+      let mit = 0, gegen = 0, vorgabe = false;
+      for (const s of tornado.storer(d.art) || []) {
+        const id = typeof s === "object" ? s.id : s, k = id === d.id ? 0 : tornado.kreist(id); if (!k) continue;
+        if ((k > 0 ? -1 : 1) === ki.kreisRichtung) mit++; else { gegen++; const o = verwaltung.finde(id); if (id < d.id || (o && o.spieler)) vorgabe = true; }
+      }
+      if (gegen > mit && vorgabe) { ki.kreisRichtung *= -1; ki.kreisPhase = Math.atan2(fz.pos.z - c.z, fz.pos.x - c.x); }
+    }
     ki.kreisPhase += ki.kreisRichtung * TORNADO_KREIS_GRAD * Math.PI / 180 * ki.dt;
     const halt = _v.set(c.x + Math.cos(ki.kreisPhase) * kreisR,
       c.y, c.z + Math.sin(ki.kreisPhase) * kreisR);
@@ -1193,15 +1231,33 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   }
 
   /** Gegner-KI greift kreisende Drachen an (Stören der Ladung). */
+  // Claude 23.12.: Vorher ging JEDE KI auf „kampf“, ohne Gegner in Reichweite flog sie dann den Feuer-Anflug (auch Wasser!). Jetzt stört
+  // genau einer: der nächste einsatzfähige Drache des Teams, bis STOER_WEITE – und er jagt wirklich den Kreisenden (ki.jagdId).
   function findeKreisenderFeind(ki, d) {
     if (!tornado) return null;
+    let best = null, bd = STOER_WEITE;
     for (const id of tornado.storer ? tornado.storer(otherTeam(d.art)) : []) {
       const f = verwaltung.finde(id);
-      if (f && f.lebt && !f.unverwundbar) return f;
+      if (!f || !f.lebt || f.unverwundbar) continue;
+      const e = f.gruppe.position.distanceTo(d.gruppe.position);
+      if (e < bd) { bd = e; best = f; }
     }
-    return null;
+    if (!best) return null;
+    for (const x of verwaltung.drachen) {
+      if (x === d || x.team !== d.team || !x.lebt || x.phase !== "flug" || !kis.has(x.id) || x.gesundheit < 50) continue;      // Menschen zählen nicht (am Server heißen sie „fern“)
+      if (x.gruppe.position.distanceTo(best.gruppe.position) < bd - 0.01) return null;      // ein Kamerad ist näher dran
+    }
+    return best;
   }
   function otherTeam(art) { return art === "wasser" ? "feuer" : "wasser"; }
+
+  // Claude 24.12.: mit Spielraum – anfangen ab 30 % Vorrat, aufhören bei 5 %. Vorher sprang die KI mit leerem Vorrat jeden Schritt zwischen Beschuss und Tanken hin und her
+  function tornadoInReichweite(ki, d) {
+    const v = meinVorrat(d), vorrat = d.art === "wasser" ? v.tank : v.glut;
+    if (vorrat < (ki.zustand === "tornadoSchuss" ? 0.05 : 0.3) || (ki.zustand === "tanken" && vorrat < TANKEN_OBEN)) return false;
+    const p = d.gruppe.position;
+    return tornado.tornados().some(t => Math.hypot(t.x - p.x, t.z - p.z) <= (t.art === d.art ? 90 : TORNADO_TORNADO_SCHUSS));
+  }
 
   /** Tornado beschießen (gegner) oder stärken (eigen, in der Nähe). */
   function tornadoReaktion(ki, d, fz, eingabe) {
@@ -1220,11 +1276,22 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         : { x: 1, z: 0 };
       const halt = _v.set(t.x + seit.x * 24, hoehe, t.z + seit.z * 24);
       const w = zielpunktWinkel(fz, halt);
-      Object.assign(eingabe, steuere(ki, d, fz, w.yaw, clamp(w.pitch, -0.35, 0.35), null, true));
-      // Zielen: Richtung Tornado-Mitte (Maul zeigt wohin)
-      const zielW = zielpunktWinkel(fz, _v2.set(t.x, hoehe * 0.5, t.z));
-      Object.assign(eingabe, steuere(ki, d, fz, zielW.yaw, zielW.pitch, null, true));
-      eingabe.spucken = true;
+      // Claude 24.12.: weit weg erst heranfliegen (vor den Rand), nah dran zielen – und nur spucken, wenn der Strahl auch trifft. Vorher spuckte sie ab 130 m
+      // ins Leere (Reichweite gut 45 m; nur 24 % der Schüsse gingen in Richtung Tornado) und kam mit leerem Vorrat an
+      const radius = t.radius || 14, nah = dist - radius < 45;
+      // vom gegnerischen Abstand halten: unter 20 m vor dem Rand abdrehen, ab 42 m wieder heran (sonst flog sie beim Zielen in ihn hinein)
+      if (!eigener) ki.tornadoWeg = dist - radius < 20 || (ki.tornadoWeg && dist - radius < 42);
+      if (!eigener && ki.tornadoWeg) {
+        const weg = zielpunktWinkel(fz, _v2.set(fz.pos.x + seit.x * 60 - seit.z * 45, Math.max(hohen.hill(fz.pos.x, fz.pos.z), 0) + hoehe, fz.pos.z + seit.z * 60 + seit.x * 45));
+        Object.assign(eingabe, steuere(ki, d, fz, weg.yaw, clamp(weg.pitch, -0.35, 0.35), null, true));
+      } else if (!nah) Object.assign(eingabe, steuere(ki, d, fz, w.yaw, clamp(w.pitch, -0.35, 0.35), null, true));
+      else {
+        const zielW = zielpunktWinkel(fz, _v2.set(t.x, Math.max(hohen.hill(t.x, t.z), 0) + hoehe * 0.5, t.z));
+        Object.assign(eingabe, steuere(ki, d, fz, zielW.yaw, zielW.pitch, null, true));
+        const ab = Math.abs(Math.atan2(Math.sin(zielW.yaw - fz.yaw), Math.cos(zielW.yaw - fz.yaw)));
+        ki.schubWunsch = KI_TANKEN_SCHUB;      // langsam: mehr Zeit zum Zielen
+        eingabe.spucken = dist - radius < 38 && ab < Math.atan2(radius, Math.max(dist, 1)) + 0.08 && Math.abs(zielW.pitch - fz.pitch) < 0.5;
+      }
       const v = meinVorrat(d);
       if ((d.art === "wasser" ? v.tank : v.glut) < 0.05) return false;
       return true;
@@ -1359,6 +1426,15 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     return inf.traeger;
   }
 
+  /** Claude 23.12.: Tanken beginnt unter TANKEN_UNTEN und dauert bis TANKEN_OBEN. Vorher endete es, sobald der Vorrat wieder über
+   *  TANKEN_UNTEN lag (keine Haltebedingung) – beide Seiten pendelten mit fast leerem Vorrat. Höchstens TANKEN_MAX s je Besuch. */
+  function tanktWeiter(ki, wert, zeit) {
+    if (zeit - (ki.tankBis || 0) <= 3) return false;
+    if (ki.zustand !== "tanken") { if (wert >= TANKEN_UNTEN) return false; ki.tankSeit = zeit; return true; }
+    if (wert >= TANKEN_OBEN) return false;
+    if (zeit - (ki.tankSeit || zeit) > TANKEN_MAX) { ki.tankBis = zeit; return false; }
+    return true;
+  }
   function waehleZustand(ki, d, zeit) {
     ki.jagdId = null;   // Etappe 5g: Jagd-Ziel jedes Schritt neu
     // Etappe 5d (ganz nach vorn): Parkt der Drache am Katapult, bleibt der
@@ -1400,19 +1476,17 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       return "tornadoKreis";
     }
     // Etappe 5b: Tornado beschießen/stärken
-    if (tornado && zeit - (ki.tornadoSchussBis || 0) > 0.5) {
-      const liste = tornado.tornados();
-      if (liste.length) {
-        ki.tornadoSchussBis = zeit + 0.5;
-        return "tornadoSchuss";
-      }
-    }
     // Katapult-Modus beibehalten, solange der Drache dort parkt (siehe Anfang)
     // Rückzug hat Vorrang, solange stark beschädigt
     if (ki.zustand === "rueckzug") {
-      return d.gesundheit >= RUECKZUBIS_OBEN ? (d.art === "feuer" ? "anflug" : "patrouille") : "rueckzug";
+      return d.gesundheit >= RUECKZUBIS_OBEN ? (d.art === "feuer" && !kiFormat.tdmKrieger(d) ? "anflug" : "patrouille") : "rueckzug";
     }
     if (d.gesundheit < RUECKZUG_UNTEN) return "rueckzug";
+    // Claude 23.12.: Tornado beschießen/stärken NUR in Reichweite und mit Vorrat, nach dem Rückzug (vorher ohne Reichweite: jeder lebende
+    // Tornado riss alle ~0,5 s jede KI für einen Schritt aus ihrer Aufgabe und beendete dabei auch den Rückzug)
+    // Claude 24.12.: nicht, wer das Goldene Ei trägt oder gerade holt
+    const eiRolle = kiFormat.eiAktiv() ? kiFormat.eiRolle(d) : null;
+    if (tornado && eiRolle !== "tragen" && eiRolle !== "holen" && tornadoInReichweite(ki, d)) return "tornadoSchuss";
     // Etappe 5g: Wasser fängt den Feuerball ab, wenn es ohnehin nahe der
     // Flugbahn ist (nur solange er fliegt; Vorrang vor Kampf/Stadt – der
     // Ball ist eine One-Shot-Chance)
@@ -1448,7 +1522,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     // Etappe 5b: Stören des gegnerischen Kreises hat Vorrang (Rückzug nicht)
     if (tornado) {
       const geg = findeKreisenderFeind(ki, d);
-      if (geg) return "kampf";
+      if (geg) { ki.jagdId = geg.id; return "kampf"; }
     }
     const v = meinVorrat(d);
     // Der Stadtkampf ist die Aufgabe: löschen/zünden/tanken haben Vorrang
@@ -1484,7 +1558,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       const umkehr = !spielerKreis && !gerufen && !selbst && !(kameradBis > 0) &&
         zeit - (ki.tornadoAbbruchZeit ?? -1e9) < TORNADO_RUECKKEHR && menschImAnflug(d);
       if (kiKreis < noetig && (spielerKreis || gerufen || selbst || kameradBis > 0 || umkehr)) {
-        ki.tornadoAn = true;
+        ki.tornadoAn = true; ki.kreisPhase = undefined;      // Drehsinn je Versuch neu (galt sonst die ganze Runde, 24.12.)
         ki.tornadoBis = kameradBis > 0 ? kameradBis : zeit + TORNADO_EPISODE_SEK;
         ki.tornadoAlleinSeit = null;
         if (selbst && !spielerKreis && !gerufen) ki.tornadoZeit = zeit;
@@ -1493,7 +1567,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       }
     }
     // Etappe 5e: TDM-Krieger (ohne „Stadt zählt mit“: jeder) – sucht Gegner,
-    // tankt bei Bedarf, patrouilliert sonst. Tornado/Katapult bleiben möglich.
+    // patrouilliert sonst (getankt wird im TDM nicht). Tornado/Katapult bleiben möglich.
     if (kiFormat.tdmKrieger(d)) {
       if (d.art === "feuer" && katapult && katapultLohnt(ki, d)) return "katapult";
       const feindKrieger = findeFeind(ki, d);
@@ -1501,8 +1575,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       return "patrouille";
     }
     if (d.art === "wasser") {
+      if (ki.zustand === "tanken" && tanktWeiter(ki, v.tank, zeit)) return "tanken";                    // angefangenes Tanken zu Ende bringen
       if (kiFormat.stadtArbeit(d) && findeBrennendesHaus(d, LOESCH_REICHweite) && v.tank > 0.05) return "löschen";
-      if (v.tank < TANKEN_UNTEN && zeit - (ki.tankBis || 0) > 3) return "tanken";
+      if (tanktWeiter(ki, v.tank, zeit)) return "tanken";
       // Alex 11.12.: brennt nichts → bedrohte Häuser vorsorglich einweichen (außer ein Feuerdrache ist ganz nah)
       if (kiFormat.stadtArbeit(d) && v.tank > EINWEICH_TANK_MIN) {
         const feindNah = findeFeind(ki, d);
@@ -1513,7 +1588,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
       // Katapult nach Nutzen (Claude 10.12., Alex: „nicht zwingen – es soll sich lohnen“): kein fester
       // Katapult-Drache, kein Warten; siehe katapultLohnt()
       if (katapult && katapultLohnt(ki, d)) return "katapult";
-      if (v.glut < TANKEN_UNTEN && zeit - (ki.tankBis || 0) > 3) return "tanken";
+      if (tanktWeiter(ki, v.glut, zeit)) return "tanken";
       // Etappe 5e: im TDM mit „Stadt zählt mit“ zündet nur der Stadtkümmerer
       if (kiFormat.stadtArbeit(d) &&
           stadt.haeuser.some(h => h.brennbar && (h.zustand === "heil" || h.zustand === "aufbau"))) {
@@ -1552,6 +1627,7 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         return eingabe;
       }
     } else if (d.phase !== "flug") {
+      if (ki.zustand === "katapult") { ki.zustand = "anflug"; ki.katapultZiel = null; ki.katapultSchussZeit = 0; }      // nach dem Tod neu entscheiden
       ki.zustand = ki.zustand || "anflug";
       return eingabe;
     }
@@ -1565,6 +1641,8 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     ki.hindernisSeite = 0;
 
     const fz = flugZustand(d);
+    if (griff && griff.gebunden(d)) return griffSchritt(ki, d, fz, eingabe, dt, zeit);
+    if (ki.hochBis > zeit) { eingabe.nicken = 1; eingabe.schub = 1; ki.zustand = "kampf"; return eingabe; }      // nach dem Loslassen: abfangen
     const zustand = waehleZustand(ki, d, zeit);
     ki.zustand = zustand;
     setzeHeilkreis(d, zustand);
@@ -1605,9 +1683,6 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
         break;
       case "katapult":
         zustandKatapult(ki, d, fz, eingabe, zeit);
-        break;
-      case "katapultWarten":
-        zustandKatapultWarten(ki, d, fz, eingabe);
         break;
       case "tornadoKreis":
         kreisMit(ki, d, fz, eingabe);
@@ -1675,6 +1750,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
   }
   function gibAb(d) {
     if (!d) return;
+    const ki = kis.get(d.id); if (ki) gebenHausFrei(ki);
+    d.kreistNurZumHeilen = false; d.tornadoAbsicht = false;      // blieben sonst für den Rest der Runde am Spieler hängen (24.12.)
+    schubRegler.entferne(d.id);
     kis.delete(d.id);
     kiFormat.entferne(d.id);
     d.eingabeFn = null;

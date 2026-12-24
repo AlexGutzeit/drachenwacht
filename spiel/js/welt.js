@@ -83,6 +83,7 @@ export function erzeugeHohenfunktion(zufall) {
     return v; // ca. -0.86 .. +0.86
   }
 
+  const HOEHLEN_RI = HÖHLEN_LISTE.map(ho => ({ ho, c: Math.cos(ho.rad), s: Math.sin(ho.rad) }));      // Claude 23.12.: Richtungen einmal rechnen (gleiches Ergebnis)
   function hill(x, z) {
     let h = 4.5; // Ebene in der Beckenmitte
     for (const w of wellen) {
@@ -109,11 +110,11 @@ export function erzeugeHohenfunktion(zufall) {
     // Bergsporn der Höhlen (Claude 20.12.): Vom Kamm zieht ein breiter Rücken ins Tal vor. An seiner Nase liegt der
     // Felsabsatz (Sims) mit Höhlenmaul und Nestern, davor fällt eine Wand zum Tal ab, dahinter steigt die Wand mit dem
     // Maul an und läuft als Rücken zum Bergkranz hinauf. d = Abstand vom Maul entlang der Achse (positiv = bergwärts).
-    for (const ho of HÖHLEN_LISTE) {
-      const sRad = x * Math.cos(ho.rad) + z * Math.sin(ho.rad);  // radial
+    if (r > HÖHLEN_RADIUS - 96) for (const { ho, c, s } of HOEHLEN_RI) {      // weiter innen gilt immer d < -95
+      const sRad = x * c + z * s;  // radial
       const d = sRad - HÖHLEN_RADIUS;
       if (d < -95 || sRad > 720) continue;
-      const l = -x * Math.sin(ho.rad) + z * Math.cos(ho.rad);    // seitlich
+      const l = -x * s + z * c;    // seitlich
       const al = Math.abs(l);
       if (al > 360) continue;
       // Kammlinie des Sporns
@@ -391,8 +392,9 @@ export function erzeugeWelt({ szene, seed }) {
       vertexShader: `
         varying vec3 vRichtung;
         void main() {
+          // Claude 24.12.: Die Kuppel sitzt um die Kamera, ganz hinten in der Tiefe. Sie stand fest in der Stadtmitte – am Nest standen Sonne und Mond 9° neben ihrem Licht
           vRichtung = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + position, 1.0); gl_Position.z = gl_Position.w * 0.999999;
         }`,
       fragmentShader: `
         uniform vec3 uZennit;
@@ -450,13 +452,14 @@ export function erzeugeWelt({ szene, seed }) {
         }`,
     })
   );
-  himmel.renderOrder = 3; szene.add(himmel);                 // zuletzt: Wolken nur dort rechnen, wo wirklich Himmel zu sehen ist
+  himmel.renderOrder = 3; himmel.frustumCulled = false; szene.add(himmel);                 // zuletzt: Wolken nur dort rechnen, wo wirklich Himmel zu sehen ist
   // Claude 23.12.: Regenbogen (vulkanregie.js) – 42° um den Gegenpunkt der Sonne, in der Regenwand vor den Bergen, innen etwas heller
   if (typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node)) nurOptik(() => {
     const bogen = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ uniforms: { uBogen: LICHT.uBogen, uSonne: LICHT.uSonne }, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending,
       vertexShader: "varying vec3 vD; uniform float uBogen; void main() { vD = position; gl_Position = uBogen > 0.004 ? projectionMatrix * viewMatrix * vec4(cameraPosition + position * 430.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }",
       fragmentShader: `varying vec3 vD; uniform float uBogen; uniform vec3 uSonne; vec3 spek(float t) { vec3 c = mix(vec3(0.42, 0.10, 0.85), vec3(0.10, 0.35, 1.0), smoothstep(0.04, 0.24, t)); c = mix(c, vec3(0.08, 0.72, 0.30), smoothstep(0.26, 0.44, t)); c = mix(c, vec3(1.0, 0.82, 0.12), smoothstep(0.46, 0.62, t)); c = mix(c, vec3(1.0, 0.36, 0.05), smoothstep(0.64, 0.78, t)); return mix(c, vec3(0.95, 0.06, 0.05), smoothstep(0.80, 0.94, t)); }
         void main() { vec3 d = normalize(vD), g = -normalize(vec3(uSonne.x, min(uSonne.y, 0.34), uSonne.z)); float a = acos(clamp(dot(d, normalize(g)), -1.0, 1.0)), t = (a - 0.700) / 0.052, u = (0.955 - a) / 0.075; vec3 c = vec3(0.0); if (t > 0.0 && t < 1.0) c += spek(t) * pow(sin(t * 3.1416), 0.6) * 0.33; if (u > 0.0 && u < 1.0) c += spek(u) * sin(u * 3.1416) * 0.09; c += vec3(0.05) * smoothstep(0.70, 0.45, a); float s = uBogen * smoothstep(-0.03, 0.10, d.y); gl_FragColor = vec4(c * s, 1.0); }` }));
+    bogen.layers.set(1);      // nicht ins Spiegelbild: dort löschte er den Himmel, der See wurde bei Regenbogen schwarz (24.12.)
     bogen.frustumCulled = false; bogen.renderOrder = 7; szene.add(bogen);
   });
   // Claude 19.12. (Alex: natürlichere Optik): Dunst, der mit der Entfernung stetig dichter wird (vorher linear ab 380 m) –
@@ -756,6 +759,7 @@ export function erzeugeWelt({ szene, seed }) {
         {
           vec2 q = vWeltPos.xz;
           vec4 sp = spurBei(q);
+          if (sp.r + sp.g + sp.b > 0.0) {      // ohne Spur (fast überall) entfällt die ganze Rechnung – bei 0 käme überall 0 heraus
           float rn = gRausch(q / 2.5 + 11.0) * 0.35 + gRausch(q / 8.0 + 4.0) * 0.4 + gRausch(q / 22.0 + 1.0) * 0.25 - 0.5;
           float rk = sp.r * (1.0 + rn * 1.5), rg = sp.g * (1.0 + rn * 1.5);   // ausgefranster Rand (0 bleibt 0)
           float kohle = smoothstep(0.3, 0.6, rk);
@@ -770,6 +774,7 @@ export function erzeugeWelt({ szene, seed }) {
           spurPfuetze = smoothstep(0.35, 0.9, sp.g) * smoothstep(0.66, 0.74, gRausch(q / 3.5 + 2.0) * 0.75 + gRausch(q / 1.1) * 0.25);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * diffuseColor.rgb * 1.3, spurNass * 0.6);  // satter, dunkler
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02, 0.028, 0.035), spurPfuetze * 0.9);
+          }
         }`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         // Claude 19.12.: Felsrelief je Bildpunkt – grob (immer) und fein (nur nah), damit Licht und Schatten Struktur zeigen
@@ -1023,7 +1028,7 @@ export function erzeugeWelt({ szene, seed }) {
   wasser.receiveShadow = true;
   szene.add(wasser);
 
-  // ---- Zierde ohne Wirkung aufs Spiel (landschaft.js): ferne Gipfel, Schilf/Ufersteine, Spiegelung im See
+  // ---- Zierde ohne Wirkung aufs Spiel (landschaft.js): Schilf/Ufersteine, Spiegelung im See
   const zier = nurOptik(() => {
     const ufer = erzeugeUferzier(szene, hohen, hv);
     // Bergwald (nur Zeichnung): im Browser; ohne Browser (Server, Messungen) und im Leicht-Modus der Tests entfällt er
@@ -1049,6 +1054,7 @@ export function erzeugeWelt({ szene, seed }) {
   }
 
   function setzeSchattenQualitaet(groesse) {
+    if (sonne.shadow.mapSize.x === groesse && sonne.shadow.map) return;      // gleiche Größe: Karte behalten (sonst fielen die Schatten kurz aus)
     sonne.shadow.mapSize.set(groesse, groesse);
     if (sonne.shadow.map) { sonne.shadow.map.dispose(); sonne.shadow.map = null; }
   }

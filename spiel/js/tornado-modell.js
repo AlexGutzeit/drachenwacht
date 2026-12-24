@@ -20,13 +20,15 @@ export function bereiteTornadoVor(szene) {
   for (const art of ["wasser", "feuer"]) { const g = BILD.baueTornadoBild(art).gruppe; g.visible = false; g.name = "Tornado-Vorrat"; szene.add(g); }
 }
 export const loescheTornadolicht = () => { if (FESTLICHT) FESTLICHT.intensity = 0; };
+let zusatzlicht = 0;      // Aufprall und Blitze beim Zusammentreffen (tornadoprall.js) hellen die Umgebung auf
+export const setzeTornadoZusatzlicht = (x) => { zusatzlicht = x; };
 
 // Partikel (main.js setzt sie einmal): Funken/Rauch bzw. Gischt/Nebel um den Trichter – nur Optik, ohne Kollision
 let PARTIKEL = null;
 export function setzeTornadoPartikel(p) { PARTIKEL = p; }
 const FUNKEN_RATE = 60, RAUCH_RATE = 6, GISCHT_RATE = 90, NEBEL_RATE = 9;   // je s bei voller Kraft
 
-const H_MAX = 70, R_BODEN_MAX = 14;
+const H_MAX = 70, R_BODEN_MAX = 19;      // Alex 24.12.: „darf gerne dicker sein … gerne auch den Wirkbereich größer“ (vorher 14 m)
 
 const VERTEX = `
 varying vec2 vUv;
@@ -152,6 +154,7 @@ export function baueTornado(art = "wasser") {
       }
     }
   }
+  let zug = [0, 0];      // Zugrichtung (Einheitsvektor): dorthin neigt sich der Rüssel
   const radiusBoden = () => 5 + (R_BODEN_MAX - 5) * kraft;
   const hoehe = () => 25 + (H_MAX - 25) * kraft;
   function setzeKraft(k) {
@@ -166,8 +169,8 @@ export function baueTornado(art = "wasser") {
     zeit += dt;
     for (const m of schichten) m.material.uniforms.uZeit.value += dt;
     ring.rotation.z += dt * (feuer ? 2.2 : 1.8);
-    if (licht) { licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft; if (licht === FESTLICHT) licht.position.set(gruppe.position.x, gruppe.position.y + 15, gruppe.position.z); }
-    if (bild) { bild.aktualisiere(dt); bild.setze(gruppe.position, radiusBoden(), hoehe(), kraft); } else partikelErzeugen(dt);
+    if (licht) { licht.intensity = (2.5 + 0.8 * Math.sin(zeit * 9)) * kraft + zusatzlicht; if (licht === FESTLICHT) licht.position.set(gruppe.position.x, gruppe.position.y + 15, gruppe.position.z); }
+    if (bild) { bild.aktualisiere(dt); bild.setze(gruppe.position, radiusBoden(), hoehe(), kraft, zug); } else partikelErzeugen(dt);
     // Brandschneise bzw. nasse Spur am Boden (spur.js)
     // (große Sprünge, z. B. Ruckler: Zwischenstücke mitmalen, damit die Spur keine Lücken hat)
     if (gruppe.parent) {
@@ -182,5 +185,5 @@ export function baueTornado(art = "wasser") {
       letzteSpur = { x, z };
     }
   }
-  return { gruppe, setzeKraft, aktualisiere, radiusBoden, hoehe };
+  return { gruppe, setzeKraft, aktualisiere, radiusBoden, hoehe, setzeZug: (x, z) => { zug = [x, z]; } };
 }

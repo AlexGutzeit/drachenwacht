@@ -41,8 +41,6 @@ const DUNKEL = 0x35302a;
 
 // Stadtmauer / Straßen-Grundrisse (feste Achsen, damit Start-Gasse nach +Z läuft)
 const MAUER_RADIUS = 145;
-const MAUER_TEILE = 16;
-const TOR_INDIZES = [4, 12];               // -> Winkel π/2 (+Z) und 3π/2 (-Z)
 const GASSEN_WINKEL = [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2];
 const RINGSTRASSEN = [62, 112];
 const MARKT_RADIUS = 26;
@@ -112,171 +110,6 @@ class Bauteile {
 }
 
 // ------------------------------------------------------------------
-// Bauformen (g = {w, t, h}); Frontseite shows +z
-function fachwerkhaus(b, g, zufall) {
-  const { w, t, h } = g;
-  const putz = PUTZ_FARBEN[zufall.ganz(0, PUTZ_FARBEN.length - 1)];
-  const dachFarbe = DACH_FARBEN[zufall.ganz(0, DACH_FARBEN.length - 1)];
-  b.add(verschiebe(new THREE.BoxGeometry(w, h, t), 0, h / 2, 0), putz);
-  // Eckenpfosten
-  for (const sx of [-1, 1]) for (const sz of [-1, 1])
-    b.add(verschiebe(new THREE.BoxGeometry(0.3, h + 0.05, 0.3), sx * w / 2, h / 2, sz * t / 2), HOLZ);
-  // Geschossbänder
-  for (const y of [0.08, h * 0.5, h - 0.1])
-    b.add(verschiebe(new THREE.BoxGeometry(w + 0.16, 0.26, t + 0.16), 0, y, 0), HOLZ);
-  // diagonale Streben (X) im Obergeschoss, innerhalb der Wand
-  const winkel = Math.atan2(w * 0.26, h * 0.2);
-  for (const seite of [-1, 1]) {
-    for (const r of [-1, 1]) {
-      const s = new THREE.BoxGeometry(0.15, Math.hypot(w * 0.26, h * 0.2), 0.12);
-      s.rotateZ(r * winkel);
-      b.add(verschiebe(s, seite * w * 0.25, h * 0.74, seite * t / 2), HOLZ);
-    }
-    const winkelS = Math.atan2(t * 0.3, h * 0.2);
-    for (const r of [-1, 1]) {
-      const s = new THREE.BoxGeometry(0.12, Math.hypot(t * 0.3, h * 0.2), 0.15);
-      s.rotateX(r * winkelS);
-      b.add(verschiebe(s, seite * w / 2, h * 0.74, 0), HOLZ);
-    }
-  }
-  // Dach mit Überstand + Firstbalken + Schornstein
-  const dachH = t * 0.6;
-  b.add(verschiebe(dachPrisma(t, w, dachH, 0.5), 0, h - 0.05, 0), dachFarbe);
-  schornstein(b, w * 0.28, -t * 0.18, h, h + dachH + 0.8);
-  // Tür + Fenster
-  tür(b, 0, t / 2, "pz");
-  fenster(b, -w * 0.26, h * 0.28, t / 2, "pz");
-  fenster(b, w * 0.26, h * 0.28, t / 2, "pz");
-  fenster(b, -w * 0.26, h * 0.74, t / 2, "pz");
-  fenster(b, w * 0.26, h * 0.74, t / 2, "pz");
-  fenster(b, w / 2, h * 0.5, 0, "px");
-  fenster(b, -w / 2, h * 0.5, 0, "nx");
-  // Heckfenster (Rückseite)
-  fenster(b, 0, h * 0.7, -t / 2, "nz", 0.8, 1.0);
-}
-
-function steinhaus(b, g, zufall) {
-  const { w, t, h } = g;
-  const stein = STEIN_FARBEN[zufall.ganz(0, STEIN_FARBEN.length - 1)];
-  const dachFarbe = DACH_FARBEN[zufall.ganz(0, DACH_FARBEN.length - 1)];
-  b.add(verschiebe(new THREE.BoxGeometry(w, h, t), 0, h / 2, 0), stein);
-  b.add(verschiebe(new THREE.BoxGeometry(w + 0.3, 0.35, t + 0.3), 0, h, 0), 0x8f8a80);
-  const dachH = t * 0.5;
-  b.add(verschiebe(dachPrisma(t, w, dachH, 0.5), 0, h + 0.12, 0), dachFarbe);
-  schornstein(b, -w * 0.3, t * 0.15, h, h + dachH + 0.7);
-  tür(b, 0, t / 2, "pz");
-  fenster(b, -w * 0.28, h * 0.35, t / 2, "pz", 0.8, 1.0);
-  fenster(b, w * 0.28, h * 0.35, t / 2, "pz", 0.8, 1.0);
-  fenster(b, -w * 0.28, h * 0.75, t / 2, "pz", 0.8, 1.0);
-  fenster(b, w * 0.28, h * 0.75, t / 2, "pz", 0.8, 1.0);
-  fenster(b, w / 2, h * 0.6, -t * 0.2, "px", 0.8, 1.0);
-  fenster(b, -w / 2, h * 0.6, t * 0.2, "nx", 0.8, 1.0);
-}
-
-function kirchturm(b, g, zufall) {
-  const stein = 0xc4bfae;
-  const w = g.w, t = g.t, h = g.h;
-  // Schiff (lang, niedrig) entlang +x
-  const schiffH = h * 0.32;
-  b.add(verschiebe(new THREE.BoxGeometry(t * 2.2, schiffH, w * 1.6), -t * 1.1, schiffH / 2, 0), stein);
-  const schiffDach = dachPrisma(w * 1.6, t * 2.2, w * 0.6, 0.4);
-  schiffDach.rotateY(Math.PI / 2);
-  b.add(verschiebe(schiffDach, -t * 1.1, schiffH, 0), 0x5c6a78);
-  // Strebepfeiler
-  for (const sz of [-1, 1]) for (let i = 0; i < 3; i++)
-    b.add(verschiebe(new THREE.BoxGeometry(0.7, schiffH * 0.85, 0.7),
-      -t * 1.1 - w * 0.8 + i * w * 0.8, schiffH * 0.42, sz * w * 0.85), 0xa8a49a);
-  // Turmsockel, -schaft, Gesims, Glockengeschoss, Laterne
-  b.add(verschiebe(new THREE.BoxGeometry(w * 1.2, h * 0.12, w * 1.2), 0, h * 0.06, 0), 0x9a958a);
-  b.add(verschiebe(new THREE.BoxGeometry(w, h * 0.6, w), 0, h * 0.12 + h * 0.3, 0), stein);
-  b.add(verschiebe(new THREE.BoxGeometry(w * 1.14, 0.45, w * 1.14), 0, h * 0.72, 0), 0x9a958a);
-  b.add(verschiebe(new THREE.BoxGeometry(w * 0.9, h * 0.16, w * 0.9), 0, h * 0.72 + h * 0.08, 0), stein);
-  b.add(verschiebe(new THREE.BoxGeometry(w * 0.72, h * 0.09, w * 0.72), 0, h * 0.955, 0), stein);
-  // Schallöffnungen
-  for (const [dx, dz] of [[0, w * 0.46], [0, -w * 0.46], [w * 0.46, 0], [-w * 0.46, 0]])
-    b.add(verschiebe(new THREE.BoxGeometry(dx ? 0.55 : w * 0.34, h * 0.09, dz ? 0.55 : w * 0.34),
-      dx, h * 0.88, dz), DUNKEL);
-  // Spitzhelm + Kreuz
-  const helm = new THREE.ConeGeometry(w * 0.66, h * 0.2, 8);
-  b.add(verschiebe(helm, 0, h * 1.0 + h * 0.1, 0), 0x4e6a7c);
-  b.add(verschiebe(new THREE.BoxGeometry(0.12, 0.85, 0.12), 0, h * 1.2 + 0.4, 0), 0xd8cfa0);
-  b.add(verschiebe(new THREE.BoxGeometry(0.46, 0.12, 0.12), 0, h * 1.2 + 0.55, 0), 0xd8cfa0);
-  // Tür + Fenster
-  tür(b, w * 0.5 + 0.05, 0, "px", 1.5, 2.6);
-  fenster(b, 0, h * 0.4, w / 2, "pz", 0.7, 1.2);
-  fenster(b, 0, h * 0.58, w / 2, "pz", 0.7, 1.0);
-  fenster(b, -t * 2.2 - 0.05, schiffH * 0.55, 0, "nx", 0.8, 1.5);
-  fenster(b, -t * 0.2, schiffH * 0.55, w * 0.8 + 0.05, "pz", 0.8, 1.5);
-}
-
-function markthaus(b, g, zufall) {
-  const { w, t, h } = g;
-  const putz = PUTZ_FARBEN[zufall.ganz(0, 2)];
-  const dachFarbe = DACH_FARBEN[zufall.ganz(0, 3)];
-  b.add(verschiebe(new THREE.BoxGeometry(w, h, t), 0, h / 2, 0), putz);
-  for (const sx of [-1, 1])
-    b.add(verschiebe(new THREE.BoxGeometry(0.28, h, 0.28), sx * w / 2, h / 2, t / 2), HOLZ);
-  b.add(verschiebe(new THREE.BoxGeometry(w + 0.14, 0.24, t + 0.14), 0, h * 0.52, 0), HOLZ);
-  const dachH = t * 0.38;
-  b.add(verschiebe(dachPrisma(t, w, dachH, 0.6), 0, h - 0.05, 0), dachFarbe);
-  // Markise + Ladentür
-  const markisen = [0xc8503c, 0x3c78a8, 0xd8a03c];
-  b.add(verschiebe(new THREE.BoxGeometry(w * 0.8, 0.1, 1.7), 0, h * 0.6, t / 2 + 0.85),
-    markisen[zufall.ganz(0, 2)]);
-  tür(b, -w * 0.22, t / 2, "pz");
-  fenster(b, w * 0.22, h * 0.3, t / 2, "pz", 1.6, 1.2); // Ladenscheibe
-  fenster(b, w * 0.22, h * 0.75, t / 2, "pz");
-  schornstein(b, -w * 0.3, -t * 0.15, h, h + dachH + 0.7);
-}
-
-// Stadtmauer-Abschnitt: Mauer mit Zinnen, Länge entlang x
-function mauer(b, g, zufall) {
-  const { w, t, h } = g;
-  b.add(verschiebe(new THREE.BoxGeometry(w, h, t), 0, h / 2, 0), 0x9a9484);
-  // Sockel
-  b.add(verschiebe(new THREE.BoxGeometry(w + 0.3, 1.2, t + 0.5), 0, 0.6, 0), 0x8a8474);
-  // Zinnen
-  const anzahl = Math.max(2, Math.floor(w / 2.6));
-  for (let i = 0; i < anzahl; i++) {
-    const x = -w / 2 + 1.3 + i * (w - 2.6) / (anzahl - 1);
-    b.add(verschiebe(new THREE.BoxGeometry(1.3, 1.0, t + 0.2), x, h + 0.5, 0), 0x8f897a);
-  }
-  // Wandbogen blenden (halbhohe Strebe alle 12 m)
-  for (let x = -w / 2 + 6; x < w / 2 - 3; x += 12) {
-    b.add(verschiebe(new THREE.BoxGeometry(1.0, h * 0.7, t + 1.0), x, h * 0.35, 0), 0x8f897a);
-  }
-}
-
-// Stadtor: zwei Türme + Durchlass mit Zinnenabschluss
-function tor(b, g, zufall) {
-  const { w, t, h } = g;
-  const turmBreite = w * 0.3;
-  for (const seite of [-1, 1]) {
-    const x = seite * (w / 2 - turmBreite / 2);
-    b.add(verschiebe(new THREE.BoxGeometry(turmBreite, h * 1.25, t * 1.4), x, h * 0.625, 0), 0x9a9484);
-    // Zinnenkrone
-    for (const cz of [-1, 1]) for (let i = 0; i < 3; i++) {
-      const cx = x - turmBreite / 2 + 0.7 + i * (turmBreite - 1.4) / 2;
-      b.add(verschiebe(new THREE.BoxGeometry(0.9, 0.9, 0.9), cx, h * 1.25 + 0.45, cz * (t * 0.7 - 0.45)), 0x8f897a);
-    }
-    // Schießscharten
-    b.add(verschiebe(new THREE.BoxGeometry(0.5, 1.4, t * 1.5), x, h * 0.85, 0), DUNKEL);
-  }
-  // Sturz/Brüstung über dem Durchlass
-  b.add(verschiebe(new THREE.BoxGeometry(w - turmBreite * 2 + 0.4, h * 0.45, t), 0, h - h * 0.225, 0), 0x9a9484);
-  // Zinnen auf dem Tor
-  const innere = w - turmBreite * 2;
-  for (let i = 0; i < 3; i++) {
-    const x = -innere / 2 + 1 + i * (innere - 2) / 2;
-    b.add(verschiebe(new THREE.BoxGeometry(1.1, 0.9, t + 0.2), x, h + 0.45, 0), 0x8f897a);
-  }
-  // Holztore (geöffnet, seitlich)
-  for (const seite of [-1, 1]) {
-    b.add(verschiebe(new THREE.BoxGeometry(0.25, h * 0.72, turmBreite * 0.7),
-      seite * (w / 2 - turmBreite - 0.1), h * 0.36, t * 0.4), HOLZ);
-  }
-}
-
 // ------------------------------------------------------------------
 // Boden-Überlagerung: Marktplatz, Gassen, Ringstraßen.
 // Feines Gitter über dem Gelände (y = hill + Versatz), VertexColors MIT Alpha: nur Wege/Pflaster sind deckend, dazwischen
@@ -405,35 +238,6 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
       case "markthaus": return { w: g * 1.5, t: g * 0.95, h: g * 0.9, helmhoehe: 0 };
       default: return { w: g, t: g * 0.8, h: g * 1.05, helmhoehe: g * 0.6 };
     }
-  }
-
-  function fuegeHaus(bauform, x, z, rotationY, groesse, baueFn, ohneSchatten = false) {
-    const h = hohen.hill(x, z);
-    if (h < 1.2) return null; // nicht ins Wasser
-    const b = new Bauteile();
-    const g = groesselte(bauform, groesse);
-    baueFn(b, g, zufall);
-    const geo = b.baue();
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.castShadow = !ohneSchatten;   // z.B. Mauer: Shadowsparnis
-    mesh.receiveShadow = true;
-    const haus = new THREE.Group();
-    haus.add(mesh);
-    haus.position.set(x, h - 0.25, z);
-    haus.rotation.y = rotationY;
-    gruppe.add(haus);
-    const datensatz = {
-      id: id++, art: bauform, objekt: haus, mesh,
-      position: new THREE.Vector3(x, h, z),
-      groesse, rotationY,
-      zustand: "heil", feuer: 0, gesundheit: 1, russ: 0, aufbau: 0,
-      brennbar: bauform !== "mauer" && bauform !== "tor" && bauform !== "turm",
-      halbmesser: Math.max(groesse, 8) * 0.75,
-      kasten: { hb: g.w / 2, ht: g.t / 2 },   // Kollision: echter Grundriss (lokal X = Breite, Z = Tiefe)
-      hoehe: groesselte(bauform, groesse).h + (groesselte(bauform, groesse).helmhoehe || 0),
-    };
-    haeuser.push(datensatz);
-    return datensatz;
   }
 
   // Wohnhaus aus Kenney-Bauteilen (haeuser.js); gleicher Datensatz wie fuegeHaus
@@ -611,22 +415,6 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     for (const w of turmWinkel) setzeModell(TURM_VORLAGE, "turm", w, 9, -w, 5, 18);
   }
 
-  function turmFn(b, g, zufall) {
-    // Wachtturm: runder Schaft + Kegeldach + Zinnenkranz
-    const r = g.w * 0.5;
-    b.add(verschiebe(new THREE.CylinderGeometry(r, r * 1.1, g.h, 10), 0, g.h / 2, 0), 0x9a9484);
-    b.add(verschiebe(new THREE.CylinderGeometry(r * 1.15, r * 1.15, 0.5, 10), 0, g.h, 0), 0x8f897a);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      b.add(verschiebe(new THREE.BoxGeometry(0.9, 0.9, 0.9),
-        Math.cos(a) * r, g.h + 0.7, Math.sin(a) * r), 0x8f897a);
-    }
-    const helm = new THREE.ConeGeometry(r * 1.25, g.h * 0.5, 10);
-    b.add(verschiebe(helm, 0, g.h + g.h * 0.25, 0), 0x4e6a7c);
-    fenster(b, 0, g.h * 0.6, r, "pz", 0.6, 0.9);
-    tür(b, 0, r * 1.05, "pz", 1.1, 2.2);
-  }
-
   // ---- Brunnen auf dem Marktplatz (Deko + echte Quelle, Etappe 4):
   // Die Wasserrunde ist ein EIGENES Mesh (quellen.js senkt/erhebt sie
   // sichtbar mit dem Brunnen-Vorrat), der Rest ist Deko.
@@ -660,8 +448,13 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
   // ---- Kollision: gedrehter Kasten je Haus (echter Grundriss) bzw. Zylinder (Türme); RAND = halbe Körperdicke des
   // Drachen. Früher Zylinder mit ≥ 6 m Radius + 6 m Zuschlag → es „schepperte“ schon ~12 m vor der Hauswand.
   const RAND = 2.5, RAND_OBEN = 1.2;
+  // Claude 23.12.: Raster statt aller 142 Bauten je Abfrage; je Zelle in der Reihenfolge von `haeuser` – gleiches Ergebnis
+  const KR = 32; let kRaster = null, kZahl = -1;
+  function kZellen() { kRaster = new Map(); kZahl = haeuser.length; for (const h of haeuser) { const R = h.halbmesser + 30.01; for (let i = Math.floor((h.position.x - R) / KR); i <= Math.floor((h.position.x + R) / KR); i++) for (let j = Math.floor((h.position.z - R) / KR); j <= Math.floor((h.position.z + R) / KR); j++) { const k = i * 65536 + j; let l = kRaster.get(k); if (!l) kRaster.set(k, l = []); l.push(h); } } }
   function kollidiert(p) {
-    for (const h of haeuser) {
+    if (kZahl !== haeuser.length) kZellen();
+    const liste = kRaster.get(Math.floor(p.x / KR) * 65536 + Math.floor(p.z / KR)); if (!liste) return null;
+    for (const h of liste) {
       const dx = p.x - h.position.x;
       const dz = p.z - h.position.z;
       if (dx * dx + dz * dz > (h.halbmesser + 30) ** 2) continue;          // schneller Vorab-Test
@@ -749,6 +542,8 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
   //  zerstoert:   Haus weg, Ruine (ruine.js) mit glimmender Glut (haus.glimmst)
   //  aufbau:      Gerüst + Haus wächst von unten nach oben (Schnittebene folgt haus.aufbau in jedem Bild)
   const ZEIT0 = performance.now();
+  /** Höhe, bis zu der ein Rohbau gezeichnet wird – nach der gezeichneten Höhe (die Modelle sind bis 1,45-fach so hoch wie das gespielte Haus: die Dachspitze sprang am Ende ins Bild, 24.12.) */
+  const schnittHoehe = (haus) => Math.max(0.3, haus.zustand === "brennt" ? haus.bauRest || 0 : haus.aufbau) * (Math.max(haus.hoehe, haus.bildHoehe || 0) + 0.6);
   function setzeHausBild(haus) {
     if (!haus.brennbar || !haus.mesh || !haus.mesh.isMesh) return;
     if (!haus.klonMat) {
@@ -765,7 +560,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
         netz.material = haus.klonMat;
         netz.onBeforeRender = (renderer) => {
           renderer.localClippingEnabled = true;
-          if (haus.zustand === "aufbau") haus.schnitt.constant = haus.objekt.position.y + Math.max(0.3, haus.aufbau) * (haus.hoehe + 0.6);
+          if (haus._schnittAn) haus.schnitt.constant = haus.objekt.position.y + schnittHoehe(haus);
         };
       }
     }
@@ -784,7 +579,8 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     if (zerstoert && !haus.ruine) {
       haus.ruine = baueRuine(haus.ruinenGeo ? haus.ruinenGeo() : haus.mesh.geometry, haus.originalMat, {
         breite: haus.kasten ? haus.kasten.hb * 2 : haus.groesse, tiefe: haus.kasten ? haus.kasten.ht * 2 : haus.groesse * 0.8,
-        hoehe: haus.hoehe, zufall: () => zufall.naechste() });
+        hoehe: haus.hoehe, zufall: () => zufall.naechste(),
+        boden: (x, z) => { const c = Math.cos(haus.rotationY), s = Math.sin(haus.rotationY); return hohen.hill(haus.position.x + x * c + z * s, haus.position.z - x * s + z * c) - haus.objekt.position.y; } });      // Geländehöhe im Maß des Hauses
       haus.objekt.add(haus.ruine.gruppe);
       // Glut flackert jedes Bild (glimmst zählt brennen.js herunter)
       haus.ruine.gruppe.children[0].onBeforeRender = () => haus.ruine.setzeGlut(haus.glimmst ?? 0, (performance.now() - ZEIT0) / 1000);
@@ -793,15 +589,15 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     (haus.sicht || haus.mesh).visible = !zerstoert;
 
     // Wiederaufbau: Gerüst + nachwachsendes Haus
-    const aufbau = haus.zustand === "aufbau";
+    const aufbau = haus.zustand === "aufbau" || (haus.zustand === "brennt" && haus.bauRest !== undefined);      // ein brennender Rohbau bleibt ein Rohbau
     if (aufbau && !haus.geruest) { haus.geruest = baueGerüst(haus); haus.objekt.add(haus.geruest); }
     if (haus.geruest) haus.geruest.visible = aufbau;
     if (aufbau !== !!haus._schnittAn) {          // Shader nur beim Umschalten neu (Schnittebene an/aus)
-      haus._schnittAn = aufbau;
+      haus._schnittAn = aufbau; if (haus.schattenStellen) haus.schattenStellen();
       mat.clippingPlanes = aufbau ? [haus.schnitt] : null;
       mat.needsUpdate = true;
     }
-    if (aufbau) { mat.color.setRGB(1, 0.97, 0.92); haus.schnitt.constant = haus.objekt.position.y + Math.max(0.3, haus.aufbau) * (haus.hoehe + 0.6); }
+    if (aufbau) { if (haus.zustand === "aufbau") mat.color.setRGB(1, 0.97, 0.92); haus.schnitt.constant = haus.objekt.position.y + schnittHoehe(haus); }
   }
 
   // Stadtzustand: Prozentsatz = Mittel der Gesundheit der brennbaren Häuser

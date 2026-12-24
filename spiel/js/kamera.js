@@ -15,6 +15,8 @@ export function erzeugeKamera({ kamera, hohen }) {
   let init = false;
   let weich = true;          // Spielstart: von der Startansicht aus weich hinter den Drachen schwenken (kein Sprung)
   const basisFov = 60;
+  let nah = 0, nahZiel = 0;  // 0..1: beim Greifen kommt die Kamera heran und schwenkt zur Seite, damit man Krallen und Kampf sieht (24.12.)
+  const _quer = new THREE.Vector3();
   let spuckHub = 0;          // 0..1: beim Spucken steigt die Kamera etwas (Claude 12.12.)
 
   /**
@@ -27,7 +29,8 @@ export function erzeugeKamera({ kamera, hohen }) {
     const loop = THREE.MathUtils.clamp(zustand.looping || 0, 0, 1);
     dracheGruppe.getWorldDirection(richtung); // Objekt-+Z ist die Blickrichtung des Modells
     // Falls die Gruppe noch keine Ausrichtung hat: aus yaw/pitch bauen
-    if (!Number.isFinite(richtung.x) || richtung.lengthSq() < 0.5) {
+    // fest (Claude 24.12.): Der eigene Drache stürzt trudelnd ab – die Kamera bleibt ruhig hinter ihm (sie überschlug sich mit und schaute minutenlang in Himmel oder Boden)
+    if (zustand.fest || !Number.isFinite(richtung.x) || richtung.lengthSq() < 0.5) {
       const cp = Math.cos(zustand.pitch);
       richtung.set(Math.sin(zustand.yaw) * cp, Math.sin(zustand.pitch), Math.cos(zustand.yaw) * cp);
     }
@@ -35,11 +38,12 @@ export function erzeugeKamera({ kamera, hohen }) {
     // Kamerapunkt deutlich hinter + über dem Drachen (Drache ~15–20 % der Bildbreite).
     // Im Looping etwas näher und weniger über dem Drachen, damit die Kamera
     // weich MIT dem Kreis swingschlägt statt weiter draußen zu hängen.
-    kameraPos.copy(pos).addScaledVector(richtung, -27 + 7 * loop);
+    kameraPos.copy(pos).addScaledVector(richtung, -27 + 7 * loop + 10.5 * nah);
+    nah += (nahZiel - nah) * Math.min(1, dt * (nahZiel > nah ? 3.2 : 1.8)); if (nah > 0.001) kameraPos.addScaledVector(_quer.set(Math.cos(zustand.yaw), 0, -Math.sin(zustand.yaw)), 11 * nah);
     // Beim Spucken etwas höher: aus der Sicht genau von hinten lag der Strahl in Blickrichtung hinter Kopf und
     // Flügeln und war kaum zu sehen – von weiter oben sieht man ihn in seiner Länge bis zum Auftreffen
     spuckHub += ((zustand.spuckt ? 1 : 0) - spuckHub) * Math.min(1, dt * 3);
-    kameraPos.y += (7.5 + Math.max(0, zustand.pitch) * 3 + 4.5 * spuckHub) * (1 - loop) + 2.5 * loop;
+    kameraPos.y += (7.5 - 3.5 * nah + Math.max(0, zustand.pitch) * 3 + 4.5 * spuckHub) * (1 - loop) + 2.5 * loop;
     // Im Nest: hinter dem Drachen wäre Fels → von vorn-seitlich außerhalb der Höhle auf den Drachen schauen.
     // Beim Abheben gleitet die Kamera per lerp weich zurück hinter ihn.
     const imNest = zustand.nestYaw !== null && zustand.nestYaw !== undefined;
@@ -49,7 +53,7 @@ export function erzeugeKamera({ kamera, hohen }) {
     }
 
     // Bodenschutz
-    const boden = Math.max(hohen.hill(kameraPos.x, kameraPos.z), 0) + 2.2;
+    const boden = Math.max(hohen.hill(kameraPos.x, kameraPos.z), 0) + (zustand.fest ? 24 : 2.2);      // beim Absturz über Mauern und Dächern bleiben
     if (kameraPos.y < boden) kameraPos.y = boden;
 
     if (!init && weich) {
@@ -62,7 +66,7 @@ export function erzeugeKamera({ kamera, hohen }) {
 
     // Blickpunkt vor und leicht über dem Drachen -> Drache sitzt unter der Bildmitte (im Nest: auf den Drachen)
     if (imNest) ziel.set(pos.x, pos.y + 2, pos.z);
-    else { ziel.copy(pos).addScaledVector(richtung, 26); ziel.y += 4; }
+    else { ziel.copy(pos).addScaledVector(richtung, 26 - 19 * nah); ziel.y += 4 - 5 * nah; }
     blick.lerp(ziel, 1 - Math.exp(-dt * 6));
     // Up-Vektor: im Looping dreht er MIT dem Drachen mit (der Drache ist im
     // Scheitel Kopfunter – sonst kippt/flackert die Kamera), danach weicht er
@@ -98,5 +102,5 @@ export function erzeugeKamera({ kamera, hohen }) {
   // nach Wiedereinstieg/Teleport: sofort hinter den Drachen (weich = false)
   function zuruecksetzen(weichSchwenken = false) { init = false; weich = weichSchwenken; kamera.up.set(0, 1, 0); }
 
-  return { aktualisiere, zuruecksetzen };
+  return { aktualisiere, zuruecksetzen, setzeNah: (w) => { nahZiel = w; } };
 }

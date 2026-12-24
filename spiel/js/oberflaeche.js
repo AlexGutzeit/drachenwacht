@@ -214,15 +214,16 @@ export function erzeugeOberflaeche() {
 
   // Kurzer Hinweis (z. B. „zu tief für Looping“), blendet nach gut 2 s aus (lange später)
   let hinweisBis = 0;
-  function zeigeHinweis(text) {
+  function zeigeHinweis(text, sek) {      // sek: feste Dauer (Infinity = bis versteckeHinweis)
     el.hinweisAnzeige.textContent = text;
     el.hinweisAnzeige.hidden = false;
-    hinweisBis = performance.now() + Math.max(2200, 900 + 55 * String(text).length);     // lange Hinweise länger (Claude 23.12.)
+    hinweisBis = performance.now() + (sek ? sek * 1000 : Math.max(2200, 900 + 55 * String(text).length));     // lange Hinweise länger (Claude 23.12.)
   }
+  function versteckeHinweis() { el.hinweisAnzeige.hidden = true; hinweisBis = 0; }
   function pruefeHinweis() {
-    if (!el.hinweisAnzeige.hidden && performance.now() > hinweisBis) {
-      el.hinweisAnzeige.hidden = true;
-    }
+    if (el.hinweisAnzeige.hidden) return;
+    if (performance.now() > hinweisBis) el.hinweisAnzeige.hidden = true;
+    else reiheUnter(el.hinweisAnzeige, ["runden-zeit", "schluss-stand", "tdm-stand", "ei-stand", "katapult-anzeige", "tornado-anzeige", "ring-anzeige", "abschuss-meldungen"]);      // lag am Handy auf diesen Anzeigen (24.12.)
   }
 
   // Etappe 5a: großer Hinweis „Tippen oder Taste drücken zum Abheben“
@@ -590,6 +591,7 @@ export function erzeugeOberflaeche() {
     const mText = meldungen.join("|");
     if (mText !== letzteMeldungen) {
       letzteMeldungen = mText;
+      el.abschussMeldungen._reiheZeit = el.einstiegAnzeige._reiheZeit = 0;   // neue Zeilen: sofort neu anordnen
       el.abschussMeldungen.innerHTML = "";
       for (const m of meldungen) {
         const d = document.createElement("div");
@@ -610,6 +612,8 @@ export function erzeugeOberflaeche() {
         letzteEinstiegText = text;
         el.einstiegAnzeige.textContent = text;
       }
+      // Claude 24.12.: Hochkant reichten vier Meldungen bis in den Countdown (4 px) – er rückt darunter
+      reiheUnter(el.einstiegAnzeige, ["abschuss-meldungen", "hinweis-anzeige", "ei-stand", "tdm-stand", "katapult-anzeige", "tornado-anzeige"]);
     } else {
       el.einstiegAnzeige.hidden = true;
       letzteEinstiegText = null;
@@ -629,15 +633,16 @@ export function erzeugeOberflaeche() {
       }
       seen.add(f.id);
       b.el.style.display = "block";
-      b.el.style.left = f.x + "px";
-      b.el.style.top = f.y + "px";
+      b.el.style.transform = `translate(${f.x.toFixed(1)}px, ${f.y.toFixed(1)}px)`;      // (left/top löste je Gegner und Bild ein neues Layout aus)
       b.fill.style.width = Math.round(f.anteil * 100) + "%";
       b.fill.style.background = f.art === "feuer"
         ? "linear-gradient(90deg,#e05a20,#ffb040)"
         : "linear-gradient(90deg,#2f8fd8,#6fd0e8)";
     }
     for (const [id, b] of feindBalken) {
-      if (!seen.has(id)) b.el.style.display = "none";
+      if (seen.has(id)) continue;
+      if (feindBalken.size > 24) { b.el.remove(); feindBalken.delete(id); }        // Drachen früherer Runden (Kennungen zählen weiter)
+      else if (b.el.style.display !== "none") b.el.style.display = "none";
     }
   }
 
@@ -764,7 +769,7 @@ export function erzeugeOberflaeche() {
   }
 
   return {
-    zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis, setzeFpsAnzeige, setzeFpsZusatz,
+    zeigeBildschirm, aktualisiereHud, aktualisiereKampfHud, zeigeHinweis, versteckeHinweis, wertungHtml: baueWertungHtml, setzeFpsAnzeige, setzeFpsZusatz,
     zeigeSchalterFlugzeug, zeigeSchalterZielhilfe, zeigeArtModus,
     zeigeRundenZeit, zeigeSchluss, zeigeEnde, zeigeNestHinweis, zeigeWertungPanel,
     setzeTornadoRufCb: (fn) => { tornadoRufCb = fn; },

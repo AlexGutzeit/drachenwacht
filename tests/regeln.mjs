@@ -66,7 +66,7 @@ function tornadoLauf(schuetzeArt, nurZielen = false) {
   pruefe(`Wiederaufbau: die Wartezeit davor streut je Zerstörung zwischen ${W * (1 - S)} und ${W * (1 + S)} s`,
     warte.every(z => z >= W * (1 - S) - 0.5 && z <= W * (1 + S) + 0.5) && Math.max(...warte) - Math.min(...warte) > 15,
     "Wartezeiten " + warte.map(z => z.toFixed(0)).join(" ") + " s");
-  pruefe("Wiederaufbau: im Mittel 50 s Wartezeit, gestreut ±50 %", W === 50 && S === 0.5, `W ${W}, S ${S}`);
+  pruefe("Wiederaufbau: im Mittel 60 s Wartezeit, gestreut ±50 %", W === 60 && S === 0.5, `W ${W}, S ${S}`);
 }
 
 // ---------------------------------------------------------------- Endtext Stadtmodus
@@ -79,6 +79,7 @@ for (const [art, kaputt] of [["feuer", true], ["feuer", false], ["wasser", true]
   if (kaputt) for (const h of kern.stadt.haeuser) if (h.brennbar) kern.brennen.setzeHaus(h.id, { zustand: "zerstoert" });
   for (let i = 0; i < 200 && !ende; i++) kern.schritt(DT);
   const erwartet = ende.ergebnis === "wasser" ? /gerettet/ : /gefallen/;
+  pruefe(`Heile Stadt → Wasser, zerstörte → Feuer (Spieler ${art})`, ende.ergebnis === (kaputt ? "feuer" : "wasser"), ende.ergebnis);
   pruefe(`Endtext passt zum Ergebnis (Spieler ${art}, Stadt ${kaputt ? "zerstört" : "heil"})`, erwartet.test(ende.text) && ende.sieg === (ende.ergebnis === art),
     `${ende.ergebnis}: „${ende.text}“, sieg ${ende.sieg}`);
 }
@@ -134,7 +135,7 @@ for (const seed of [3, 11]) {
   const laengs = ((e.x - m.x) * (f.x - w.x) + (e.z - m.z) * (f.z - w.z)) / l;
   const quer = Math.abs(((e.x - m.x) * -(f.z - w.z) + (e.z - m.z) * (f.x - w.x)) / l);
   pruefe(`Ei liegt ${K.EI_ZUM_WASSERNEST} m auf der Linie Nest–Nest zum Wassernest hin und ${K.EI_ABSTAND_KIRCHE} m quer dazu (Startwert ${seed})`,
-    K.EI_ZUM_WASSERNEST === 0 && Math.abs(laengs) < 0.01 && Math.abs(quer - K.EI_ABSTAND_KIRCHE) < 0.01,
+    K.EI_ZUM_WASSERNEST === 2 && Math.abs(laengs + 2) < 0.01 && Math.abs(quer - K.EI_ABSTAND_KIRCHE) < 0.01,
     `längs ${laengs.toFixed(2)} m, quer ${quer.toFixed(2)} m; zum Wassernest ${Math.hypot(e.x - w.x, e.z - w.z).toFixed(0)} m, zum Feuernest ${Math.hypot(e.x - f.x, e.z - f.z).toFixed(0)} m`);
   // frei auf dem Platz: kein Gebäude überdeckt die Stelle
   let naechstes = Infinity, name = "";

@@ -7,7 +7,7 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 - **Drei gegen drei.** Allein mit zwei KI-Gefährten, im Mehrspieler füllen Bots die Teams auf
 - **Mehrspieler mit Server.** Ein kleiner Node-Server rechnet die gemeinsame Welt, die Browser zeichnen und steuern
 - **Läuft auch ohne Server.** Der Einzelspieler braucht nur einen statischen Webserver
-- **Ausgeglichen.** Beide Strahlen wirken gleich (nur die Flugbahn ist gespiegelt), je Modus über viele Runden KI gegen KI abgestimmt
+- **Ausgeglichen.** Beide Strahlen fliegen und wirken gleich, je Modus über viele Runden KI gegen KI abgestimmt
 
 > Lizenz des Codes: [MIT](LICENSE). Modelle (Häuser von McUles: nicht frei) und Bibliothek siehe [Danksagung](#-lizenz-und-danksagung).
 
@@ -56,11 +56,13 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 | Schubhebel (Schweben … Boost) | Umschalt / Strg / Mausrad | Hebel rechts (bleibt stehen) |
 | Spucken | Leertaste | Knopf „Spucken“ |
 | Rolle / Looping | Q/E · R | Knöpfe |
+| Drachen packen · loslassen · ringen | Leertaste · Leertaste · Q/E im Wechsel | „Zupacken!“ · „Loslassen“ · Rolle ◀ ▶ im Wechsel |
+| Schaf oder Bewohner hochnehmen | G | kleiner Knopf erscheint in Reichweite |
 | Pause | P / Esc | ❚❚ |
 | Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
 
 **Gamepad:** linker Stick = Nicken/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück,
-B = Abheben vom Katapult, X = Tornado rufen, Start = Pause.
+B = Abheben vom Katapult, X = Tornado rufen, rechten Stick drücken = Schaf/Bewohner greifen, Start = Pause.
 
 **Zurück-Taste des Handys:** wirkt wie die Pause-Taste (einmal = Pause, noch einmal = weiterspielen). Die Runde
 verlässt man nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“; erst vom Hauptmenü aus verlässt „Zurück“ die Seite.
@@ -77,11 +79,18 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 
 ### Waffen und Gefahren
 
-- **Strahlen:** gleiche Streuung, gleiches Tempo, gleiche Reichweite. Wasser sinkt leicht, Feuer steigt genauso leicht.
+- **Strahlen:** gleiche Streuung, gleiches Tempo, gleiche Reichweite, gerade Flugbahn.
+- **Greifen:** Wer einen Gegner von hinten oben anfliegt – nah dran, gleicher Kurs, nicht langsamer als er –, packt ihn mit
+  „Spucken“ (der Knopf heißt dann „Zupacken!“), umklammert ihn und beißt ihm in den Hals. Beide stürzen ab. Noch einmal
+  „Spucken“ lässt los. Schaden entsteht erst beim Aufprall und nach dessen Härte: Boden, Haus, Turm oder Stadtmauer. Wer
+  sich in der Luft fängt, kommt fast heil davon. Im fremden Element (Feuer im See, Wasser in der Lava) schadet der Sturz
+  zusätzlich, das eigene federt ihn ab. **Kräftemessen:** Beide drücken Rolle links und rechts im Wechsel – der eine hält
+  damit fest, der andere befreit sich. Jeder Druck kostet Ausdauer. Danach 30 s Pause. Schafe und Bewohner lassen sich im
+  Tiefflug zum Spaß hochnehmen – sie stehen wieder auf.
 - **Tornado:** Kreist mindestens die Hälfte eines Teams 10 s gleichsinnig über der eigenen Quelle, zieht ein
   Tornado quer durch die Stadt (jeder weitere Kreisende: 2 s schneller, bis 6 s). Pro Team höchstens einer; nach
-  seinem Zerfall 30 s Pause, bevor wieder geladen werden kann. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum
-  und schleudert dich hinaus.
+  seinem Zerfall 30 s Pause, bevor wieder geladen werden kann. Im eigenen Tornado trägt er dich nach oben, im gegnerischen wirbelt er dich herum,
+  verletzt dich schwer (bis in die Wolke hinauf) und schleudert dich hinaus.
   Die KI-Gefährten beginnen einen Tornado auch von selbst, wenn er sich lohnt – mit oder ohne Mensch im Team; die
   Anzeige nennt dann z. B. „Wassertornado: 1 von 2 dabei“. Kommt 20 s lang niemand dazu, brechen sie ab und kämpfen
   weiter; fliegt ein Helfer auf die Quelle zu, warten sie bzw. kehren um.
@@ -93,9 +102,9 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   dabei, aber die Stadt bleibt verschont. Ein Wasserstrahl aufs Katapult löscht dessen Ladung (es dampft und muss
   neu laden).
 - **Dampf und Flammen:** Wasserdrachen nehmen in großen Hausflammen Schaden und dicht über dem Lavafeld. Heißer Dampf
-  schadet beiden Seiten, Feuerdrachen etwas stärker. Er entsteht überall, wo Wasser auf Feuer trifft: über gelöschten
+  schadet beiden Seiten gleich. Er entsteht überall, wo Wasser auf Feuer trifft: über gelöschten
   Bränden, über dem Lavafeld, am gelöschten Katapult, wo Wasser- und Feuerstrahl sich kreuzen – und als große Wolke,
-  wenn Wasser- und Feuertornado sich begegnen (beide schwächen sich dann gegenseitig).
+  wenn Wasser- und Feuertornado sich begegnen (beide schwächen sich dann gegenseitig, mit Dampfexplosion, Druckwelle und Blitzen).
 - **Wiederaufbau:** Ruinen werden nach einer Wartezeit ohne Feuer wieder aufgebaut. Die Wartezeit ist je Haus
   verschieden (etwa eine halbe bis anderthalb Minuten), die Bauzeit beträgt gut eine Minute.
 - **Auftakt:** Die KI beginnt ihren ersten Tornado und ihren ersten Katapultschuss in jeder Runde nach einer zufälligen
@@ -137,7 +146,8 @@ Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genau
 spiel/            das Spiel (statisch: index.html + ES-Module, keine Bauschritte)
   js/kern.js      Spielkern: Welt, Stadt, Drachen, KI, Kampf, Tornado, Katapult, Ei, Runden – ohne Darstellung
   js/main.js      Darstellung, Kamera, Steuerung, HUD, Ton; Einzelspieler rechnet den Kern im Browser
-  js/ton.js       Geräusche, vollständig im Browser erzeugt (Web Audio, keine Tondateien); liest nur den Spielzustand
+  js/ton.js       Geräusche und Musik (Web Audio, Aufnahmen in klang/); liest nur den Spielzustand
+  js/griff.js     Greifen: Regeln für Zupacken, Sturzflug, Loslassen und Losreißen
   js/landschaft.js  reine Zierde: Ufer-Textur, Schilf, Spiegelung im See (nichts davon wirkt aufs Spiel)
   js/netz.js      Mehrspieler-Client: Verbindung, Zustand übernehmen, Interpolation (~100 ms)
   js/strahl-werte.js  gemeinsame Werte beider Strahlen
@@ -230,6 +240,8 @@ node tests/server.mjs                                  # Server-Test (startet ei
 node tests/sicherheit.mjs                              # Namen, Grenzen je Adresse, Herkunft, Schrott-Nachrichten, Geisterraum
 node tests/regeln.mjs                                  # Spielregeln ohne Browser (Tornado, Wiederaufbau, Ei, Katapult)
 node tests/dampf-treffen.mjs                           # Dampf: Tornado gegen Tornado, Strahl gegen Strahl, Lava, Katapult löschen
+node tests/greifen.mjs                                 # Greifen: Zupacken, Sturzflug, Loslassen, Losreißen
+node tests/greifen-netz.mjs                            # Greifen im Mehrspieler (zwei Verbindungen, eigener Server)
 node tests/auftakt.mjs                                 # zufälliger Auftakt der KI (erster Tornado/Katapultschuss)
 node tests/bilanz.mjs stadt 30                         # Balance: 30 Runden KI gegen KI, wiederholbar (auch tdm, ei)
 node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten

@@ -13,7 +13,7 @@
 // zurück zum Markt, bis er ihn passiert hat). Mindestlebensdauer 15 s,
 // Höchstdauer 180 s, dazwischen Zerfall bei Kraft 0.
 // Wirkung im Wirkradius: Wasser löscht Häuser, Feuer zündet sie an;
-// feindliche Drachen darunter nehmen ~8 G/s × Kraft.
+// feindliche Drachen darin nehmen 24 G/s × Kraft (DRACHE_SCHADEN_RATE), bis zur gezeichneten Spitze, in der Wolke die Hälfte.
 //
 // Aussehen: tornado-modell.js (nur benutzt).
 //
@@ -25,6 +25,7 @@
 
 import * as THREE from "three";
 import { baueTornado, bereiteTornadoVor, loescheTornadolicht } from "./tornado-modell.js";
+import { tornadoNeigung } from "./strahl-werte.js";
 
 // ---- Konstanten (Regeln von Alex, bestätigt; Tabelle in NOTIZEN.md)
 const LADE_DAUER = 10;             // s von 0 auf 100 % (mit der Mindestzahl Kreisender)
@@ -72,7 +73,12 @@ const NAESSE_TORNADO = 3;           // Nässe/s × Kraft (Alex 11.12.: Wassertor
 const TROCKNEN_TORNADO = 1.5;       // Nässe/s × Kraft, die ein Feuertornado wegtrocknet
 const WASSER_LOESCH_RATE = 2.5;    // Feuerstärke/s × Kraft (Claude 10.12.: 0,5 → 2,5 – Löschen muss auf 0, Zünden nur über 0,12)
 const FEUER_ZUEND_RATE = WASSER_LOESCH_RATE;   // Feuerstärke/s × Kraft (heile Häuser). Alex 22.12.: Basiswerte beider Seiten gleich (vorher 1,0)
-const DRACHE_SCHADEN_RATE = 8;     // Gesundheit/s × Kraft (feindliche Drachen)
+// Alex 23.12.2026: „Gefühlt nimmt man im Tornado des Gegenteams viel zu wenig Schaden. Da kann ich dran rumfliegen und es passiert kaum was“ – 8 → 24, und die Wirkung
+// folgt der sichtbaren Form: bis ganz nach oben (gezeichnet 2,1 × so hoch wie `hoehe()`), oben in der breiten Wolke halb so stark. Vorher war über 75 m gar nichts.
+const DRACHE_SCHADEN_RATE = 24;    // Gesundheit/s × Kraft (feindliche Drachen)
+const BILD_HOEHE = 2.1;            // wie tornadobild.js (uH)
+const WOLKE_WIRKUNG = 0.5;         // Schaden in der Wolke gegenüber dem Rüssel
+const SAUM_MIN = 14;               // m: so weit reicht der Schaden mindestens über den Rand hinaus (abnehmend)
 
 // ---- Etappe 5g: Tornado bewegt Drachen (Alex 10.12.: „Hört sich super an“)
 const AUFZUG_MAX = 15;        // m/s Steigen im EIGENEN Tornado (Aufzug)
@@ -126,7 +132,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   }
   /** Sichtbarer Dampf der Begegnung (auch auf Mehrspieler-Clients): dichte Wolken zwischen den beiden */
   function treffenDampf(b, dt) {
-    if (!partikel || !partikel.dampf) return;
+    if (!partikel || !partikel.dampf || partikel.prallBild) return;      // im Browser zeichnet tornadoprall.js den ganzen Zusammenprall
     treffenDampfAkk += dt * (10 + 22 * b.naehe);
     while (treffenDampfAkk >= 1) {
       treffenDampfAkk -= 1;
@@ -171,14 +177,14 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     const p = d.gruppe.position;
     if (art === "wasser") {
       // über dem See (wie quellen.js: Radius × 1,05), Höhe über Wasser bis 40 m
-      if (!(hohen.hill(p.x, p.z) <= 0)) return false;
+      if (!(hohen.hill(p.x, p.z) <= (hohen.seeGrenze || 0))) return false;
       if (Math.hypot(p.x - see.x, p.z - see.z) > see.radius * QUELLE_REICHweite) return false;
       const ueber = p.y;
       return ueber > 1 && ueber < KREIS_HOEHE_MAX;
     }
     // Feuer: über der Lavaspalte (elliptischer feldAbstand wie der Heilbereich)
     if (!lavaspaltePos || !feldAbstandFn) return false;
-    if (feldAbstandFn(p.x, p.z) > QUELLE_REICHweite) return false;
+    if (feldAbstandFn(p.x, p.z) > 1) return false;                // 23.12.: genau das Feld – über dem See zählt auch nur die Seefläche
     const ueber = p.y - region(art).boden;
     return ueber > 1 && ueber < KREIS_HOEHE_MAX;
   }
@@ -223,8 +229,9 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     const lebend = verwaltung.drachen.filter(d => d.lebt && d.team === art);
     const noetig = Math.ceil(lebend.length / 2);
     t.noetig = noetig;
-    const kreisend = [];
-    let richtung = 0;
+    // Claude 24.12.: nach Drehsinn getrennt – es zählt die größere Gruppe (bei Gleichstand die, die schon lädt). Vorher gab der erste in der Liste den
+    // Drehsinn vor: Kreiste der Spieler andersherum als seine zwei Gefährten, fielen beide heraus und die Ladung sank
+    const links = [], rechts = [];
     // Claude 10.12. (Alex: „Wenn es Sinn macht, dann bitte schon“): KI, die nur zum Heilen/Tanken über der Quelle
     // kreist, lädt allein keinen Tornado – kreist aber ein Teamkamerad mit Absicht (Mensch oder KI im Tornado-Kreis),
     // zählen die Heilenden mit.
@@ -235,10 +242,10 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (d.kreistNurZumHeilen && !absicht) continue;
       const a = kursAenderung(d);
       if (a === null || Math.abs(a) * 180 / Math.PI < KREIS_MIN_GRAD) continue;
-      if (richtung === 0) richtung = Math.sign(a);
-      else if (Math.sign(a) !== richtung) continue;   // anderer Drehsinn zählt nicht
-      kreisend.push(d);
+      (a > 0 ? links : rechts).push(d);
     }
+    const kreisend = links.length > rechts.length || (links.length === rechts.length && t.drehsinn !== -1) ? links : rechts;
+    if (kreisend.length) t.drehsinn = kreisend === links ? 1 : -1;
     // Störung? Vorher kreisend, jetzt nicht mehr (oder getroffen).
     // Etappe 5d: Wer den Bereich VERLÄSST, stört sofort (Regel); wer noch
     // im Bereich ist, aber kurz keine Kreiserkennung hat (Manöver/Anflug),
@@ -264,6 +271,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (vv && vv.letzterTrefferZeit !== undefined &&
           zeit - vv.letzterTrefferZeit < 2) trafWer = true;
     }
+    // Claude 24.12.: Ein Treffer stört auch den, der trotzdem weiterkreist (so steht es in der Anleitung; geprüft wurde nur, wer gerade aufgehört hatte)
+    if (!trafWer) trafWer = kreisend.some(d => d.letzterTrefferZeit > (t.stoerungZeit ?? -1e9) && zeit - d.letzterTrefferZeit < 0.3);
     if (trafWer || (verliess && kreisend.length < noetig)) gestört = true;
     t.storer = kreisend;
     if (zeit < t.stockungBis) return;   // stockt nach Störung
@@ -271,7 +280,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       const grund = trafWer ? "getroffen" : "verlassen";
       statistik.abbrueche[grund] = (statistik.abbrueche[grund] || 0) + 1;
       t.ladung = Math.max(0, t.ladung - STOER_VERLUST);
-      t.stockungBis = zeit + STOER_STOCKUNG;
+      t.stockungBis = zeit + STOER_STOCKUNG; t.stoerungZeit = t.stockungBis;
       return;
     }
     if (kreisend.length >= noetig && noetig > 0) {
@@ -320,6 +329,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   }
 
   function entfern(t, grund) {
+    for (const d of verwaltung.drachen) if (d.tornadoBewegung && d.tornadoBewegung.tornado === t) d.tornadoBewegung = null;      // sonst griff der nächste Tornado diesen Drachen nicht mehr (23.12.)
     // Auflöse-Effekt: Gischt bzw. Funken/Rauch
     const feuer = t.art === "feuer";
     const y = hohen.hill(t.x, t.z);
@@ -344,7 +354,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         });
       }
     }
-    szene.remove(t.modell.gruppe); if (t.art === "feuer") loescheTornadolicht();
+    szene.remove(t.modell.gruppe); t.modell.gruppe.traverse(o => { if (o.geometry) o.geometry.dispose(); });      // nur die Geometrien – die Schattierer bleiben warm, sonst ruckelt der nächste Tornado
+    if (t.art === "feuer") loescheTornadolicht();
     if (aktive.get(t.art) === t) aktive.delete(t.art);
     // Nach dem Zerfall: Abklingzeit, erst dann lädt das Team wieder (Claude 12.12.)
     if (grund !== "reset") team[t.art].bereitAb = zeit + ABKLINGZEIT;
@@ -364,7 +375,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       const rx = -t.richtung.z, rz = t.richtung.x;   // rechts der Zugrichtung
       const dx = pos ? pos[0] - t.x : 0, dz = pos ? pos[2] - t.z : 0;
       const seite = Math.sign(dx * rx + dz * rz || 1);
-      const schub = seite * LENKUNG_PRO_MENGE * (menge || 0);
+      const schub = -seite * LENKUNG_PRO_MENGE * (menge || 0);
       t.versatz.x = clamp(t.versatz.x + rx * schub, -LENKUNG_MAX, LENKUNG_MAX);
       t.versatz.z = clamp(t.versatz.z + rz * schub, -LENKUNG_MAX, LENKUNG_MAX);
     }
@@ -376,6 +387,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   // Läuft NACH der Flugphysik (Position wird direkt gesetzt – die Physik der
   // nächsten Schritte bremst/kollidiert normal; die Steuerung bleibt erhalten).
   // Zustands-Markierung je Drache: d.tornadoBewegung = {art, seit, phase}.
+  /** Achse des Tornados in Höhe y (Welt): oben eilt die Wolke voraus */
+  function mitte(t, y) { const f = t.modell.radiusBoden() * tornadoNeigung((y - Math.max(hohen.hill(t.x, t.z), 0)) / (t.modell.hoehe() * BILD_HOEHE)); return [t.x + t.richtung.x * f, t.z + t.richtung.z * f]; }
   function bewegeImTornado(t, dt) {
     const r = t.modell.radiusBoden();
     const hoehe = t.modell.hoehe();
@@ -387,7 +400,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       // WICHTIG: flug.gruppePos ist der PHYSIK-Vektor von flug.js (gruppe.position
       // wird jeden Schritt aus ihm neu gesetzt) – hier muss hin gerechnet werden.
       const p = (d.flug && d.flug.gruppePos) ? d.flug.gruppePos : d.gruppe.position;
-      const dx = p.x - t.x, dz = p.z - t.z;
+      const [mx, mz] = mitte(t, p.y), dx = p.x - mx, dz = p.z - mz;      // die Achse neigt sich in Zugrichtung (24.12.)
       const ab = Math.hypot(dx, dz);
       const eigen = d.team === t.art;
       // Markierung aufräumen, wenn dieser Tornado ihn nicht mehr erfasst
@@ -407,11 +420,12 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         const ein = Math.min(1, d.tornadoBewegung.seit / 1.2);   // sanft einblenden
         const vy = AUFZUG_MAX * k * nah * ein;
         p.y = Math.min(deckel, p.y + vy * dt);
+        const [nx, nz] = mitte(t, p.y); p.x += nx - mx; p.z += nz - mz;      // der Aufzug folgt dem schrägen Rüssel
         continue;
       }
       // Gegnerischer Tornado = Wirbel: Sog + Umlauf, nach ~3 s Schleudern
       if (mb && mb.tornado !== t) d.tornadoBewegung = null;
-      if (ab > r * 1.5) { if (mb && mb.tornado === t) d.tornadoBewegung = null; continue; }
+      if (ab > r * 1.5 || p.y > hoehe * BILD_HOEHE + Math.max(hohen.hill(t.x, t.z), 0)) { if (mb && mb.tornado === t) d.tornadoBewegung = null; continue; }     // über der Wolke zieht nichts mehr
       let mb2 = d.tornadoBewegung;
       if (!mb2 || mb2.tornado !== t) {
         mb2 = d.tornadoBewegung = { art: t.art, tornado: t, seit: 0 };
@@ -422,17 +436,17 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       const omega = (Math.PI * 2) / WIRBEL_UMLAUF * (0.7 + 0.6 * k);
       const a = omega * dt;
       const ca = Math.cos(a), sa = Math.sin(a);
-      const rx2 = t.x + (dx * ca - dz * sa);
-      const rz2 = t.z + (dx * sa + dz * ca);
+      const rx2 = mx + (dx * ca - dz * sa);
+      const rz2 = mz + (dx * sa + dz * ca);
       if (mb2.seit <= WIRBEL_SCHLEUDERN) {
         // Sog zur Achse (abnehmend, stoppt nahe der Achse)
         const zieh = WIRBEL_ZIEHUNG * k * nah * dt;
-        let newAb = Math.hypot(rx2 - t.x, rz2 - t.z) - zieh;
+        let newAb = Math.hypot(rx2 - mx, rz2 - mz) - zieh;
         if (newAb < WIRBEL_MIN_AB) newAb = WIRBEL_MIN_AB;
-        const ux = ab > 0.01 ? (rx2 - t.x) / Math.hypot(rx2 - t.x, rz2 - t.z) : 1;
-        const uz = ab > 0.01 ? (rz2 - t.z) / Math.hypot(rx2 - t.x, rz2 - t.z) : 0;
-        p.x = t.x + ux * newAb;
-        p.z = t.z + uz * newAb;
+        const ux = ab > 0.01 ? (rx2 - mx) / Math.hypot(rx2 - mx, rz2 - mz) : 1;
+        const uz = ab > 0.01 ? (rz2 - mz) / Math.hypot(rx2 - mx, rz2 - mz) : 0;
+        p.x = mx + ux * newAb;
+        p.z = mz + uz * newAb;
       } else {
         // Nach ~3 s: hinaus schleudern – tangential (Umlaufsinne) UND nach außen
         const ux = ab > 0.01 ? dx / ab : 1;
@@ -471,7 +485,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (t.art === "wasser") {
         if (haus.zustand === "brennt" && haus.feuer > 0) {
           haus.feuer = Math.max(0, haus.feuer - WASSER_LOESCH_RATE * k * fall * dt);
-          if (haus.feuer <= 0) brennen.loesche(haus);
+          if (haus.feuer <= 0) brennen.loesche(haus, t.auflader);
         } else if (brennen.benetze) {
           brennen.benetze(haus, NAESSE_TORNADO * k * fall * dt);   // Alex 11.12.: macht klatschnass
         }
@@ -481,7 +495,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         if (brennen.trockne) brennen.trockne(haus, TROCKNEN_TORNADO * k * fall * dt);
         if (haus.zustand === "heil") {
           haus.feuer = Math.min(1, haus.feuer + FEUER_ZUEND_RATE * k * fall * dt * schutz);
-          if (haus.feuer >= 0.12) brennen.entzuende(haus, haus.feuer);
+          if (haus.feuer >= 0.12) brennen.entzuende(haus, haus.feuer, t.auflader);
         } else if (haus.zustand === "brennt") {
           haus.feuer = Math.min(1, haus.feuer + FEUER_ZUEND_RATE * k * fall * dt);
         }
@@ -495,11 +509,13 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (d.art === t.art) continue;
       if (d.phase !== "flug" && d.phase !== "geparkt") continue;
       const p = d.gruppe.position;
-      // voll im Wirkradius, in der Nähe abnehmend bis 1,5 × Radius (Alex 08.12.: „zu nahe kommen“ schadet auch)
-      const ab = Math.hypot(p.x - t.x, p.z - t.z);
-      if (ab > r * 1.5) continue;
-      if (p.y > hoehe + 5) continue;
-      const nah = ab <= r ? 1 : 1 - (ab - r) / (r * 0.5);
+      // voll im Wirkradius, in der Nähe abnehmend (Alex 08.12.: „zu nahe kommen“ schadet auch)
+      const [mx, mz] = mitte(t, p.y), ab = Math.hypot(p.x - mx, p.z - mz), h = (p.y - Math.max(hohen.hill(t.x, t.z), 0)) / (hoehe * BILD_HOEHE);
+      if (h > 1) continue;
+      const o = clamp((h - 0.25) / 0.75, 0, 1), auf = o * o * (3 - 2 * o), wolke = r * (0.36 + 0.30 * h + 0.35 * h * h + 4.2 * auf * auf);     // gleiche Form wie halb(h) in tornadobild.js
+      const rand = Math.max(r, wolke), saum = Math.max(SAUM_MIN, r * 0.5);
+      if (ab > rand + saum) continue;
+      const nah = (ab <= rand ? 1 : 1 - (ab - rand) / saum) * (h > 0.6 ? WOLKE_WIRKUNG : 1);
       d.gesundheit = Math.max(0, d.gesundheit - DRACHE_SCHADEN_RATE * k * nah * dt);
       d.letzterTrefferZeit = zeit;
       d.tornadoTreffer = { art: t.art, team: t.art, alter: 0, auflader: t.auflader || [] };   // Tod im Tornado: Team + Auflader (kampf.js)
@@ -532,7 +548,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       t.versatz.z *= 1 - LENKUNG_ZURUECK * dt * 8;
       const rx = -t.richtung.z, rz = t.richtung.x;   // Rechts von der Zugrichtung
       let wx = zx - t.richtung.x, wz = zz - t.richtung.z;
-      wx += rx * t.versatz.x * 0.05; wz += rz * t.versatz.z * 0.05;
+      wx += t.versatz.x * 0.05; wz += t.versatz.z * 0.05;      // Claude 24.12.: der Versatz zeigt schon seitwärts – nochmals mal rx/rz lenkte Feuer- und Wassertornado zu verschiedenen Seiten ab. Der Strahl drückt ihn weg
       const wlen = Math.hypot(wx, wz);
       if (wlen > LENKUNG_WINKEL) { wx *= LENKUNG_WINKEL / wlen; wz *= LENKUNG_WINKEL / wlen; }
       t.richtung.x += wx * 0.5 * dt;
@@ -549,7 +565,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       // Etappe 5g: Drachen bewegen (Aufzug / Wirbel)
       bewegeImTornado(t, dt);
       // Optik
-      t.modell.setzeKraft(t.kraft);
+      t.modell.setzeKraft(t.kraft); t.modell.setzeZug(t.richtung.x, t.richtung.z);
       t.modell.gruppe.position.set(t.x, gelaendeHoehe, t.z);
       t.modell.aktualisiere(dt);
       // Zerfall: erst NACH der Bewegung (alter ist sonst schon hochgezählt)
@@ -620,6 +636,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         continue;
       }
       t.zielServer = { x: s.x, z: s.z };
+      if (Array.isArray(s.richtung)) t.richtung = { x: +s.richtung[0] || 0, z: +s.richtung[1] || 0 };
       t.kraftZiel = s.kraft !== undefined ? s.kraft : t.kraftZiel;
     }
   }
@@ -636,7 +653,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
         t.kraft += (t.kraftZiel - t.kraft) * Math.min(1, dt * 6);
       }
       const gelaendeHoehe = hohen.hill(t.x, t.z);
-      t.modell.setzeKraft(t.kraft);
+      t.modell.setzeKraft(t.kraft); t.modell.setzeZug(t.richtung.x, t.richtung.z);
       t.modell.gruppe.position.set(t.x, gelaendeHoehe, t.z);
       t.modell.aktualisiere(dt);
     }
@@ -650,7 +667,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     statistik: () => JSON.parse(JSON.stringify(statistik)),
     // Rohzugriff (main.js: Kollisionskugeln für strahlen.js)
     roh: () => [...aktive.values()].map(t => ({ art: t.art, x: t.x, z: t.z,
-      radius: t.modell.radiusBoden(), hoehe: t.modell.hoehe() })),
+      radius: t.modell.radiusBoden(), nx: t.richtung.x * t.modell.radiusBoden(), nz: t.richtung.z * t.modell.radiusBoden(), boden: Math.max(hohen.hill(t.x, t.z), 0), hoehe: Math.max(hohen.hill(t.x, t.z), 0) + t.modell.hoehe() * BILD_HOEHE })),      // Strahlen treffen ihn so hoch, wie er wirkt (24.12.)
     setzeKraft: (art, k) => {
       const t = aktive.get(art);
       if (!t) return false;
@@ -666,6 +683,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     },
     trefferAuf,
     setzeTreffenCb: (fn) => { treffenCb = fn; },
+    bilder: () => [...aktive.values()].map(t => ({ art: t.art, x: t.x, z: t.z, gruppe: t.modell.gruppe })),      // Zeichenreihenfolge (tornadoprall.js)
     begegnung: () => { const b = begegnung(); return b ? { x: b.x, z: b.z, reich: b.reich, naehe: b.naehe } : null; },
     storer: (art) => (team[art].storer || []).map(d => d.id),
     /** Claude 12.12.: wie viele machen gerade mit (k: kreisen schon ODER fliegen als KI zum Kreisen) und wie viele

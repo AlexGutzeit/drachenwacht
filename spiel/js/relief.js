@@ -17,7 +17,7 @@ const EINZELN = ["gras", "fels", "sand", "ziegel", "putz", "stein"], LAGEN = ["p
 let geladen = null;
 export function setzeRelief(an) {
   if (!IM_BROWSER) return;
-  if (!an) { RELIEF.uRelief.value = 0; return; }
+  if (!an) { RELIEF.uRelief.value = 0; RELIEF.gewollt = false; return; }
   RELIEF.gewollt = true;
   if (geladen === "da") { RELIEF.uRelief.value = 1; return; }
   if (geladen) return;

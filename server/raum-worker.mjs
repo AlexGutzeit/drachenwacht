@@ -97,7 +97,7 @@ function plausiblePos(d, pos) {
 // Etappe 6c: Verbindung weg während der Runde – der Drache fliegt von selbst
 // zum eigenen Nest zurück (auf dem Rückflug angreifbar, im Nest sicher);
 // nach botUebernehmen steuert er weiter wie ein Bot (Patrouille Stadt <-> Höhle).
-const heimModus = new Map();   // dracheId -> "heim" | "bot"
+const heimModus = new Map();   // dracheId -> "heim" (danach übernimmt die volle KI, ki.uebernimm)
 
 // ------------------------------------------------------------ Start
 async function start() {
@@ -112,6 +112,7 @@ async function start() {
 
   // Ereignisse weiterreichen; was im Browser per Klick weiterschaltet
   // (Ei-Zwischenrunde) schaltet der Worker nach 8 s selbst weiter.
+  kern.kampf.setzeMeldeCb((text) => sende({ t: "ereignis", e: { typ: "meldung", text } }));      // „X hat Y gelöscht“ (fehlte bei allen Mitspielern, 24.12.)
   kern.beiEreignis((e) => {
     // Anzeigen-Relevante fürs Netz raus, Spielereignisse rein
     if (["kameraZuruecksetzen", "schubZurueck", "puffer", "hauptmenue"].includes(e.typ)) return;
@@ -170,7 +171,8 @@ function takt() {
         weiterRundeZeitpunkt = null;
         kern.modus.weiterRunde();
         // Claude 10.12.: Drachen von Spielern ohne Verbindung übernimmt die KI auch in der neuen Runde wieder
-        for (const id of botUebernommen) { const d = dracheVon.get(id); if (d) kern.ki.uebernimm(d, konfig.schwierigkeit || "normal"); }
+        for (const id of botUebernommen) { const d = dracheVon.get(id); if (d) { kern.ki.uebernimm(d, konfig.schwierigkeit || "normal"); d.unverwundbar = false; if (d.phase === "nest") d.abhebenZeit = kern.zeit() + 1.5; } }
+        heimModus.clear();      // wer beim Rundenwechsel auf dem Heimflug war, sitzt jetzt im Nest
       }
       // Zustand 20×/s
       if (schrittNr % ZUSTAND_ALLE === 0) sendeZustand();
@@ -205,14 +207,7 @@ function wrapWinkel(a) {
 function heimZiel(d) {
   const h = kern.hoehlenSys.hoehlen[d.art];
   const ausgang = h ? h.ausgang : { x: 0, y: 60, z: -420 };
-  if (heimModus.get(d.id) === "heim" || !d.heimBot) {
-    return { x: ausgang.x, y: ausgang.y + 15, z: ausgang.z };
-  }
-  // Bot: abwechselnd über der Stadt und vor der eigenen Höhle
-  const punkte = d.heimBot.punkt === 0
-    ? [{ x: 0, y: 70, z: 0 }]
-    : [{ x: ausgang.x, y: ausgang.y + 20, z: ausgang.z }];
-  return punkte[0];
+  return { x: ausgang.x, y: ausgang.y + 15, z: ausgang.z };
 }
 /** Vorübergehende KI-Eingabe: Kurs zum Ziel, Gelände im Auge (Regler wie ki.js). */
 function heimEingabe(dt, zeit, d) {
@@ -229,10 +224,6 @@ function heimEingabe(dt, zeit, d) {
   // Mindesthöhe über Gelände (wie die KI: +13 m, hier mit Puffer)
   const gh = Math.max(kern.welt.hohen.hill(fz.pos.x, fz.pos.z), 0);
   if (fz.pos.y < gh + 18) nicken = Math.max(nicken, 0.6);
-  // Bot: Wechsel des Patrouillen-Punkts, wenn er dort ist
-  if (heimModus.get(d.id) === "bot" && d.heimBot) {
-    if (Math.hypot(dx, dz) < 60) d.heimBot.punkt = 1 - d.heimBot.punkt;
-  }
   return { nicken, kurve, rolle: 0, boost: false, spucken: false, schub: 0.8 };
 }
 /** Pro Schritt: Heimkehr-Drache nah am Nest → reinsetzen (sicher);
@@ -248,9 +239,6 @@ function heimSchritt(zeit) {
         kern.verwaltung.setzeNest(d, zeit, { abhebenIn: 1e9 });   // bleibt sitzen (kein Selbst-Abheben)
         d.unverwundbar = true;                     // im Nest sicher
       }
-    } else if (modus === "bot" && d.phase === "nest" && zeit >= (d.abhebenZeit === Infinity ? zeit + 1.5 : d.abhebenZeit)) {
-      d.unverwundbar = false;
-      kern.verwaltung.abheben(d, zeit);
     }
   }
 }
@@ -281,6 +269,7 @@ function sendeZustand() {
       sp: d.spuckt ? 1 : 0, ...(d.vorrat ? { v: d.vorrat } : {}) })),
     haeuser: delta, hv: voll ? 1 : 0,
     tornados: z.tornados,
+    ...(z.griff && (z.griff.g.length || z.griff.t.length || z.griff.p.length) ? { griff: z.griff } : { griff: { g: [] } }),
     // Claude 12.12.: Tornado-Ladung + Abklingzeit je Team (HUD der Mitspieler)
     tl: z.tornadoLadung ? { w: z.tornadoLadung.l.wasser, f: z.tornadoLadung.l.feuer,
       aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer,
@@ -297,15 +286,21 @@ function sendeZustand() {
   } });
 }
 
+// Schaf oder Bewohner in den Händen: Wer geht oder die Verbindung verliert, lässt los – sonst hinge es bei allen anderen für immer dort
+const haeltSpass = new Map();
+function spassLos(id) { const h = haeltSpass.get(id), d = dracheVon.get(id); if (!h || !d) return; haeltSpass.delete(id); sende({ t: "ereignis", e: { typ: "spass", d: d.id, wer: h.wer, i: h.i, an: false, v: [0, 0, 0] } }); }
+
 // ------------------------------------------------------------ Eingaben (vom Hauptthread, bereits geprüft)
+// Was während des Ladens ankommt, wird danach nachgeholt (ein „verlassen“ in dieser Zeit ging verloren – der Drache saß die ganze Runde reglos im Nest)
+let startFertig = false; const wartend = [];
 function verarbeite(n) {
-  if (!kern) return;
+  if (n.t !== "stop" && !startFertig) { if (n.t !== "lage") wartend.push(n); return; }
   if (n.t === "lage") {
     const d = dracheVon.get(n.id);
     if (!d) return;
     n.pos = plausiblePos(d, n.pos);
     kern.verwaltung.setzeFernLage(d, { pos: n.pos, yaw: n.yaw, pitch: n.pitch,
-      roll: n.roll, tempo: n.tempo, spucken: !!n.spucken });
+      roll: n.roll, tempo: n.tempo, spucken: !!n.spucken, au: n.au });
     // Für Katapult-Zielmodus: „spucken“ als Eingabeflanke + Zielkreis-
     // Eingabe (nicken/kurve) erkennen – der eigene Kern am Server bedient
     // damit Zielmodus und Schuss (Etappe 6b3)
@@ -329,6 +324,17 @@ function verarbeite(n) {
     if (!d) return;
     if (d.phase === "geparkt") kern.verwaltung.abhebenHier(d, kern.zeit());
     else kern.verwaltung.abheben(d, kern.zeit());
+  } else if (n.t === "greif") {
+    // Greifen (griff.js): zupacken, loslassen oder sich wehren – entscheidet der Kern
+    const d = dracheVon.get(n.id);
+    if (d && kern) kern.greifTaste(d.id);
+  } else if (n.t === "ringen") {
+    const d = dracheVon.get(n.id);
+    if (d && kern) kern.griffSys.ringe(d.id, n.s);
+  } else if (n.t === "spass") {
+    // Schaf oder Bewohner hochgenommen/losgelassen: nur Bild, wird an alle weitergereicht
+    const d = dracheVon.get(n.id);
+    if (d) { if (n.an) haeltSpass.set(n.id, { wer: n.wer, i: n.i }); else haeltSpass.delete(n.id); sende({ t: "ereignis", e: { typ: "spass", d: d.id, wer: n.wer, i: n.i, an: n.an, v: n.v } }); }
   } else if (n.t === "tornadoRuf") {
     // Tornado-Ruf eines Spielers: Der Kern prüft selbst (lebt, Runde läuft, Abstand zum letzten Ruf)
     const d = dracheVon.get(n.id);
@@ -336,10 +342,10 @@ function verarbeite(n) {
   } else if (n.t === "verlassen") {
     const d = dracheVon.get(n.id);
     if (!d) return;
+    spassLos(n.id); kern.griffSys.loese(d);
     if (n.bot) {
       // Claude 11.12.: Raumeinstellung „Bot bei Abbruch“ – die volle Spiel-KI übernimmt sofort (wie botUebernehmen)
       heimModus.delete(d.id);
-      d.heimBot = null;
       kern.verwaltung.setzeFernLage(d, null);
       kern.ki.uebernimm(d, konfig.schwierigkeit || "normal");
       botUebernommen.add(n.id);
@@ -357,6 +363,9 @@ function verarbeite(n) {
     // ggf. der Bot weiter (botUebernehmen).
     const d = dracheVon.get(n.id);
     if (!d) return;
+    kern.griffSys.loese(d);      // ein Packender ohne Verbindung ließe nie los
+    if (d.phase === "geparkt") { if (kern.katapultSys.info().benutzer === d.id) kern.katapultSys.verlasseZielmodus(); d.abhebenZeit = 0; }      // Katapult freigeben
+    spassLos(n.id);
     heimModus.set(d.id, "heim");
     d.steuerung = "ki";          // vorübergehend KI-gesteuert (Flugphysik)
     d.eingabeFn = heimEingabe;
@@ -364,10 +373,9 @@ function verarbeite(n) {
   } else if (n.t === "botUebernehmen") {
     // Etappe 6c: nach 15 s ohne Rückkehr spielt das Team nicht in Unterzahl
     const d = dracheVon.get(n.id);
-    if (!d || !d.lebt) return;
+    if (!d) return;      // auch ein gerade toter Drache wird übernommen (kam sonst nie: die Nachricht gibt es nur einmal)
     // Claude 10.12.: die volle Spiel-KI übernimmt (kämpft/löscht/zündet wie die anderen Bots) statt einer Patrouille
     heimModus.delete(d.id);
-    d.heimBot = null;
     kern.ki.uebernimm(d, konfig.schwierigkeit || "normal");
     botUebernommen.add(n.id);
     if (d.phase === "nest") {
@@ -379,7 +387,6 @@ function verarbeite(n) {
     const d = dracheVon.get(n.id);
     if (!d) return;
     heimModus.delete(d.id);
-    d.heimBot = null;
     kern.ki.gibAb(d);
     botUebernommen.delete(n.id);
     d.eingabeFn = null;
@@ -400,7 +407,8 @@ parentPort.on("message", (n) => {
       start().then(() => {
         // spielerId -> Drache nach dem Start mappen
         for (const d of kern.fernDrachen()) dracheVon.set(d.spielerId, d);
-      }).catch((err) => sende({ t: "fehler", text: "start: " + (err && err.stack || err) }));   // geht nur ins Server-Protokoll
+        startFertig = true; for (const w of wartend.splice(0)) verarbeite(w);
+      }).catch((err) => { sende({ t: "fehler", text: "start: " + (err && err.stack || err) }); sende({ t: "startFehler" }); });   // Text geht nur ins Server-Protokoll
       return;
     }
     verarbeite(n);

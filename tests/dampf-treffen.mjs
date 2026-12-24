@@ -24,8 +24,8 @@ const setze = (d, x, y, z, kurs = 0) => { d.phase = "flug"; d.lebt = true; d.sch
     if (beide) ts.erzeuge("feuer", 1, { x: m.x - 60, z: m.z + 18 });
     let dampfMax = 0, radiusMax = 0, treffSek = 0, g0f = null, g0w = null;
     for (let i = 0; i < 60 * 6; i++) {
-      // beide Probe-Drachen stehen 26 m seitlich der Begegnung auf 20 m Höhe – außerhalb der Tornados, aber im Dampf
-      const b = ts.begegnung(), px = b ? b.x : m.x - 60, pz = (b ? b.z : m.z + 9) + 26;
+      // beide Probe-Drachen stehen 40 m seitlich der Begegnung auf 20 m Höhe – außerhalb der Tornados (deren Saum reicht seit 24.12. weiter), aber im Dampf
+      const b = ts.begegnung(), px = b ? b.x : m.x - 60, pz = (b ? b.z : m.z + 9) + 40;
       setze(feuerD, px, 20, pz); setze(wasserD, px + 3, 20, pz); feuerD.gesundheit = Math.min(feuerD.gesundheit, 100);
       if (i === 30) { feuerD.gesundheit = 100; wasserD.gesundheit = 100; g0f = 100; g0w = 100;
         kern.strahlen.setzeVorrat(feuerD.id, { glut: 1 }); kern.strahlen.setzeVorrat(wasserD.id, { tank: 1 }); }

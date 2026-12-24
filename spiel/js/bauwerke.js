@@ -239,6 +239,8 @@ const LUFT_HAUS = { b: [0.94, 1.10], t: [0.94, 1.12], h: [0.92, 1.20] };
 const LUFT_RATHAUS = { b: [0.96, 1.14], t: [0.96, 1.18], h: [1.0, 1.45] };       // Dachreiter darf über die gerechnete Höhe ragen
 const LUFT_KIRCHE = { b: [0.96, 1.24], t: [0.94, 1.06], h: [0.94, 1.10] };
 
+let schattenMat = null, schattenEinfach = false; const schattenPaare = [];
+function schattenMaterial() { return schattenMat ??= new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }); }
 let fernAbstand = 230;   // ab dieser Entfernung (Meter) wird die einfache Fernfassung gezeichnet; gilt auch für neue Welten
 
 /** Ein Haus der Stadt mit einem Bauwerk bekleiden: bisheriges Netz heraus, Nah-/Fernfassung hinein. */
@@ -257,6 +259,10 @@ function bekleide(haus, name, p, viertel, hohen) {
   });
   lod.addLevel(netze[0], 0); lod.addLevel(netze[1], fernAbstand);
   lod.scale.set(p.sx, p.sy, p.sz);
+  if (!m.nah.boundingBox) m.nah.computeBoundingBox(); haus.bildHoehe = p.sy * (m.nah.boundingBox.max.y - 0.3);      // für die Schnittebene beim Wiederaufbau (stadt.js)
+  // Claude 23.12.: Auf „Mittel“ und „Niedrig“ wirft immer die Fernfassung den Schatten (200–700 statt bis zu 15 000 Dreiecke) – als unsichtbares drittes Netz neben der Nahfassung
+  const werfer = new THREE.Mesh(m.fern, schattenMaterial()); werfer.castShadow = true; werfer.visible = false; werfer.rotation.copy(netze[0].rotation); werfer.position.copy(netze[0].position); netze[0].userData.werfer = werfer; netze[0].add(werfer); werfer.matrixAutoUpdate = false; werfer.matrix.identity(); schattenPaare.push([netze[0], werfer, haus]); if (schattenEinfach) { netze[0].castShadow = false; werfer.visible = true; }
+  haus.schattenStellen = () => { const e = schattenEinfach && haus.zustand !== "aufbau"; netze[0].castShadow = !e; werfer.visible = e; };      // das Ersatznetz kennt die Schnittebene des Wiederaufbaus nicht
   // Am Hang stünde die talseitige Kante in der Luft: so weit absenken, dass die tiefste Ecke des Grundrisses aufsitzt
   // (höchstens 1,5 m; bergseitig verschwindet der Sockel dann etwas im Boden). Nur die Zeichnung – haus.position bleibt.
   if (hohen && haus.kasten) {
@@ -275,7 +281,7 @@ function bekleide(haus, name, p, viertel, hohen) {
   haus.teile = netze;                 // alle Netze, die Ruß, Nässe und die Schnittebene des Wiederaufbaus bekommen
   haus.sicht = lod;                   // wird als Ganzes aus-/eingeblendet (Ruine)
   haus.bauwerk = name;
-  haus.ruinenGeo = () => ruinenGeometrie(m.fern, netze[1], lod);
+  let rGeo = null; haus.ruinenGeo = () => rGeo ??= ruinenGeometrie(m.fern, netze[1], lod);
   return lod;
 }
 
@@ -307,11 +313,13 @@ function ruinenGeometrie(geo, netz, lod) {
  *  jeder Runde derselben Welt gleich); das Rathaus bekommt das größte Haus, auf das es passt (bei Gleichstand das
  *  marktnächste). Verbraucht keine Zufallszahlen des Spiels. */
 export function setzeBauwerke({ haeuser, markt, hohen }) {
+  schattenPaare.length = 0;      // neue Stadt: Häuser der vorigen Welt loslassen (hielt sonst je Mehrspieler-Runde ~65 MB fest, 24.12.)
   if (!modelle) return null;
   return ohneSpielZufall(() => {
     const lods = [];
     const info = { anzahl: 0, rathaus: null, verteilung: {}, groessteVerzerrung: 0,
       /** Entfernung, ab der die Fernfassung gezeichnet wird (Grafikstufe) */
+      setzeSchattenEinfach(an) { schattenEinfach = !!an; for (const [, , h] of schattenPaare) h.schattenStellen(); },
       setzeFernAbstand(meter) { fernAbstand = meter; for (const l of lods) l.levels[1].distance = meter; } };
     const zaehle = (haus, name, p) => { lods.push(haus.sicht); info.anzahl++; info.verteilung[name] = (info.verteilung[name] || 0) + 1; info.groessteVerzerrung = Math.max(info.groessteVerzerrung, p.v); haus.bauwerkPassung = p; };
     const masse = (h) => [h.kasten.hb * 2, h.kasten.ht * 2, h.hoehe];

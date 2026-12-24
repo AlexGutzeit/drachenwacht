@@ -139,6 +139,8 @@ function glaette(punkte, hill, frei, vor = 0) {
 }
 
 const IM_BROWSER = typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node);
+/** Lavanetze nur zeichnen, wenn sie im Bild sind; die Hüllkugel bekommt Zugabe, weil der Schattierer das Netz anhebt (vorher liefen 166 000 Dreiecke immer durch). */
+const sichtbarWenn = (m) => { m.geometry.computeBoundingSphere(); m.geometry.boundingSphere.radius += 9; };
 const VULKANBILD = IM_BROWSER ? await import("./vulkanbild.js") : null;       // sichtbarer Ausbruch (Claude 23.12.)
 
 export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbstand, lavafeldWinkel, lavafeldGruppe, gelaende, pflanzen, bergwald, spiegel, ufer }) {
@@ -786,7 +788,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
       const taucht = (lp) => { const L = laengeDes(lp), ab = teich.R0 * 0.75; return (t) => 1 - 0.85 * THREE.MathUtils.smoothstep(t * L, L - ab, L - 1); };
       const lava = new THREE.Mesh(koerper(punkte, breite, 0.1, 18, () => 1, teich ? taucht(punkte) : flachAus, teich ? undefined : aufFeld(punkte)), mat);
       mat.uniforms.uAusbruch = ausbruch.staerke;
-      lava.frustumCulled = false;                                              // der Schattierer hebt das Netz an
+      sichtbarWenn(lava);
       gruppe.add(lava);
       (fe.zeitMaterialien ??= []).push(mat);
       // Lichthof: Die Glut strahlt auf Ufer und Umgebung ab – ein breites, weiches, aufaddiertes Band über dem Strom
@@ -941,7 +943,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         });
         fladenMat.uniforms.uAusbruch = ausbruch.staerke;
         const netz = new THREE.Mesh(tg, fladenMat);
-        netz.frustumCulled = false; netz.name = name;
+        sichtbarWenn(netz); netz.name = name;
         gruppe.add(netz);
         (fe.zeitMaterialien ??= []).push(fladenMat);
         // Lichthof darüber (dasselbe aufaddierte Glühen wie über dem Strom, hier flächig)
@@ -969,7 +971,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         const abBreite = (t) => (6.5 + 3.3 * THREE.MathUtils.smoothstep(t, 0.0, 0.28) + 1.1 * Math.sin(t * 23 + 1.7) + 0.7 * Math.sin(t * 61)) * (1 + 0.25 * THREE.MathUtils.smoothstep(t, 0.9, 1.0))
           * (0.6 + 0.4 * THREE.MathUtils.smoothstep(abInnen(t), 0.88, 1.12));
         const abNetz = new THREE.Mesh(koerper(ablauf, abBreite, 0.1, 14, () => 1, abDick, aufFeld(ablauf)), mat);
-        abNetz.frustumCulled = false; abNetz.name = "lava-abfluss";
+        sichtbarWenn(abNetz); abNetz.name = "lava-abfluss";
         gruppe.add(abNetz);
         const abHof = new THREE.Mesh(band(ablauf, () => 26, 1.4), hofMat);
         abHof.renderOrder = 8;
@@ -1020,22 +1022,20 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         if (!lp) return;
         const netz = new THREE.Mesh(koerper(lp, (t) => breite * (0.62 + 0.38 * Math.sin(Math.PI * Math.min(1, t * 1.5)) + (bisKalt ? 0.75 * THREE.MathUtils.smoothstep(t, 0.72, 1.0) : 0) + 0.18 * Math.sin(t * 19 + breite)),
           0.08, 12, (t) => heissAnfang * (bisKalt ? 1 - Math.pow(t, 1.25) : 1)), mat);
-        netz.frustumCulled = false;
+        sichtbarWenn(netz);
         gruppe.add(netz);
       };
       if (vk) {
         const mitte = new THREE.Vector2(vk.x, vk.z), basis = Math.atan2(-vk.z, -vk.x);
         const amKegel = (winkel, rho) => new THREE.Vector2(vk.x + Math.cos(basis + winkel) * rho, vk.z + Math.sin(basis + winkel) * rho);
-        // Arme des Hauptstroms: zweigen ab und münden weiter unten wieder ein
+        // Arme neben dem Hauptstrom
         const kegelPunkte = punkte.filter(q => { const r = q.distanceTo(mitte); return r > vk.krater + 40 && r < vk.fuss - 70; });
         for (const [a0, a1, weit, br] of [[0.05, 0.62, 46, 8], [0.30, 0.95, -38, 9.5], [0.55, 0.9, 24, 6.5]]) {
-          const i0 = Math.floor(a0 * (kegelPunkte.length - 1)), i1 = Math.floor(a1 * (kegelPunkte.length - 1)), arm = [];
-          for (let i = i0; i <= i1; i += 4) {
-            const t = (i - i0) / Math.max(1, i1 - i0), a = kegelPunkte[Math.max(0, i - 3)], b = kegelPunkte[Math.min(kegelPunkte.length - 1, i + 3)], l = Math.max(1, a.distanceTo(b));
-            const ab = weit * Math.sin(Math.PI * t) ** 0.8 * (1 + 0.35 * Math.sin(t * 11 + weit));
-            arm.push(new THREE.Vector2(kegelPunkte[i].x - (b.y - a.y) / l * ab, kegelPunkte[i].y + (b.x - a.x) / l * ab));
-          }
-          if (arm.length > 3) { const k = new THREE.SplineCurve(arm); zunge(k.getSpacedPoints(Math.round(k.getLength() / 2)), br, 1, false); }
+          // Claude 24.12.: ab dem Abzweig der Falllinie nach. Seitlich neben dem Hauptstrom hergeschoben liefen sie bis 44 m unter den Rippen des Kegels durch
+          const i0 = Math.floor(a0 * (kegelPunkte.length - 1)), i1 = Math.floor(a1 * (kegelPunkte.length - 1)); if (i1 - i0 < 8) continue;
+          const a = kegelPunkte[Math.max(0, i0 - 3)], b = kegelPunkte[Math.min(kegelPunkte.length - 1, i0 + 3)], l = Math.max(1, a.distanceTo(b)), ab = weit * 0.45;
+          let laenge = 0; for (let i = i0 + 1; i <= i1; i++) laenge += kegelPunkte[i].distanceTo(kegelPunkte[i - 1]);
+          zunge(fallLinie(new THREE.Vector2(kegelPunkte[i0].x - (b.y - a.y) / l * ab, kegelPunkte[i0].y + (b.x - a.x) / l * ab), laenge, 0.4, 40 + br), br, 1, true);
         }
         // Seitenzungen aus Spalten in der Flanke (rund um die Talseite des Kegels), jede anders lang und breit
         [[-2.25, 30, 150, 9], [-1.5, 75, 300, 12], [-0.95, 18, 210, 8], [-0.5, 130, 240, 10], [0.42, 95, 330, 12], [0.9, 24, 170, 8], [1.45, 60, 280, 11], [2.2, 110, 190, 9]]
@@ -1050,7 +1050,9 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
           if (Math.abs(hh(a.x, a.y) - hh(b.x, b.y)) / l > 0.12) continue;
           const seite = nr % 2 ? 1 : -1, quer = new THREE.Vector2(-(b.y - a.y) / l * seite, (b.x - a.x) / l * seite), entlang = new THREE.Vector2((b.x - a.x) / l, (b.y - a.y) / l);
           const lp = []; const lang = 18 + zh(nr, 3) * 26;
-          for (let s = 0; s <= lang; s += 3) lp.push(voll[i].clone().addScaledVector(quer, 4 + s * (0.75 + 0.2 * Math.sin(s * 0.3))).addScaledVector(entlang, s * (0.5 + 0.5 * zh(nr, 5))));
+          let tief = Infinity;      // endet, wo das Gelände wieder ansteigt (grub sich sonst in die Böschung)
+          for (let s = 0; s <= lang; s += 3) { const p = voll[i].clone().addScaledVector(quer, 4 + s * (0.75 + 0.2 * Math.sin(s * 0.3))).addScaledVector(entlang, s * (0.5 + 0.5 * zh(nr, 5))), y = hh(p.x, p.y); if (y > tief + 1.0) break; tief = Math.min(tief, y); lp.push(p); }
+          if (lp.length < 3) { nr++; continue; }
           const k = new THREE.SplineCurve(lp);
           zunge(k.getSpacedPoints(Math.round(k.getLength() / 2)), 7 + zh(nr, 7) * 5, 0.8);
           nr++;
@@ -1063,7 +1065,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         const zp = zu.getSpacedPoints(Math.round(zu.getLength() / 2));
         tiefeEin(zp, { tiefe: 0.7, kern: 3.5, breit: 8, farbe: 0x231b17 });
         gruppe.add(new THREE.Mesh(koerper(zp, () => 5.5, 0.08, 10), mat));
-        gruppe.children[gruppe.children.length - 1].frustumCulled = false;
+        sichtbarWenn(gruppe.children[gruppe.children.length - 1]);
       }
 
       // ---- Vulkan: Lavasee im Krater, Rauchfahne und ab und zu ein Ausbruch (Alex 20.12.) – nur Zeichnung

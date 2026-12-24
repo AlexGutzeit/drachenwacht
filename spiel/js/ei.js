@@ -21,7 +21,9 @@ const EI_ABSTAND_KIRCHE = 14;    // m: so weit liegt das Ei von der Marktmitte w
 // Runden zuerst ans Ei, Wasser gewann nur 36 %; 7 m → 44 %, 10 m → 56 %, 20 m → 62 %. An den Abschüssen lag es nicht.
 // Claude 22.12.2026: 8 → 0, das Ei liegt genau in der Mitte. Der Versatz glich früher Schieflagen aus, die von der KI (heilte im
 // Rückzug nicht) und ungleichen Basiswerten kamen; seit beides behoben ist: 50 : 49 (100 Spiele KI gegen KI, 0 m).
-const EI_ZUM_WASSERNEST = 0;
+// Claude 24.12.2026: 0 → 2 m. Nach geraden Strahlen und gleichen Wirkteilchen sind die Abschüsse gleich (13,4 : 13,3), beim Rennen zum Ei blieb Feuer vorn:
+// 0 m → 43 % der Eier für Wasser (106 Spiele); 2 m → 48,5 % der Eier, 47 % der Spiele (196 Spiele, ±7).
+const EI_ZUM_WASSERNEST = 2;
 const FALL_BESCHLEUNIGUNG = 22; // m/s² (etwas schneller als 9,8 – fällt zügig)
 
 export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
@@ -129,6 +131,7 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
     return true;
   }
 
+  let gesperrt = () => false;      // im Griff nimmt niemand das Ei auf (griff.js)
   function aktualisiere(dt) {
     if (zustand === "abgeliefert") return;
 
@@ -179,7 +182,7 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
     if (zustand !== "markt" && zustand !== "liegt") return;
     let bester = null, besteDist = AUFHEMEN_DIST;
     for (const d of drachen()) {
-      if (!d.lebt || d.phase !== "flug" || d.unverwundbar) continue;
+      if (!d.lebt || d.phase !== "flug" || d.unverwundbar || gesperrt(d)) continue;
       const dx = d.gruppe.position.x - pos.x;
       const dz = d.gruppe.position.z - pos.z;
       const dy = d.gruppe.position.y - (pos.y + 0.9);   // Eimittelpunkt
@@ -189,12 +192,14 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
     if (bester) aufnehmen(bester);
   }
 
-  /** Modell je Zustand positionieren (jede Sekunde aus main.js). */
-  function zeichne() {
+  /** Modell je Zustand positionieren (jedes Bild aus main.js). */
+  function zeichne(dt = 1 / 60) {
     if (!modell) return;
     const g = modell.gruppe;
-    g.position.set(pos.x, pos.y, pos.z);
-    modell.aktualisiere(1 / 60);
+    // Claude 24.12.: getragen hängt es am GEZEICHNETEN Träger – im Mehrspieler kam die Lage nur 20×/s vom Server, das Ei sprang in seinen Krallen
+    const t = zustand === "getragen" && traeger !== null ? verwaltung.finde(traeger) : null;
+    if (t) g.position.set(t.gruppe.position.x, t.gruppe.position.y - TRAGE_HOEHE, t.gruppe.position.z); else g.position.set(pos.x, pos.y, pos.z);
+    modell.aktualisiere(dt);
   }
 
   /** Prüfschnittstelle: aktueller Zustand. */
@@ -230,7 +235,7 @@ export function erzeugeEi({ stadt, hohen, hoehlen, verwaltung, callbacks }) {
   }
 
   return {
-    aktualisiere, aufstellen, setzeSichtbar, info, setze, zeichne,
+    setzeGesperrt: (fn) => { gesperrt = fn; }, aktualisiere, aufstellen, setzeSichtbar, info, setze, zeichne,
     setzeModell: (m) => { modell = m; if (m) m.gruppe.visible = sichtbar; },
     konstanten: { AUFHEMEN_DIST, ABLIEFERN_DIST, ZURUECK_SEK, TRAGE_HOEHE, EI_ABSTAND_KIRCHE, EI_ZUM_WASSERNEST },
     nestPos: (team) => { const n = nestPos(team); return n ? [n.x, n.y, n.z] : null; },

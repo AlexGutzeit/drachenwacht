@@ -85,7 +85,7 @@ const VERTEX = `
   varying vec4 vColor;
   varying float vWinkel;
   void main() {
-    vColor = aColor;
+    vColor = aColor; vWinkel = aWinkel;      // (fehlte bis 24.12.: alle Flammen standen gleich)
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float dist = max(0.1, -mv.z);
     gl_PointSize = clamp(aGroesse * uScale / dist, 2.0, 320.0);
@@ -254,12 +254,16 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
 
   // -------------------------------------------------- Puffer für die GPU
   function schreibePuffer() {
+    // Claude 23.12.: Teilchen ohne Deckkraft (Flammen, Tropfen und Rauch, die strahlbild.js/braende.js zeichnen) gar nicht erst hochladen – sie waren unsichtbar,
+    // wurden aber samt Texturzugriff gerastert (71 % der Feuer-, 86 % der Dampfteilchen). Die Rechnung bleibt unberührt.
+    let n = 0;
     for (let i = 0; i < aktiv; i++) {
+      if (A.farbe[i] === 0) continue;
       const t = A.alter[i] / A.maxLeben[i];
-      const j = i * 3, k = i * 4;
+      const j = n * 3, k = n * 4;
       posArr[j] = A.x[i]; posArr[j + 1] = A.y[i]; posArr[j + 2] = A.z[i];
-      gArr[i] = A.groesse[i] * (1 + A.grow[i] * t);
-      altArr[i] = t;
+      gArr[n] = A.groesse[i] * (1 + A.grow[i] * t);
+      altArr[n] = t;
       // Farbe zwischen Start- und Zielfarbe + Ausblenden ab fadeStart
       const f = Math.min(1, Math.max(0, (t - A.fade[i]) / Math.max(0.001, 1 - A.fade[i])));
       const w = Math.min(1, t * 1.6);   // Farbverlauf etwas schneller als Alter
@@ -267,12 +271,12 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
       cArr[k + 1] = A.g0[i] + (A.g1[i] - A.g0[i]) * w;
       cArr[k + 2] = A.b0[i] + (A.b1[i] - A.b0[i]) * w;
       cArr[k + 3] = (1 - f * f) * A.farbe[i];
-      wArr[i] = A.rot[i];
+      wArr[n] = A.rot[i];
+      n++;
     }
-    geo.setDrawRange(0, aktiv);
-    if (aktiv > 0) {
-      attPos.needsUpdate = true; attGr.needsUpdate = true; attAl.needsUpdate = true;
-      attC.needsUpdate = true; attW.needsUpdate = true;
+    geo.setDrawRange(0, n); punkte.visible = n > 0;
+    if (n > 0) {
+      for (const [a, g] of [[attPos, 3], [attGr, 1], [attAl, 1], [attC, 4], [attW, 1]]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * g); a.needsUpdate = true; }
     }
   }
 
@@ -288,6 +292,8 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
   const ohneKollidiert = (i) => !!A.ohne[i];
   // Wirkmenge des Partikels (für schaden/ Löschen/Entfachen)
   const menge = (i) => A.menge[i];
+  /** Teil der Wirkung verbraucht (Strahl gegen Strahl, strahlen.js); bleibt über 0 – sonst zählte das Teilchen als Zier. */
+  const setzeMenge = (i, v) => { if (A.menge[i] > 0) A.menge[i] = Math.max(1e-9, v); };
 
   // Partikel i sofort entfernen (Swap-Remove); aufwärts laufende Schleifen
   // müssen rückwärts laufen oder die Indizes neu prüfen.
@@ -298,7 +304,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
 
   return {
     punkte, mat, spawn, aktualisiere, schreibePuffer, setzeQualitaet, raeume,
-    posX, posY, posZ, velX, velY, velZ, loesche, ohneKollidiert, menge,
+    posX, posY, posZ, velX, velY, velZ, loesche, ohneKollidiert, menge, setzeMenge,
     alterAnteil: (i) => A.alter[i] / A.maxLeben[i],   // 0 = frisch … 1 = am Lebensende
     anzahl: () => aktiv,
     max: () => max,

@@ -3,11 +3,15 @@
 //         looping: bool }
 // Pause (P/Esc) und Zeigersperre werden über Callbacks gemeldet.
 
+// Claude 24.12.: Ein Notebook mit Touchbildschirm ist kein Handy – es bekam keine Maussteuerung und Handy-Knöpfe statt Tastenhinweisen. Handy = Finger als Haupteingabe
+// oder gar keine Maus. Wer am Notebook wirklich tippt, schaltet die Knöpfe damit ein (siehe unten).
 export function istTouchGeraet() {
-  return ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+  if (!(("ontouchstart" in window) || navigator.maxTouchPoints > 0)) return false;
+  const m = (q) => !!window.matchMedia && window.matchMedia(q).matches;
+  return m("(pointer: coarse)") || !m("(any-pointer: fine)");
 }
 
-export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTornadoRuf } = {}) {
+export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTornadoRuf, aufGreifen } = {}) {
   const eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false, looping: false };
   const tasten = new Set();
   const touch = { knueppelNicken: 0, knueppelKurve: 0, boost: false, spucken: false, rolle: 0, looping: false };
@@ -23,7 +27,8 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   // über rolleGeloest, dass sie den Wunsch übernommen hat -> dann verwerfen.
   let rollePuffer = 0;          // -1 | 0 | 1
   let rollePufferBis = 0;       // performance.now() in ms
-  function fordereRolle(r) { rollePuffer = r; rollePufferBis = performance.now() + 500; }
+  let rollNr = 0, rollSeite = 0;      // jeder echte Tastendruck zählt einmal (Ringen im Griff) – nicht das Loslassen, sonst zählte „eine Taste halten, die andere hämmern“ doppelt
+  function fordereRolle(r) { rollNr++; rollSeite = r; rollePuffer = r; rollePufferBis = performance.now() + 500; }
   function verbraucheRollePuffer() { rollePuffer = 0; rollePufferBis = 0; }
 
   // Looping-Wunsch analog zur Rolle (die Flanke erkennt flug.js)
@@ -37,7 +42,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   // ---------------------------------------------------------------- Tastatur
   const relevant = new Set(["KeyW", "KeyS", "KeyA", "KeyD",
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-    "KeyQ", "KeyE", "KeyR", "KeyT", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
+    "KeyQ", "KeyE", "KeyR", "KeyT", "KeyG", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
 
   // Claude 22.12.: In Textfeldern (Name, Raumname, Chat) gehören die Tasten der Seite – die Leertaste war dort wirkungslos. Ebenso
   // Leertaste/Pfeile auf Knöpfen und Reglern der Menüs (Klasse „bildschirm“); Knöpfe über dem Spiel zählen nicht dazu.
@@ -49,12 +54,15 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   };
   window.addEventListener("keydown", (e) => {
     if (gehoertDerSeite(e)) return;
+    // Strg ist der Schubhebel zurück: Browser-Kürzel (Strg+S, Strg+D, Strg+R …) sollen im Flug nicht dazwischenfunken
+    if (e.ctrlKey && schubAn && relevant.has(e.code) && !document.querySelector(".bildschirm:not([hidden])")) e.preventDefault();
     if (relevant.has(e.code)) {
       if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
       if ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat) fordereRolle(e.code === "KeyQ" ? -1 : 1);
       if (e.code === "KeyR" && !e.repeat) fordereLooping();
       if (e.code === "KeyT" && !e.repeat && aufTornadoRuf) aufTornadoRuf();   // Tornado-Ruf (Claude 13.12.)
-      if (e.code === "KeyP") { onPause && onPause(); return; }
+      if (e.code === "KeyG" && !e.repeat && aufGreifen) aufGreifen();         // Greifen (Claude 23.12.2026)
+      if (e.code === "KeyP") { if (e.repeat) return; onPause && onPause(); return; }
       if (e.code === "Escape") {
         if (mausAktiv) { beendeZeigersperre(); return; }
         onPause && onPause(); return;
@@ -63,8 +71,10 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
     }
   });
   window.addEventListener("keyup", (e) => tasten.delete(e.code));
-  window.addEventListener("keydown", (e) => { if (schubAn && (e.code === "ControlLeft" || e.code === "ControlRight")) tasten.add(e.code); });
-  window.addEventListener("wheel", (e) => { if (schubAn) setzeSchub(schub - Math.sign(e.deltaY) * 0.05); }, { passive: true });
+  window.addEventListener("keydown", (e) => { if (schubAn && (e.code === "ControlLeft" || e.code === "ControlRight" || e.code === "KeyC") && !gehoertDerSeite(e)) tasten.add(e.code); });
+  // Strg+W schließt den Tab und lässt sich nicht abfangen – solange Strg gedrückt ist, fragt der Browser wenigstens nach
+  window.addEventListener("beforeunload", (e) => { if (schubAn && (tasten.has("ControlLeft") || tasten.has("ControlRight")) && !document.querySelector(".bildschirm:not([hidden])")) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("wheel", (e) => { if (schubAn && !document.querySelector(".bildschirm:not([hidden])")) setzeSchub(schub - Math.sign(e.deltaY) * 0.05); }, { passive: true });
   window.addEventListener("blur", () => tasten.clear());
 
   // ---------------------------------------------------------------- Maus (optional)
@@ -110,7 +120,9 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   const knueppelBasis = document.getElementById("knueppel-basis");
   const knueppelGriff = document.getElementById("knueppel-griff");
 
-  if (istTouchGeraet()) { touchUi.style.display = "block"; document.body.classList.add("touch"); }
+  const zeigeTouch = () => { touchUi.style.display = "block"; document.body.classList.add("touch"); };
+  if (istTouchGeraet()) zeigeTouch();
+  else window.addEventListener("pointerdown", function erster(e) { if (e.pointerType !== "touch") return; window.removeEventListener("pointerdown", erster, true); zeigeTouch(); }, true);
 
   // Steuerknüppel (Linke Hand) – Mehrfingerfähig über Pointer-IDs
   let knueppelZeiger = null;
@@ -196,7 +208,8 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   // Übliche Belegung: linker Stick = Nase/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück
   // (ohne Schubhebel-Steuerung: RT = Boost), B = Abheben am Katapult, Start = Pause.
   const pad = { nicken: 0, kurve: 0, spucken: false, boost: false, schubRate: 0, rolle: 0, looping: false };
-  const padVorher = {};
+  const padVorher = {}; let padRolle = 0, padZeit = -1e9, tastenZeit = 0;      // zuletzt gedrückte Rollrichtung; womit wird gerade gespielt?
+  window.addEventListener("keydown", () => { tastenZeit = performance.now(); });
   function liesPad() {
     pad.nicken = 0; pad.kurve = 0; pad.spucken = false; pad.boost = false; pad.schubRate = 0; pad.rolle = 0; pad.looping = false;
     let liste = null;
@@ -213,13 +226,15 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
       if (b(0)) pad.spucken = true;
       if (w(7) > 0.5 && !schubAn) pad.boost = true;
       pad.schubRate += w(7) - w(6);
-      if (flanke(4)) fordereRolle(-1);
-      if (flanke(5)) fordereRolle(1);
-      if (b(4)) pad.rolle = -1; else if (b(5)) pad.rolle = 1;
+      if (flanke(4)) { padRolle = -1; fordereRolle(-1); }
+      if (flanke(5)) { padRolle = 1; fordereRolle(1); }
+      if (b(4) && b(5)) pad.rolle = padRolle; else if (b(4)) pad.rolle = -1; else if (b(5)) pad.rolle = 1;      // beide: der zuletzt gedrückte zählt (Ringen im Griff)
+      if (g.buttons.some(x => x.pressed) || Math.abs(g.axes[0] || 0) > 0.3 || Math.abs(g.axes[1] || 0) > 0.3) padZeit = performance.now();
       if (flanke(3)) fordereLooping();
       if (b(3)) pad.looping = true;
       if (flanke(1) && aufAbheben) aufAbheben();
       if (flanke(2) && aufTornadoRuf) aufTornadoRuf();   // X: Tornado-Ruf
+      if (flanke(11) && aufGreifen) aufGreifen();        // rechter Stick gedrückt: Greifen
       if (flanke(9) && onPause) onPause();
     }
   }
@@ -254,15 +269,15 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
     else { eingabe.kurve = 0; eingabe.nicken = 0; }
     if (schubAn) {
       if (tasten.has("ShiftLeft") || tasten.has("ShiftRight")) setzeSchub(schub + dtS * 0.7);
-      if (tasten.has("ControlLeft") || tasten.has("ControlRight")) setzeSchub(schub - dtS * 0.7);
+      if (tasten.has("ControlLeft") || tasten.has("ControlRight") || tasten.has("KeyC")) setzeSchub(schub - dtS * 0.7);
       if (pad.schubRate) setzeSchub(schub + dtS * 0.7 * Math.max(-1, Math.min(1, pad.schubRate)));
     }
     return {
-      // Nicken: +"hoch". Tastatur W = hoch (+1). Mausbewegung relativ: Maus oben = runter.
+      // Nicken: +"hoch". Tastatur W = hoch (+1). Mausbewegung relativ: Maus nach vorn = hoch.
       // "Flugzeug" kehrt Tastatur, Knüppel und Maus um (Knüppel ziehen = steigen).
       nicken: THREE_Klammer(flugzeug ? -nickRoh : nickRoh),
       kurve: THREE_Klammer(kurve + touch.knueppelKurve + (mausAktiv ? eingabe.kurve : 0) + pad.kurve),
-      rolle,
+      rolle, rollNr, rollSeite, nickenRoh: THREE_Klammer(nickRoh),      // nickenRoh: Zielkreis am Katapult, ohne „wie Flugzeug“
       boost: schubAn ? false : (tasten.has("ShiftLeft") || tasten.has("ShiftRight") || touch.boost || pad.boost),
       ...(schubAn ? { schub } : {}),
       spucken: tasten.has("Space") || touch.spucken || maustasteSpucken || pad.spucken,
@@ -275,7 +290,8 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   function holeFlugzeug() { return flugzeug; }
 
   return {
-    aktuelleEingabe, setzeUeberschreibung, istTouch: istTouchGeraet(),
+    amPad: () => padZeit > tastenZeit,          // für die Tastenhinweise
+    aktuelleEingabe, beendeZeigersperre, setzeUeberschreibung, istTouch: istTouchGeraet(),
     verbraucheRollePuffer, verbraucheLoopingPuffer, setzeFlugzeug, holeFlugzeug,
     setzeSchubhebel, setzeSchub, holeSchub: () => schub, schubhebelAn: () => schubAn,
   };

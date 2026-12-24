@@ -4,7 +4,7 @@
 // Gleicher Stil wie das Einstellungsmenü (Liste statt Raster), auf dem Handy
 // quer UND hoch bedienbar. Der Netzwerk-Teil liegt in netz.js; diese Datei ist
 // nur Oberfläche + Raum-Logik.
-import { serverUrl, vergissWieder, istLokal } from "./netz.js";
+import { serverUrl, vergissWieder, laeseWieder, istLokal } from "./netz.js";
 import { VERSION } from "./version.js";
 //
 // Rückwärts an main.js: beiLos(n), beiEreignis(e), beiZustand(daten),
@@ -19,12 +19,15 @@ const MODUS_KURZ = { stadt: "Stadt", tdm: "TDM", ei: "Goldenes Ei" };
 const DAUERN = [5, 10, 15, 20, 30];
 const TDM_ZIELE = [10, 20, 30];
 const EI_ZIELE = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-const SCHWIERIGKEITEN = ["leicht", "normal", "schwer"];
+const SCHWIERIGKEITEN = [{ wert: "leicht", text: "Leicht" }, { wert: "normal", text: "Normal" }, { wert: "schwer", text: "Schwer" }];
 const BOTS = [
   { wert: "keine", text: "keine" },
   { wert: "gleich", text: "gleich viele" },
   { wert: "gleichPlus", text: "gleich viele +" },
 ];
+/** Text auf n Zeichen kürzen, ohne ein Emoji zu zerschneiden (slice zählt halbe Zeichen – der Name endete dann mit „�“, 24.12.) */
+const kuerze = (text, n) => [...String(text || "").trim()].slice(0, n).join("");
+const merke = (name, wert) => { try { localStorage.setItem(name, wert); } catch { /* Speicher gesperrt (privater Modus) */ } };
 
 function knopf(text, aktiv, klicke, zusatzKlasse) {
   const b = document.createElement("button");
@@ -37,7 +40,7 @@ function knopf(text, aktiv, klicke, zusatzKlasse) {
   return b;
 }
 
-export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand, beiVerbindungVerloren }) {
+export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand, beiVerbindungVerloren, beiStartseite, beiRundeWeg, wertungHtml }) {
   const elMs = document.getElementById("mehrspieler-bildschirm");
   const elRaum = document.getElementById("raum-bildschirm");
   const elFehler = document.getElementById("ms-fehler");
@@ -67,18 +70,29 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   let rueckkehrTimer = null, rueckkehrBis = 0;
   let raumListe = [];       // letzte "raeume"-Nachricht
   let warteAuf = null;      // {name, raum} – laufende Anfrage
-  let verbunden = false;
+  let verbunden = false, nachrichtDa = false;      // nachrichtDa: Es kam etwas vom Server – auch nach Wiederverbinden oder Neuladen (sonst blieb ein zweiter Abbruch unbemerkt, 23.12.)
   let seitStartSichtbar = false;
   let endeSichtbar = false;   // Etappe 6c: Endbildschirm (Wertung) – Raum-Bilder nicht darüberlegen
   let chatNachrichten = [];   // letzte Chat-Nachrichten dieses Raums
 
   // Name merken (Browser)
-  elName.value = localStorage.getItem("dwName") || "";
-  elName.addEventListener("input", () => localStorage.setItem("dwName", elName.value.trim().slice(0, 16)));
+  try { elName.value = localStorage.getItem("dwName") || ""; } catch { /* gesperrt: ohne gemerkten Namen */ }
+  elName.addEventListener("input", () => { merke("dwName", kuerze(elName.value, 16)); if (elName.value.trim() && nameFehlt) { nameFehlt = false; zeigeFehler(""); } });
+  elName.addEventListener("keydown", (e) => { if (e.key === "Enter") elName.blur(); });      // schließt am Handy die Tastatur
+  let nameFehlt = false;
 
   function zeigeFehler(text) {
     elFehler.textContent = text || "";
     elFehler.hidden = !text;
+  }
+
+  // Claude 24.12.: Im Raum und auf dem Endbild war keine Fehlermeldung des Servers zu sehen (die Zeile liegt im Mehrspieler-Bildschirm) –
+  // „Los!“ mit leerem Gegnerteam tat scheinbar nichts. Jetzt kurz als Band oben, egal wie weit gescrollt ist.
+  const elMeldung = document.getElementById("ms-meldung");
+  let meldungZeit = null;
+  function zeigeMeldung(text) {
+    clearTimeout(meldungZeit); elMeldung.textContent = text || ""; elMeldung.hidden = !text;
+    if (text) meldungZeit = setTimeout(() => { elMeldung.hidden = true; }, 3000 + 45 * text.length);
   }
 
   /** Seite und Server haben verschiedene Stände: Hinweis + Knopf „Neu laden“ in der Fehlerzeile. */
@@ -90,6 +104,9 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     b.addEventListener("click", () => location.reload());
     elFehler.appendChild(b);
   }
+
+  /** Der Spieler geht selbst zurück auf die Startseite. (Nicht in zeige(null): das ruft auch der Rundenstart auf – 24.12.) */
+  function zurStartseite() { zeige(null); if (beiStartseite) beiStartseite(); }
 
   function zeige(welcher) {
     // Claude 10.12.: Raum/Raumliste schließen den Endbildschirm (er schien sonst dahinter durch, auch nach „Entfernen“)
@@ -105,6 +122,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     document.getElementById("start-bildschirm").hidden = welcher !== null;
     // Etappe 6b3: Schubhebel/Touch-Knöpfe hinter dem Menü verdecken – ausblenden
     document.body.classList.toggle("ms-menue", welcher === "mehrspieler" || welcher === "raum");
+    if (welcher !== "raum") zeigeMeldung("");
     if (welcher === "mehrspieler") {
       zeigeFehler("");
       // Etappe 6b4: frische Raumliste anfordern (ggf. erst verbinden)
@@ -112,53 +130,67 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     }
   }
 
+  // Claude 24.12.: nur EIN Verbindungsaufbau zugleich. Wer gleich nach dem Öffnen auf „Neuen Raum eröffnen“ tippte, baute einen zweiten auf;
+  // der erste brach still ab und meldete nach 10 s „Kein Spielserver erreichbar“, obwohl alles lief.
+  let aufbau = null;
+  function sorgeFuerVerbindung() {
+    if (verbunden && netz.istVerbunden()) return Promise.resolve();
+    if (!aufbau) aufbau = netz.verbinde(serverUrl()).then(() => { verbunden = true; }).finally(() => { aufbau = null; });
+    return aufbau;
+  }
+
   /** Etappe 6b4: verbinden (falls nötig) und die Raumliste anfordern. */
   async function ladeRaeumeListe() {
-    try {
-      if (!verbunden) {
-        await netz.verbinde(serverUrl());
-        verbunden = true;
-      }
-    } catch {
-      zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen.");
+    try { await sorgeFuerVerbindung(); } catch {
+      if (!elMs.hidden) zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen.");
       return;
     }
+    const w = laeseWieder(); if (w && !raumDaten) netz.sende({ t: "wieder", schluessel: w.schluessel });      // die eigene Runde läuft noch: gleich zurück
     netz.sende({ t: "liste" });
   }
 
   function name() {
-    const n = elName.value.trim().slice(0, 16);
-    if (!n) { zeigeFehler("Bitte einen Namen eingeben (1–16 Zeichen)."); return null; }
+    const n = kuerze(elName.value, 16);
+    if (!n) { zeigeFehler("Bitte zuerst deinen Namen eingeben (1–16 Zeichen)."); nameFehlt = true; elName.focus(); return null; }
     return n;
   }
 
   async function verbindeUndSende(nachricht) {
+    const warOffen = !elMs.hidden;
     zeigeFehler("");
     try {
-      if (!verbunden) {
+      if (!verbunden || !netz.istVerbunden()) {
         zeigeFehler("Verbinde zum Spielserver …");
-        await netz.verbinde(serverUrl());
-        verbunden = true;
+        await sorgeFuerVerbindung();
+        zeigeFehler("");
       }
     } catch {
       zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen.");
       return false;
     }
+    if (warOffen && elMs.hidden) return false;      // inzwischen „Zurück“ gedrückt – dann auch nichts mehr eröffnen oder anfragen
+    willRaum = true;
     netz.sende(nachricht);
     return true;
   }
+  // Will ich in einen Raum? Eine Raum-Nachricht, die beim Verlassen schon unterwegs war (oder ein „Annehmen“ kurz nach dem Zurücknehmen),
+  // holte einen sonst in den verlassenen Raum zurück (24.12.)
+  let willRaum = false, inRunde = false;
 
   // ------------------------------------------------------------ Lobby: Raumliste
   // Claude 11.12. (Alex): „Zurück“ ins Hauptmenü nimmt eine offene Anfrage mit zurück – vorher blieb sie beim
   // Raummaster stehen, und er konnte jemanden „annehmen“, der längst im Hauptmenü war
   elZurueck.addEventListener("click", () => {
     if (warteAuf) { netz.sende({ t: "anfrageZurueck" }); zeigeWarte(null); }
-    zeige(null);
+    willRaum = false;
+    zurStartseite();
   });
   document.getElementById("ms-erstellen").addEventListener("click", async () => {
-    const n = name(); if (!n) return;
+    const n = name(); if (!n || eroeffnet > Date.now()) return;
+    eroeffnet = Date.now() + 1500;      // Doppeltipp: der zweite Wunsch brachte nur „Du bist schon in einem Raum“
     await verbindeUndSende({ t: "erstelle", name: n, v: VERSION });
   });
+  let eroeffnet = 0;
 
   /** Raumliste zeichnen: Name, Spielerzahl/12, Modus + „Anfragen". */
   function zeigeRaeumeListe() {
@@ -206,7 +238,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     b.id = "ms-anfrage-zurueck";
     b.textContent = "Anfrage zurücknehmen";   // Claude 11.12. (Alex): vorher zweimal „Zurück“ untereinander
     b.addEventListener("click", () => {
-      netz.sende({ t: "anfrageZurueck" });
+      netz.sende({ t: "anfrageZurueck" }); willRaum = false;
       zeigeWarte(null);
     });
     elWarte.appendChild(b);
@@ -230,14 +262,21 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
       liste.scrollTop = liste.scrollHeight;
     }
   }
+  /** Beide Chatlisten ans Ende rollen, sobald sie zu sehen sind (verborgen lässt sich nichts rollen) */
+  function nachUnten() { requestAnimationFrame(() => { for (const l of [elChatRaumListe, elChatEndeListe]) if (l) l.scrollTop = l.scrollHeight; }); }
   function chatZuruecksetzen(verlauf) {
     chatNachrichten = verlauf || [];
     for (const liste of [elChatRaumListe, elChatEndeListe]) if (liste) liste.textContent = "";
     for (const m of chatNachrichten) chatZeile(m);
   }
+  let chatZuletzt = 0;
   function chatSenden(eingabeFeld) {
-    const text = (eingabeFeld.value || "").trim().slice(0, 200);
+    const text = kuerze(eingabeFeld.value, 200);
     if (!text) return;
+    // Der Text bleibt stehen, wenn er gerade nicht ankommen kann (vorher war er weg, ohne dass ihn jemand sah)
+    if (!netz.istVerbunden()) { zeigeMeldung("Gerade keine Verbindung – gleich noch einmal senden."); return; }
+    if (Date.now() - chatZuletzt < 1050) { zeigeMeldung("Langsamer – höchstens eine Nachricht pro Sekunde."); return; }
+    chatZuletzt = Date.now();
     eingabeFeld.value = "";
     netz.sende({ t: "chat", text });
   }
@@ -259,7 +298,9 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     const titel = document.createElement("b");
     titel.textContent = (w.text || "Rundenende") + " – letzte Wertung";
     elWertung.appendChild(titel);
-    if (w.wertung && Array.isArray(w.wertung.zeilen)) {
+    if (w.wertung && wertungHtml) {      // dieselbe Tabelle wie auf dem Endbildschirm (Spalten je Modus; Namen werden dort entschärft)
+      const kasten = document.createElement("div"); kasten.innerHTML = wertungHtml(w.wertung); elWertung.appendChild(kasten);
+    } else if (w.wertung && Array.isArray(w.wertung.zeilen)) {
       const t = document.createElement("table");
       t.className = "wertung-tabelle";
       const kopf = document.createElement("tr");
@@ -287,21 +328,16 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         }
       }
     }
-    if (w.text) {
-      const p = document.createElement("div");
-      p.textContent = w.text;
-      elWertung.appendChild(p);
-    }
     elWertung.hidden = false;
   }
 
   // ------------------------------------------------------------ Raum
   elVerlassen.addEventListener("click", () => {
-    netz.sende({ t: "verlassen" });
+    netz.sende({ t: "verlassen" }); willRaum = false; entwurfName = null; fragtNach = null;
     raumDaten = null;
-    raumSchluessel = null;
+    raumSchluessel = null; merkeRaum();
     stoppeRueckkehr();
-    zeige(null);
+    zurStartseite();
   });
 
   // ------------------------------------------------------------ Rückkehr in den Raum (Claude 11.12.)
@@ -331,7 +367,8 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
       return;
     }
     try {
-      if (!verbunden) { await netz.verbinde(serverUrl()); verbunden = true; }
+      await sorgeFuerVerbindung();
+      if (!raumSchluessel) return;      // inzwischen verlassen
       netz.sende({ t: "zurueckInRaum", schluessel: raumSchluessel });
     } catch { /* nächster Versuch */ }
     rueckkehrTimer = setTimeout(versucheRueckkehr, 3000);
@@ -383,10 +420,12 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
 
   const raummaster = () => raumDaten && raumDaten.leiter === raumDaten.du;
 
+  let entwurfName = null;      // angefangener, noch nicht übernommener Raumname
+  let fragtNach = null;        // Spieler-Id, bei der gerade „entfernen? Ja/Nein“ steht
   function zeigeEinstellungen(e) {
     // Raumname-Eingabe beim Neuzeichnen nicht zurücksetzen, solange der Raummaster tippt
     const alt = document.getElementById("raum-name-eingabe");
-    const tippt = alt && document.activeElement === alt ? { wert: alt.value, pos: alt.selectionStart } : null;
+    const tippt = alt && document.activeElement === alt ? { pos: alt.selectionStart } : null;
     elEinstellungen.textContent = "";
     if (!e) return;
     const master = raummaster();
@@ -407,14 +446,21 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
       reihe.className = "einstellungs-knoepfe";
       reihe.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end";
       const eingabe = document.createElement("input");
-      eingabe.className = "ms-eingabe"; eingabe.type = "text"; eingabe.maxLength = 24; eingabe.id = "raum-name-eingabe";
-      eingabe.value = raumDaten.name || "";
-      const uebernehmen = () => { const v = eingabe.value.trim(); if (v && v !== raumDaten.name) netz.sende({ t: "raumname", name: v }); };
-      eingabe.addEventListener("keydown", (ev) => { if (ev.key === "Enter") uebernehmen(); });
+      eingabe.className = "ms-eingabe"; eingabe.type = "text"; eingabe.maxLength = 28; eingabe.id = "raum-name-eingabe";
+      eingabe.autocomplete = "off"; eingabe.setAttribute("aria-label", "Raumname"); eingabe.enterKeyHint = "done";
+      // Angefangener Name bleibt stehen, auch wenn der Raum neu gezeichnet wird, während das Feld nicht mehr angewählt ist (24.12.)
+      eingabe.value = entwurfName !== null ? entwurfName : (raumDaten.name || "");
+      eingabe.addEventListener("input", () => { entwurfName = eingabe.value; });
+      const uebernehmen = () => {
+        const v = eingabe.value.trim().replace(/\s+/g, " ");
+        if (!v || v === raumDaten.name) { entwurfName = null; eingabe.value = raumDaten.name || ""; if (!v) zeigeMeldung("Der Raum braucht einen Namen (1–28 Zeichen)."); return; }
+        netz.sende({ t: "raumname", name: v });
+      };
+      eingabe.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { uebernehmen(); eingabe.blur(); } });
       reihe.append(eingabe, knopf("Übernehmen", false, uebernehmen));
       zeile.append(span, reihe);
       elEinstellungen.appendChild(zeile);
-      if (tippt) { eingabe.value = tippt.wert; eingabe.focus(); try { eingabe.setSelectionRange(tippt.pos, tippt.pos); } catch {} }
+      if (tippt) { eingabe.focus({ preventScroll: true }); try { eingabe.setSelectionRange(tippt.pos, tippt.pos); } catch {} }
     }
     elEinstellungen.appendChild(einstellungsZeile("Modus", "", (wert) => ({ t: "einstellungen", modus: wert }), e.modus, MODI));
     if (e.modus !== "tdm") {
@@ -428,14 +474,14 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     }
     elEinstellungen.appendChild(einstellungsZeile("Schwierigkeit", "der Bots", (wert) => ({ t: "einstellungen", schwierigkeit: wert }), e.schwierigkeit, SCHWIERIGKEITEN));
     elEinstellungen.appendChild(einstellungsZeile("Bots", "fehlende Plätze auffüllen", (wert) => ({ t: "einstellungen", bots: { art: wert, plus: e.bots ? e.bots.plus : 0 } }), e.bots ? e.bots.art : "keine", BOTS));
+    if (e.bots && e.bots.art === "gleichPlus") {
+      const plusWerte = [0, 1, 2, 3].map(n => ({ wert: n, text: "+" + n }));
+      elEinstellungen.appendChild(einstellungsZeile("Bots dazu", "je Team obendrauf", (wert) => ({ t: "einstellungen", bots: { art: "gleichPlus", plus: wert } }), e.bots.plus, plusWerte));
+    }
     // Alex 11.12.: opt-out – Bot übernimmt den Drachen eines Spielers, dessen Verbindung weg ist (nach 15 s)
     elEinstellungen.appendChild(einstellungsZeile("Bot bei Abbruch", "übernimmt nach 15 s den Drachen, bis du zurück bist",
       (wert) => ({ t: "einstellungen", botErsatz: wert }), e.botErsatz !== false,
       [{ wert: true, text: "An" }, { wert: false, text: "Aus" }]));
-    if (e.bots && e.bots.art === "gleichPlus") {
-      const plusWerte = [0, 1, 2, 3].map(n => ({ wert: n, text: "+" + n }));
-      elEinstellungen.appendChild(einstellungsZeile("Bots dazu", "", (wert) => ({ t: "einstellungen", bots: { art: "gleichPlus", plus: wert } }), e.bots.plus, plusWerte));
-    }
   }
 
   /** Anfragen-Abschnitt (nur Raummaster): Name + Annehmen/Ablehnen. */
@@ -468,10 +514,11 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
   function zeigeRaum(n) {
     // Etappe 6c: solange der Endbildschirm (Wertung) sichtbar ist, nur die
     // Daten aktualisieren – der Bildschirm bleibt auf der Wertung.
+    if (entwurfName !== null && n.name === entwurfName.trim().replace(/\s+/g, " ")) entwurfName = null;      // übernommen
     raumDaten = n;
     if (endeSichtbar) return;
     zeigeWarte(null);   // Claude 10.12.: alte „Warte auf …“-Zeile aus der Anfrage weg
-    zeige("raum");
+    const warZu = elRaum.hidden; zeige("raum"); if (warZu) nachUnten();
     elRaumName.textContent = n.name;
     const masterId = n.leiter;
     // Spielerliste nach Team (Raummaster: neben jedem Mitspieler „Entfernen“;
@@ -504,7 +551,8 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
           const x = document.createElement("button");
           x.className = "ms-x"; x.textContent = "×"; x.title = `${s.name} entfernen`;
           x.setAttribute("aria-label", `${s.name} entfernen`);
-          x.addEventListener("click", () => {
+          const fragen = () => {
+            fragtNach = s.id;
             // Rückfrage in der Zeile: „Name entfernen? Ja / Nein“
             x.hidden = true;
             const frage = document.createElement("span");
@@ -513,11 +561,13 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
             const ja = document.createElement("button"); ja.className = "ms-ja"; ja.textContent = "Ja";
             const nein = document.createElement("button"); nein.className = "ms-nein"; nein.textContent = "Nein";
             ja.addEventListener("click", () => netz.sende({ t: "entfernen", spieler: s.id }));
-            nein.addEventListener("click", () => { frage.remove(); x.hidden = false; });
+            nein.addEventListener("click", () => { fragtNach = null; frage.remove(); x.hidden = false; });
             frage.append(ja, nein);
             z.appendChild(frage);
-          });
+          };
+          x.addEventListener("click", fragen);
           z.appendChild(x);
+          if (fragtNach === s.id) fragen();      // Rückfrage überlebt das Neuzeichnen (jede Raum-Nachricht nahm sie einem unter dem Finger weg)
         }
         span.appendChild(z);
       }
@@ -558,6 +608,7 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
 
   // ------------------------------------------------------------ Nachrichten
   netz.beiNachricht((n) => {
+    nachrichtDa = true;
     switch (n.t) {
       case "raeume":
         raumListe = n.liste || [];
@@ -570,6 +621,9 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         if (n.zustand === "abgelehnt") {
           zeigeWarte(null);
           zeigeFehler(`${n.master} hat deine Anfrage abgelehnt.`);
+        } else if (n.zustand === "gestartet") {
+          zeigeWarte(null);
+          zeigeFehler("Die Runde hat gerade ohne dich begonnen. Frag danach noch einmal an.");
         } else if (n.zustand === "aufgeloest") {
           zeigeWarte(null);
           zeigeFehler("Der Raum wurde aufgelöst – es ist niemand mehr drin.");
@@ -580,21 +634,29 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         break;
       case "entfernt":
         // Raummaster hat uns entfernt
-        zeige(null);
+        willRaum = false; inRunde = false; entwurfName = null; fragtNach = null;
+        if (beiRundeWeg) beiRundeWeg();
         zeige("mehrspieler");
-        raumDaten = null; raumSchluessel = null; stoppeRueckkehr();
+        raumDaten = null; raumSchluessel = null; stoppeRueckkehr(); merkeRaum();
         zeigeFehler(n.grund === "leerlauf" ? "Der Raum wurde geschlossen – es hat sich zu lange nichts getan."
+          : n.grund === "fehler" ? "Die Runde ist wegen eines Serverfehlers abgebrochen – bitte einen neuen Raum eröffnen."
           : "Der Raummaster hat dich aus dem Raum entfernt.");
         break;
       case "raum":
-        stoppeRueckkehr(); zeigeRaum(n);
+        if (nachLaden) { nachLaden = false; if (document.getElementById("start-bildschirm").hidden) willRaum = false; }      // spielt inzwischen allein: nicht hineinplatzen
+        if (!willRaum) { if (n.zustand !== "laeuft") netz.sende({ t: "verlassen" }); break; }
+        stoppeRueckkehr();
+        // Claude 24.12.: Verlässt ein Mitspieler die laufende Runde, kommt auch eine Raum-Nachricht – sie legte bei allen anderen den Raum-Bildschirm über das Spiel
+        if (inRunde && n.zustand === "laeuft") { raumDaten = n; break; }
+        zeigeRaum(n);
         if (startWunsch && Date.now() - startWunsch < 20000 && raummaster() && n.zustand === "wartet") netz.sende({ t: "start" });
         startWunsch = 0;
         break;
-      case "raumSchluessel": raumSchluessel = n.schluessel; break;
+      case "raumSchluessel": raumSchluessel = n.schluessel; merkeRaum(); break;
       case "raumWeg":
         // Claude 11.12.: Rückkehr nicht mehr möglich (Raum zu, Frist vorbei, Runde läuft schon)
-        raumDaten = null; raumSchluessel = null; stoppeRueckkehr();
+        raumDaten = null; raumSchluessel = null; stoppeRueckkehr(); merkeRaum(); willRaum = false;
+        if (nachLaden) { nachLaden = false; break; }      // stiller Versuch nach dem Neuladen
         zeige("mehrspieler");
         zeigeFehler("Du warst zu lange weg – dein Platz im Raum ist nicht mehr frei.");
         break;
@@ -604,26 +666,31 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
         else { chatNachrichten.push(n); if (chatNachrichten.length > 50) chatNachrichten.shift(); chatZeile(n); }
         break;
       case "fehler":
-        if (/Schlüssel/.test(n.text || "")) vergissWieder();   // Etappe 6c: Schlüssel abgelaufen
+        if (/Schlüssel/.test(n.text || "")) { vergissWieder(); break; }   // Etappe 6c: Schlüssel abgelaufen (die Runde ist vorbei – keine Meldung nötig)
         if (n.neuladen) { zeigeNeuladen(); break; }
-        zeigeFehler(n.text);
+        if (!elRaum.hidden || endeSichtbar) zeigeMeldung(n.text);
+        else { zeigeFehler(n.text); if (elMs.hidden === false && !warteAuf) netz.sende({ t: "liste" }); }      // z. B. „Raum nicht gefunden“: Liste gleich auffrischen
         break;
       case "los":
-        seitStartSichtbar = true;
+        willRaum = true; inRunde = true; elWertung.hidden = true; seitStartSichtbar = true;
         endeSichtbar = false;
         zeige(null);
         beiLos(n);
         break;
       case "zustand": beiZustand(n.daten); break;
       case "ereignis":
-        if (n.e && n.e.typ === "rundenende") endeSichtbar = true;   // Etappe 6c: Wertung bleibt
+        if (n.e && n.e.typ === "rundenende") { endeSichtbar = true; inRunde = false; nachUnten(); }   // Etappe 6c: Wertung bleibt
         beiEreignis(n.e);
         break;
     }
   });
   netz.beiClose((ereignis) => {
-    const warVerbunden = verbunden;
+    const warVerbunden = verbunden || nachrichtDa; nachrichtDa = false;
+    // Der Server hat uns bewusst abgewiesen (voll, zu viele Verbindungen): Meldung stehen lassen, nicht sofort wieder anklopfen (lief sonst im Kreis)
+    if (ereignis && (ereignis.code === 1013 || ereignis.code === 1008) && !elMs.hidden) { verbunden = false; willRaum = false; zeigeWarte(null); if (elFehler.hidden) zeigeFehler("Der Spielserver nimmt gerade niemanden mehr auf – später wieder versuchen."); return; }
     verbunden = false;
+    inRunde = inRunde && !(ereignis && ereignis.code === 4001);
+    if (ereignis && ereignis.code === 4001 && !elRaum.hidden) { raumDaten = null; raumSchluessel = null; willRaum = false; zeige("mehrspieler"); zeigeFehler("Der Raum ist jetzt in einem anderen Fenster offen."); return; }
     const abgeloest = !!ereignis && ereignis.code === 4001;   // in einem anderen Fenster weitergespielt (22.12.) – nicht zurückholen
     // Claude 11.12.: im wartenden Raum (vor/nach der Runde) selbst zurückkehren
     if (!abgeloest && raumDaten && raumDaten.zustand !== "laeuft" && raumSchluessel) {
@@ -634,13 +701,36 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     if (warVerbunden && (seitStartSichtbar || raumDaten)) {
       seitStartSichtbar = false;
       beiVerbindungVerloren(ereignis);
+      return;
+    }
+    // Claude 24.12.: Abriss in der Raumliste – vorher stand „Warte auf …“ für immer da und die Liste blieb auf dem alten Stand
+    if (warVerbunden && !elMs.hidden) {
+      const hatteAnfrage = !!warteAuf; willRaum = false; zeigeWarte(null);
+      neuVerbinden(hatteAnfrage ? "Die Verbindung war kurz weg – bitte noch einmal anfragen." : "");
     }
   });
+  async function neuVerbinden(hinweis) {
+    zeigeFehler("Verbindung unterbrochen – verbinde neu …");
+    for (let i = 0; i < 40 && !elMs.hidden; i++) {
+      try { await sorgeFuerVerbindung(); netz.sende({ t: "liste" }); zeigeFehler(hinweis); return; } catch { await new Promise(r => setTimeout(r, 3000)); }
+    }
+    if (!elMs.hidden) { raumListe = []; zeigeRaeumeListe(); zeigeFehler("Kein Spielserver erreichbar. Später wieder versuchen."); }
+  }
+
+  // ------------------------------------------------------------ Nach dem Neuladen zurück in den wartenden Raum (Claude 24.12.)
+  // Der Schlüssel lag nur im Arbeitsspeicher: Wer im Raum neu lud (oder dessen Handy den Tab verwarf), kam 90 s lang weder zurück noch in einen neuen Raum
+  let nachLaden = false;
+  function merkeRaum() { try { if (raumSchluessel) sessionStorage.setItem("dwRaum", JSON.stringify({ s: raumSchluessel })); else sessionStorage.removeItem("dwRaum"); } catch { /* gesperrt */ } }
+  (async () => {
+    let s = null; try { s = JSON.parse(sessionStorage.getItem("dwRaum") || "null"); } catch { /* egal */ }
+    if (!s || !s.s || laeseWieder()) return;
+    try { await sorgeFuerVerbindung(); if (raumDaten || !elMs.hidden) return; nachLaden = true; willRaum = true; netz.sende({ t: "zurueckInRaum", schluessel: s.s }); } catch { /* kein Netz */ }
+  })();
 
   // ------------------------------------------------------------ Test-/Debug-Haken
   const pruefHaken = {
     oeffne: () => zeige("mehrspieler"),
-    name: (n) => { elName.value = n; localStorage.setItem("dwName", n); },
+    name: (n) => { elName.value = n; merke("dwName", n); },
     erstelle: (n) => { elName.value = n; document.getElementById("ms-erstellen").click(); },
     // Etappe 6b4: Anfrage statt Code
     frageAn: async (raumId, n) => { elName.value = n; await verbindeUndSende({ t: "anfragen", raum: raumId, name: n.trim().slice(0, 16), v: VERSION }); },
@@ -651,12 +741,12 @@ export function erzeugeMehrspielerMenue({ netz, beiLos, beiEreignis, beiZustand,
     team: (t) => { if (raumDaten) netz.sende({ t: "team", team: t }); },
     stelle: (o) => { if (raumDaten) netz.sende({ t: "einstellungen", ...o }); },
     starte: () => { if (raumDaten) netz.sende({ t: "start" }); },
-    verlassen: () => { netz.sende({ t: "verlassen" }); raumDaten = null; raumSchluessel = null; stoppeRueckkehr(); zeige(null); },
+    verlassen: () => { netz.sende({ t: "verlassen" }); willRaum = false; raumDaten = null; raumSchluessel = null; stoppeRueckkehr(); zurStartseite(); },
     raumSchluessel: () => raumSchluessel,
     info: () => raumDaten,
     raeume: () => raumListe,
     warteAuf: () => warteAuf,
-    fehlerText: () => elFehler.textContent,
+    fehlerText: () => (elMeldung.hidden ? elFehler.textContent : elMeldung.textContent),
     // Etappe 6c: Chat + Endbildschirm + „Zurück in den Raum“
     sage: (text) => netz.sende({ t: "chat", text: String(text).slice(0, 200) }),
     chat: () => chatNachrichten.slice(),

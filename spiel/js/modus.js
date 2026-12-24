@@ -45,22 +45,25 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
   const debugZ = { verarbeitet: 0, schuetze: 0, ohneSchuetze: 0 };
 
   // ------------------------------------------------------------ Zuschreibung
-  /** Nächste Strahl-Quelle (Drache) in der Nähe des Ereignisses.
-   *  q.pos ist ein THREE.Vector3 (main.js) – nicht ein Array! */
-  function schuetzeNah(pos, holeQuellen, art) {
-    const qs = holeQuellen ? holeQuellen() : [];
-    let bester = null, besteDist = 70;
-    for (const q of qs) {
-      if (!q.aktiv) continue;
-      // Claude 11.12.: nur das passende Team (entzündet = Feuer, gelöscht = Wasser) –
-      // vorher bekam ein löschender Wasserdrache „entzündet“ für Übergreifen nebenan
-      if (art && q.art !== art) continue;
-      const qx = q.pos.x !== undefined ? q.pos.x : q.pos[0];
-      const qz = q.pos.z !== undefined ? q.pos.z : q.pos[2];
-      const px = Array.isArray(pos) ? pos[0] : pos.x;
-      const pz = Array.isArray(pos) ? pos[2] : pos.z;
-      const d = Math.hypot(qx - px, qz - pz);
-      if (d < besteDist) { besteDist = d; bester = q; }
+  // Claude 24.12.: Wer hat zuletzt wo gespuckt? Das Wasser fliegt noch bis zu 0,9 s, wenn der Strahl schon aus ist – gezählt wurde nur, wer im Augenblick
+  // des Löschens spuckte (26 gelöschte Häuser je Runde, 2–3 angeschrieben)
+  const NACHWIRKUNG = 1.3;
+  const spucker = new Map();      // Drachen-Id -> {id, art, x, z, zeit}
+  let uhr = 0;
+  function merkeSpucker(holeQuellen) {
+    for (const q of (holeQuellen ? holeQuellen() : null) || []) {
+      if (!q.aktiv || q.id === undefined || !q.pos) continue;
+      const a = Array.isArray(q.pos), e = spucker.get(q.id) || {};
+      e.id = q.id; e.art = q.art; e.x = a ? q.pos[0] : q.pos.x; e.z = a ? q.pos[2] : q.pos.z; e.zeit = uhr; spucker.set(q.id, e);
+    }
+  }
+  /** Nächster Drache dieser Art, der gerade spuckt oder eben noch gespuckt hat (höchstens 70 m weg) */
+  function schuetzeNah(pos, art) {
+    let bester = null, beste = 70;
+    for (const e of spucker.values()) {
+      if (uhr - e.zeit > NACHWIRKUNG || (art && e.art !== art)) continue;
+      const d = Math.hypot(e.x - pos[0], e.z - pos[2]);
+      if (d < beste) { beste = d; bester = e; }
     }
     return bester;
   }
@@ -74,10 +77,15 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
     return stats.drachen.get(id);
   }
 
-  function verarbeiteEreignis(e, holeQuellen) {
+  function verarbeiteEreignis(e) {
     debugZ.verarbeitet++;
+    // Claude 24.12.: Katapult und Tornado nennen den Verursacher (vorher bekam die Häuser, wer zufällig in der Nähe spuckte)
+    if (e.wer !== undefined && e.wer !== null && (e.typ === "entzuendet" || e.typ === "geloescht")) {
+      const s = statistikId(Array.isArray(e.wer) ? e.wer[(e.hausId || 0) % Math.max(1, e.wer.length)] : e.wer); if (s) s[e.typ]++;      // Tornado: die Auflader teilen sich die Häuser
+      return;
+    }
     const art = e.typ === "entzuendet" ? "feuer" : e.typ === "geloescht" ? "wasser" : null;
-    const q = schuetzeNah(e.pos, holeQuellen, art);
+    const q = schuetzeNah(Array.isArray(e.pos) ? e.pos : [e.pos.x, e.pos.y, e.pos.z], art);
     const schuetzeId = q ? q.id : null;
     if (q) debugZ.schuetze++; else debugZ.ohneSchuetze++;
     if (e.typ === "entzuendet") {
@@ -90,6 +98,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
   }
 
   function verarbeiteAbschuesse() {
+    if (kampf.anzahlAbschuesse && kampf.anzahlAbschuesse() === bekannteAbschuesse) return;      // nicht jeden Schritt die ganze Liste kopieren
     const liste = kampf.abschuesse();
     if (liste.length === bekannteAbschuesse) return;
     for (let i = bekannteAbschuesse; i < liste.length; i++) {
@@ -155,7 +164,7 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
         rundeNr: eiVorher ? eiVorher.rundeNr + 1 : 1,
         rundenSiege: eiVorher ? { ...eiVorher.rundenSiege } : { wasser: 0, feuer: 0 },
         ziel: Math.max(1, Math.min(9, ziel || EI_ZIEL_STANDARD)),
-        rundenPunkte: { wasser: 0, feuer: 0 },   // Gesamtpunkte des Matches
+        rundenPunkte: { wasser: 0, feuer: 0 },   // Punkte dieser Runde
         letzteRunde: null,
         stadtBleibt: !!(eiVorher && eiVorher.rundeNr > 0),
       } : null,
@@ -373,13 +382,14 @@ export function erzeugeModus({ stadt, brennen, ki, kampf, callbacks }) {
   function aktualisiere(dt) {
     if (!runde || !runde.laeuft) return;
     runde.zeitRest -= dt;
-    for (const e of ereignisWarteschlange.splice(0)) verarbeiteEreignis(e, callbacks.holeQuellen);
+    uhr += dt; merkeSpucker(callbacks.holeQuellen);
+    for (const e of ereignisWarteschlange.splice(0)) verarbeiteEreignis(e);
     verarbeiteAbschuesse();
     // Etappe 5e: Team-Death-Match – Ziel erreicht => sofortiger Sieg
     if (runde.tdm) {
       const t = runde.tdm;
-      if (t.teamAbschuesse.wasser >= t.ziel) { beenden("wasser"); return; }
-      if (t.teamAbschuesse.feuer >= t.ziel) { beenden("feuer"); return; }
+      const w = t.teamAbschuesse.wasser, f = t.teamAbschuesse.feuer;
+      if (Math.max(w, f) >= t.ziel && w !== f) { beenden(w > f ? "wasser" : "feuer"); return; }      // beide im selben Augenblick am Ziel: der nächste Abschuss entscheidet (24.12., vorher gewann Wasser)
       if (runde.zeitRest <= 0) {
         runde.zeitRest = 0;
         // Alex 10.12.: bei Gleichstand Verlängerung – der nächste Abschuss gewinnt (höchstens 2 min)
