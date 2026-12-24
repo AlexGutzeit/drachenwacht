@@ -1,7 +1,7 @@
 # 🐉 Drachenwacht
 
 Drachen über einer mittelalterlichen Stadt: **Feuerdrachen wollen sie niederbrennen, Wasserdrachen wollen sie retten.**
-Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein gegen KI-Drachen oder mit Freunden.
+Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus, Touch oder Gamepad, allein gegen KI-Drachen oder mit Freunden.
 
 - **Drei Spielmodi mit je einem klaren Ziel.** Kampf um die Stadt, Team-Death-Match und Goldenes Ei
 - **Drei gegen drei.** Allein mit zwei KI-Gefährten, im Mehrspieler füllen Bots die Teams auf
