@@ -11,7 +11,12 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 
 > Lizenz des Codes: [MIT](LICENSE). Modelle (Häuser von McUles: nicht frei) und Bibliothek siehe [Danksagung](#-lizenz-und-danksagung).
 
-![Wasserdrache löscht über der brennenden Stadt](bilder/flug.png)
+![Wasserdrache löscht über der brennenden Stadt](bilder/flug.jpg)
+
+| | |
+|---|---|
+| ![Wasser- und Feuertornado prallen über der Stadt aufeinander](bilder/tornados.jpg) | ![Ein Wasserdrache hat einen Feuerdrachen gepackt, beide stürzen ab](bilder/greifen.jpg) |
+| Wasser- und Feuertornado prallen aufeinander | Im Sturz: Wer im Wechsel schneller drückt, gewinnt |
 
 ---
 
@@ -30,7 +35,7 @@ Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus oder Touch, allein
 
 ## 🎯 Spielen
 
-![Einzelspieler: Modus, Team, Schwierigkeit und Rundenlänge wählen](bilder/start.png)
+![Einzelspieler: Modus, Team, Schwierigkeit und Rundenlänge wählen](bilder/start.jpg)
 
 Das Hauptmenü bietet **Einzelspieler**, **Mehrspieler**, **Einstellungen** und **Anleitung**. Im Einzelspieler
 wählt man Modus, Team, Schwierigkeit und Rundenlänge; die Einleitung oben erklärt den gewählten Modus.
@@ -50,26 +55,44 @@ Abschuss (im Team-Death-Match zählt fürs Team ein Punkt).
 
 ### Bedienung
 
-| | Tastatur/Maus | Touch |
-|---|---|---|
-| Nicken / Kurve | W/S oder ↑/↓ · A/D oder ←/→ | linker Knüppel |
-| Schubhebel (Schweben … Boost) | Umschalt / Strg / Mausrad | Hebel rechts (bleibt stehen) |
-| Spucken | Leertaste | Knopf „Spucken“ |
-| Rolle / Looping | Q/E · R | Knöpfe |
-| Drachen packen · loslassen · ringen | Leertaste · Leertaste · Q/E im Wechsel | „Zupacken!“ · „Loslassen“ · Rolle ◀ ▶ im Wechsel |
-| Schaf oder Bewohner hochnehmen | G | kleiner Knopf erscheint in Reichweite |
-| Pause | P / Esc | ❚❚ |
-| Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Knüppel · „Feuer!“ · „Abheben ↑“ |
+Tastatur, Maus, Touch und Gamepad funktionieren nebeneinander, umschalten muss man nichts.
 
-**Gamepad:** linker Stick = Nicken/Kurve, A = Spucken, LB/RB = Rolle, Y = Looping, RT/LT = Schubhebel vor/zurück,
-B = Abheben vom Katapult, X = Tornado rufen, rechten Stick drücken = Schaf/Bewohner greifen, Start = Pause.
+| | Tastatur/Maus | Handy/Tablet (Touch) | Gamepad |
+|---|---|---|---|
+| Nase hoch/runter · Kurve | W/S oder ↑/↓ · A/D oder ←/→ | **Joystick links** | **linker Stick** |
+| Schubhebel (Schweben … Boost) | Umschalt schneller · Strg oder C langsamer · Mausrad | Hebel rechts (bleibt stehen) | RT vor · LT zurück |
+| Spucken | Leertaste | Knopf „Spucken“ (halten) | A (halten) |
+| Rolle links · rechts | Q · E | ◀ Rolle · Rolle ▶ | LB · RB |
+| Looping | R | Looping ↻ | Y |
+| Drachen packen · loslassen | Leertaste · Leertaste | „Zupacken!“ · „Loslassen“ | A · A |
+| Festhalten bzw. befreien | Q/E im Wechsel | Rolle ◀ ▶ im Wechsel | LB/RB im Wechsel |
+| Schaf oder Bewohner hochnehmen | G | kleiner Knopf erscheint in Reichweite | rechten Stick drücken |
+| Tornado rufen | T | 🌪 rufen (neben der Karte) | X |
+| Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Joystick · „Feuer!“ · „Abheben ↑“ | linker Stick · A · B |
+| Pause | P / Esc | ❚❚ | Start |
+
+![Steuerung am Handy: Joystick links, Knöpfe und Schubhebel rechts](bilder/handy.jpg)
+
+**Joystick am Handy:** Der Kreis unten links steuert stufenlos: Je weiter man den Knopf aus der Mitte schiebt, desto
+stärker neigt sich der Drache, beim Loslassen fliegt er geradeaus weiter. Mehrere Finger gleichzeitig sind möglich, also
+lenken, spucken und Schub geben zugleich. Aus dem Nest startet man mit einem Tipp ins Bild. Am besten quer halten,
+hochkant geht auch.
+
+**Gamepad:** Anschließen (USB oder Bluetooth) und einen Knopf drücken, dann erkennt es der Browser. Die Tabelle nennt die
+Xbox-Knöpfe. Bei PlayStation-Gamepads entsprechen A/B/X/Y den Knöpfen ✕/○/□/△, LB/RB heißen L1/R1 und LT/RT
+L2/R2. Der Stick lenkt stufenlos, ein kleiner Bereich um die Mitte bleibt ohne Wirkung.
+
+**Wie im Flugzeug:** In den Einstellungen lässt sich die Höhensteuerung umkehren (ziehen = steigen). Das gilt für Tastatur,
+Maus, Joystick und Gamepad. Schaltet man dort die Schubhebel-Steuerung aus, gibt es stattdessen einen Boost-Knopf (Gamepad: RT).
 
 **Zurück-Taste des Handys:** wirkt wie die Pause-Taste (einmal = Pause, noch einmal = weiterspielen). Die Runde
 verlässt man nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“; erst vom Hauptmenü aus verlässt „Zurück“ die Seite.
 
 Oben rechts zeigt ein kleines **Radar**, wo Stadt, eigenes Nest, Quelle, Katapult, Ei, Gefährten und Tornados liegen
-(Gegner zeigt es nicht). In den Einstellungen: Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch – die
-Automatik richtet sich nach der Bildrate), Bildraten-Anzeige, Radar, Vollbild, Ton.
+(Gegner zeigt es nicht). In den Einstellungen: Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch/Extrem –
+die Automatik richtet sich nach der Bildrate), Tageszeit, Bildraten-Anzeige, Radar, Vollbild, Ton.
+
+![Nachts über der Stadt: Brände, Laternen und Lavaströme am Vulkan](bilder/nacht.jpg)
 
 Eine ausführliche **Anleitung** (Steuerung, Katapult, Tornado, Modi, Schwierigkeit, Mehrspieler) gibt es im Spiel –
 Knopf „Anleitung“ im Hauptmenü und im Pausenmenü.
@@ -121,7 +144,7 @@ Zielfehler, Reaktionszeit, Vorhalten und Ausweichen im Luftkampf sowie die Genau
 
 ### 👥 Mehrspieler
 
-![Raum mit vier Spielern und einer offenen Anfrage, aus Sicht des Raummasters](bilder/raum.png)
+![Raum mit vier Spielern und einer offenen Anfrage, aus Sicht des Raummasters](bilder/raum.jpg)
 
 - „Mehrspieler“ zeigt die offenen Räume. Ein Tipp schickt eine **Anfrage**, der **Raummaster** nimmt an oder lehnt ab
   (kein Code nötig). Er kann Mitspieler jederzeit entfernen (rotes ×, mit Rückfrage) und dem Raum einen Namen geben.
