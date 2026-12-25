@@ -70,7 +70,7 @@ function texturFuer(art, original) {
 function nurZeichnung(fn) { const alt = Math.random; let z = 4711; Math.random = () => { z = (Math.imul(z, 1664525) + 1013904223) >>> 0; return z / 4294967296; }; try { return fn(); } finally { Math.random = alt; } }
 
 // ---------------------------------------------------------------- Drache erzeugen
-const AUGE_VOR = -0.10, AUGE_HOCH = 0.42;      // Augenpunkt: Anteil der Strecke Kopfgelenk–Schnauzenspitze nach vorn bzw. nach oben
+const AUGE_VOR = -0.10, AUGE_HOCH = 0.42, HORN_VOR = -0.40, HORN_HOCH = 0.46;      // Augenpunkt: Anteil der Strecke Kopfgelenk–Schnauzenspitze nach vorn bzw. nach oben
 export function erzeugeDrache({ art = "wasser" } = {}) {
   const feuer = art === "feuer";
   const gruppe = new THREE.Group();          // Fluglage (setzt drachen.js)
@@ -131,9 +131,10 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
     if (maulSchein) { maulAnker.add(maulSchein); maulAnker.updateMatrixWorld(true); const g = maulAnker.getWorldScale(new THREE.Vector3()).x || 1; maulSchein.userData.g = 1 / g; maulSchein.position.set(0, 0, -0.35 / g); }
   }
   // Augenpunkt für die Ego-Ansicht (kamera.js): zwischen den Augen, knapp über dem Schädel. Reine Rechengröße, kein Objekt
-  const augeLokal = new THREE.Vector3(), _ap = new THREE.Vector3(), _ar = new THREE.Vector3(), augeAntwort = { pos: _ap, richtung: _ar };
-  { const hoch = new THREE.Vector3(0, 1, 0).applyQuaternion(modell.getWorldQuaternion(new THREE.Quaternion())), s = maulAnker.position, l = s.length(); const q = kopf.getWorldQuaternion(new THREE.Quaternion()).invert(); hoch.applyQuaternion(q); hoch.addScaledVector(s, -hoch.dot(s) / (l * l)).normalize(); augeLokal.copy(s).multiplyScalar(AUGE_VOR).addScaledVector(hoch, l * AUGE_HOCH); }
-  function auge() { kopf.updateWorldMatrix(true, false); maulAnker.updateWorldMatrix(false, false); _ap.copy(augeLokal).applyMatrix4(kopf.matrixWorld); maulAnker.getWorldDirection(_ar); return augeAntwort; }
+  const augeLokal = new THREE.Vector3(), augeHorn = new THREE.Vector3(), _ap = new THREE.Vector3(), _ar = new THREE.Vector3(), augeAntwort = { pos: _ap, richtung: _ar };
+  { const hoch = new THREE.Vector3(0, 1, 0).applyQuaternion(modell.getWorldQuaternion(new THREE.Quaternion())), s = maulAnker.position, l = s.length(); const q = kopf.getWorldQuaternion(new THREE.Quaternion()).invert(); hoch.applyQuaternion(q); hoch.addScaledVector(s, -hoch.dot(s) / (l * l)).normalize(); augeLokal.copy(s).multiplyScalar(AUGE_VOR).addScaledVector(hoch, l * AUGE_HOCH); augeHorn.copy(s).multiplyScalar(HORN_VOR).addScaledVector(hoch, l * HORN_HOCH); }
+  /** mitHoernern: das Auge etwas weiter hinten, dann ragen links und rechts die Hörner ins Bild (Einstellung, Alex 25.12.) */
+  function auge(mitHoernern = false) { kopf.updateWorldMatrix(true, false); maulAnker.updateWorldMatrix(false, false); _ap.copy(mitHoernern ? augeHorn : augeLokal).applyMatrix4(kopf.matrixWorld); maulAnker.getWorldDirection(_ar); return augeAntwort; }
   const schwanzWurzel = K("tail1"), schwanzSpitze = K("tail8");
   const spitzeL = K("wing5_L"), spitzeR = K("wing5_R");
   const hals = ["neck2", "neck4", "neck6", "neck8"].map(K);

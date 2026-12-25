@@ -78,7 +78,7 @@ Tastatur, Maus, Touch und Gamepad funktionieren nebeneinander, umschalten muss m
 **Ego-Ansicht:** Mit V, View (Select) oder 👁 schaust du aus den Augen deines Drachen, die Schnauze unten im Bild. Gesteuert
 und mit dem Fadenkreuz gezielt wird wie sonst auch. In Kurven neigt sich der Horizont nur leicht, Fassrolle und Looping dreht
 der Blick ganz mit. Im Nest, beim Greifen, nach einem Abschuss und am Katapult zeigt das Spiel den Drachen weiter von außen. Die
-Wahl bleibt gespeichert und steht auch in den Einstellungen unter „Ansicht“.
+Wahl bleibt gespeichert und steht auch in den Einstellungen unter „Ansicht“. Mit „Hörner im Bild“ ragen dort auf Wunsch links und rechts die eigenen Hörner ins Bild.
 
 | | |
 |---|---|

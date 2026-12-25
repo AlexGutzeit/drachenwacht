@@ -202,7 +202,16 @@ export function installiereZurueckTaste({ istHauptmenue, zurueck }) {
     const n = tiefe; tiefe = 0; selbst = true;
     // käme (aus welchem Grund auch immer) kein popstate, bliebe „selbst“ sonst für immer stehen und nichts ginge mehr
     setTimeout(() => { selbst = false; }, 1500);
-    try { history.go(-n); } catch { selbst = false; }
+    // Claude 25.12.: Fiel das Neuladen genau mit einem frischen Eintrag zusammen (F5 loslassen!), zählte Chrome bei history.go(-n) einen Schritt zu weit und verließ das Spiel.
+    // Deshalb den Grundeintrag über seinen Schlüssel ansteuern; gibt es keinen, bleibt alles liegen. Ältere Browser ohne diese Schnittstelle zählen weiter.
+    try {
+      const nav = window.navigation;
+      if (nav?.traverseTo && nav.currentEntry) {
+        const hier = nav.currentEntry.index, ziel = nav.entries().slice(Math.max(0, hier - n), hier).find(e => e.sameDocument);      // ein Eintrag kann beim Neuladen verloren gehen: dann der früheste, der noch zum Spiel gehört
+        if (!ziel) { selbst = false; return; }
+        const r = nav.traverseTo(ziel.key); r.committed.catch(() => { selbst = false; }); r.finished.catch(() => {});
+      } else history.go(-n);
+    } catch { selbst = false; }
   }
   /** Nach einer Nutzergeste: einen Eintrag nachlegen (bis SOLL) bzw. im Hauptmenü aufräumen. */
   let zuletzt = -1e9;

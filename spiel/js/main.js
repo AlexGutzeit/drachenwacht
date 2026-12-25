@@ -229,6 +229,9 @@ function setzeAnsicht(wahl, melden = false) {
   if (melden) oberflaeche.zeigeHinweis(augen ? "Ansicht: aus den Augen des Drachen" : "Ansicht: von hinten", 1.6);
 }
 setzeAnsicht(einstellungen.ansicht); schalterAnsicht?.addEventListener("click", () => setzeAnsicht(einstellungen.ansicht === "augen" ? "hinten" : "augen"));
+const schalterHoerner = document.getElementById("schalter-hoerner");      // Hörner im Bild (Alex 25.12.: „Mach mit oder ohne Hörner in den Einstellungen einstellbar“)
+function setzeHoerner(an) { einstellungen.hoerner = !!an; speichereEinstellungen(einstellungen); schalterHoerner.textContent = an ? "An" : "Aus"; schalterHoerner.setAttribute("aria-checked", String(!!an)); }
+setzeHoerner(einstellungen.hoerner); schalterHoerner.addEventListener("click", () => setzeHoerner(!einstellungen.hoerner));
 
 // ------------------------------------------------------------------
 // Spieler-Drache liegt im Kern (Etappe 6a); hier nur die Vorschau
@@ -1169,7 +1172,7 @@ function schleife(zeit) {
         { ...fz, ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
           erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben(), greifBeben, tornadoprall.beben(kamera.position)),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
-        spielerGruppe(), spieler.phase === "flug" && spieler.lebt ? spieler.modell.auge() : null);
+        spielerGruppe(), spieler.phase === "flug" && spieler.lebt ? spieler.modell.auge(einstellungen.hoerner) : null);
       strahlbild.setzeEgo(kameraCtrl.egoWert()); if (kameraCtrl.imKopf()) { spieler.schutzMesh.visible = spieler.blitzMesh.visible = false; if (spieler.modell.maulSchein) spieler.modell.maulSchein.visible = false; }      // von innen lägen Schutzhülle und Treffer-Blitz als Schleier vor dem Auge
       // Etappe 5a: Katapult-Zielmodus – Kamera schräg von oben auf den Zielkreis
       const kz = katapultSys.info();
