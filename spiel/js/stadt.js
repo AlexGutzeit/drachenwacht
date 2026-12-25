@@ -413,6 +413,14 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
       turmWinkel.push(w);
     }
     for (const w of turmWinkel) setzeModell(TURM_VORLAGE, "turm", w, 9, -w, 5, 18);
+    // Claude 24.12. (Leistung): Türme und Tore stehen fest – gezeichnet wird je Material EIN Netz statt je Turm vier (rund 40 Zeichenaufrufe weniger, im Schattenbild noch einmal so viele).
+    // Die einzelnen Modelle bleiben als Datensatz (haus.mesh), hängen aber nicht mehr in der Szene. Nur im Browser.
+    if (typeof window !== "undefined" && !(typeof process !== "undefined" && process.versions && process.versions.node)) {
+      const nach = new Map(); for (const h of haeuser) { if (h.art !== "turm" && h.art !== "tor") continue; h.objekt.updateMatrixWorld(true); h.mesh.traverse(o => { if (!o.isMesh) return; const g = new THREE.BufferGeometry(), q = o.geometry;
+          for (const n of ["position", "normal", "uv"]) { const v = q.attributes[n]; if (!v) continue; const f = new Float32Array(v.count * v.itemSize); for (let i = 0; i < v.count; i++) for (let c = 0; c < v.itemSize; c++) f[i * v.itemSize + c] = v.getComponent(i, c); g.setAttribute(n, new THREE.BufferAttribute(f, v.itemSize)); }
+          g.setIndex(q.index ? Array.from(q.index.array) : Array.from({ length: q.attributes.position.count }, (_, i) => i)); g.applyMatrix4(o.matrixWorld); if (!nach.has(o.material)) nach.set(o.material, []); nach.get(o.material).push(g); }); h.objekt.remove(h.mesh); }
+      for (const [m, teile] of nach) { const netz = new THREE.Mesh(mergeGeometries(teile), m); netz.name = "tuerme-tore"; netz.castShadow = netz.receiveShadow = true; netz.matrixAutoUpdate = false; gruppe.add(netz); }
+    }
   }
 
   // ---- Brunnen auf dem Marktplatz (Deko + echte Quelle, Etappe 4):

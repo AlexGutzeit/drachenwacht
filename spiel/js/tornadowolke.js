@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { rauschTextur } from "./braende.js";
 import { LICHT } from "./tageszeit.js";
+import { HALB, HALB_GLSL } from "./halbbild.js";
 
 let zz = 77003; const zufall = () => { zz = (Math.imul(zz, 1664525) + 1013904223) >>> 0; return zz / 4294967296; };
 const MISCH = { transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation };
@@ -13,7 +14,7 @@ export const WOLKE_WEITE = 9.6, SCHAUER_WEITE = 8.0; const UNTEN = 0.90, OBEN = 
 
 export function baueTornadoWolke(feuer, { hell, dunkel, schritte }) {
   const gruppe = new THREE.Group(); gruppe.name = "Tornadowolke"; let da = 0;
-  const U = { uZeit: { value: zufall() * 90 }, uR: { value: 14 }, uH: { value: 147 }, uDeck: { value: 0 }, uMitte: { value: new THREE.Vector3() }, uRausch: { value: rauschTextur() }, uSonne: LICHT.uSonne, uHell: hell, uDunkel: dunkel, uSchritte: schritte, uBlitz: LICHT.uBlitz };
+  const U = { ...HALB, uZeit: { value: zufall() * 90 }, uR: { value: 14 }, uH: { value: 147 }, uDeck: { value: 0 }, uMitte: { value: new THREE.Vector3() }, uRausch: { value: rauschTextur() }, uSonne: LICHT.uSonne, uHell: hell, uDunkel: dunkel, uSchritte: schritte, uBlitz: LICHT.uBlitz };
   const KOPF = `uniform float uZeit; uniform float uR; uniform float uH; uniform float uDeck; uniform vec3 uMitte; uniform sampler2D uRausch; uniform vec3 uSonne; uniform vec3 uHell; uniform vec3 uDunkel; uniform float uSchritte; uniform float uBlitz;
     #define WEITE (uR * ${WOLKE_WEITE.toFixed(1)})
     #define DICK (uH * ${(OBEN - UNTEN).toFixed(2)})
@@ -23,7 +24,7 @@ export function baueTornadoWolke(feuer, { hell, dunkel, schritte }) {
   const stoff = (innen) => new THREE.ShaderMaterial({ uniforms: U, ...MISCH, side: innen ? THREE.BackSide : THREE.FrontSide, depthTest: !innen,
     vertexShader: `${KOPF} varying vec3 vOrt; void main() { vec3 m = uMitte + vec3(0.0, uH * ${((OBEN + UNTEN) / 2).toFixed(3)}, 0.0), halb = vec3(WEITE * 1.24, DICK * 1.36, WEITE * 1.24); vOrt = m + position * halb; vec3 k = cameraPosition - m; bool drin = length(k.xz) < halb.x * 1.01 + 1.0 && abs(k.y) < halb.y * 0.5 + 1.0;
       gl_Position = uDeck > 0.01 && drin == ${innen ? "true" : "false"} ? projectionMatrix * viewMatrix * vec4(vOrt, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }`,
-    fragmentShader: `${KOPF} varying vec3 vOrt;
+    fragmentShader: `${KOPF} varying vec3 vOrt; ${HALB_GLSL}
       // p: waagerecht ab Wolkenmitte, y ab Unterseite. Rückgabe Dichte, n = Rauschen
       // Rauschen mit Tiefe aus der flachen Textur: zwei gegeneinander verschobene Schichten, dazwischen überblendet
       float tief(vec2 q, float y, float stufe) { float k = floor(y), f = y - k; f = f * f * (3.0 - 2.0 * f); return mix(textureLod(uRausch, q + vec2(k * 0.371, k * 0.713), stufe).r, textureLod(uRausch, q + vec2((k + 1.0) * 0.371, (k + 1.0) * 0.713), stufe).r, f); }
@@ -36,7 +37,7 @@ export function baueTornadoWolke(feuer, { hell, dunkel, schritte }) {
         return smoothstep(0.02, 0.40, form) * smoothstep(-0.02, 0.26, bauch) * smoothstep(uR * 1.15, uR * 2.4, innen); }      // das Auge bleibt offen
       float streu(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
       void main() { vec3 m = uMitte + vec3(0.0, uH * ${UNTEN.toFixed(2)}, 0.0), o = cameraPosition - m, d = normalize(vOrt - cameraPosition), vom = o; float B = WEITE * 1.22, a = dot(d.xz, d.xz) + 1e-6, b = dot(vom.xz, d.xz), c = dot(vom.xz, vom.xz) - B * B, disc = b * b - a * c; if (disc <= 0.0) discard; float q = sqrt(disc), t0 = max(0.0, (-b - q) / a), t1 = (-b + q) / a;
-        float dy = abs(d.y) < 1e-4 ? 1e-4 : d.y, ya = (-0.17 * DICK - o.y) / dy, yb = (1.17 * DICK - o.y) / dy; t0 = max(t0, min(ya, yb)); t1 = min(t1, max(ya, yb)); if (t1 <= t0) discard;
+        float dy = abs(d.y) < 1e-4 ? 1e-4 : d.y, ya = (-0.17 * DICK - o.y) / dy, yb = (1.17 * DICK - o.y) / dy; t0 = max(t0, min(ya, yb)); t1 = min(min(t1, szeneWeit(d)), max(ya, yb)); if (t1 <= t0) discard;
         float N = clamp(uSchritte * 0.56, 7.0, 26.0), dt = (t1 - t0) / N, t = t0 + dt * mix(0.5, streu(floor(gl_FragCoord.xy) + 5.588 * floor(mod(uZeit * 60.0, 32.0))), 0.9), rest = 1.0; vec3 summe = vec3(0.0), so = normalize(uSonne + vec3(0.0, 0.25, 0.0));
         float takt = uZeit / 5.3, nr = floor(takt), bl = exp(-fract(takt) * 26.0) * step(0.35, fract(sin(nr * 91.7) * 437.5)); vec3 bo = vec3(cos(nr * 2.4) * WEITE * 0.5, DICK * 0.35, sin(nr * 2.4) * WEITE * 0.5);      // ab und zu wetterleuchtet es in der Wolke
         for (int i = 0; i < 28; i++) { if (float(i) >= N || rest < 0.03) break; vec3 p = o + d * t; float n, dichte = wolke(p, n);
@@ -52,8 +53,8 @@ export function baueTornadoWolke(feuer, { hell, dunkel, schritte }) {
   [[3.9, 0.0], [6.0, 0.37], [SCHAUER_WEITE, 0.71]].forEach(([weit, versatz], nr) => {
     const v = new THREE.Mesh(mantel, new THREE.ShaderMaterial({ uniforms: { ...U, uWeit: { value: weit }, uVersatz: { value: versatz } }, ...MISCH, side: THREE.DoubleSide,
       vertexShader: `${KOPF} uniform float uWeit; varying vec3 vP; varying vec3 vWelt; void main() { float unten = -30.0, oben = uH * ${(UNTEN + 0.12).toFixed(2)}; vP = vec3(position.x, unten + position.y * (oben - unten), position.z); vWelt = uMitte + vec3(position.x * uR * uWeit, vP.y, position.z * uR * uWeit); gl_Position = projectionMatrix * viewMatrix * vec4(vWelt, 1.0); }`,
-      fragmentShader: `${KOPF} uniform float uWeit; uniform float uVersatz; varying vec3 vP; varying vec3 vWelt;
-        void main() { float w = atan(vP.z, vP.x) / 6.28318 + uVersatz, y = vP.y; vec3 zu = vWelt - cameraPosition; float weg = length(zu), flach = abs(dot(normalize(zu.xz + 1e-4), normalize(vP.xz)));
+      fragmentShader: `${KOPF} uniform float uWeit; uniform float uVersatz; varying vec3 vP; varying vec3 vWelt; ${HALB_GLSL}
+        void main() { if (verdeckt()) discard; float w = atan(vP.z, vP.x) / 6.28318 + uVersatz, y = vP.y; vec3 zu = vWelt - cameraPosition; float weg = length(zu), flach = abs(dot(normalize(zu.xz + 1e-4), normalize(vP.xz)));
           float feld = texture2D(uRausch, vec2(w * 3.0 + uZeit * 0.004, y / 900.0 + uVersatz)).r, a;      // Schauer fallen in Fahnen, nicht als gleichmäßige Wand
           ${feuer ? `float roh, f1 = texture2D(uRausch, vec2(w * floor(uWeit * 4.0) + y * 0.0012 + sin(y * 0.05 + uZeit * 0.4) * 0.012, y / 60.0 + uZeit * 0.09)).r, f2 = texture2D(uRausch, vec2(w * floor(uWeit * 27.0) - y * 0.004 + sin(y * 0.11 + uZeit * 0.7) * 0.03, y / 5.2 + uZeit * 1.05 + uVersatz)).r, f3 = texture2D(uRausch, vec2(w * floor(uWeit * 7.0) + y * 0.013 + uZeit * 0.05, y / 23.0 + uZeit * 0.31 - uVersatz)).r; roh = f2; f2 = f2 * 0.62 + f3 * 0.40;      // zwei Muster mit ungleicher Wiederholung – eines allein ergab ein Gitter
          

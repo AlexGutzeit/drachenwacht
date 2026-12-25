@@ -299,6 +299,7 @@ export function erzeugeSpiegelung({ wasser, uniforms, himmel, see, hoehe = 0, au
   let ziel = null, groesse = 0, durchgaenge = 0, frisch = false, ausgelassen = 0;   // frisch: im vorigen Bild neu gezeichnet
   const sichtfeld = new THREE.Frustum(), pv = new THREE.Matrix4(), seeKugel = new THREE.Sphere(new THREE.Vector3(see.x, hoehe, see.z), see.radius * 1.3);      // samt Ufer und Mündung (vorher 0,6: Fluss und Ufer zeigten ein altes Spiegelbild)
   const kam = new THREE.PerspectiveCamera(), texMatrix = new THREE.Matrix4(), rot = new THREE.Matrix4();
+  kam.userData.spiegel = true;      // vegetation.js richtet sich nur nach der Spielkamera
   const normal = new THREE.Vector3(0, 1, 0), mitte = new THREE.Vector3(0, hoehe, 0);
   const kPos = new THREE.Vector3(), blick = new THREE.Vector3(), sicht = new THREE.Vector3(), zielP = new THREE.Vector3();
   const ebene = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), farbeAlt = new THREE.Color();

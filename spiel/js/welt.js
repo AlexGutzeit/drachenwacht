@@ -9,6 +9,7 @@ import { LICHT, beiTageszeit, sonnenVersatz, tageszeitWerte } from "./tageszeit.
 import { erzeugeZufall } from "./zufall.js";
 import { erzeugeVegetation } from "./vegetation.js";
 import { RELIEF } from "./relief.js";
+import { WURF, wurfRauschen } from "./rauschkarte.js";
 import { SPUR_GLSL, spurUniformsEinhaengen } from "./spur.js";
 import { erzeugeUferTextur, erzeugeUferzier, erzeugeSpiegelung, erzeugeBergwald, bodenTexturen, UFER_WEITE, UFER_TIEFE_MAX } from "./landschaft.js";
 
@@ -387,7 +388,7 @@ export function erzeugeWelt({ szene, seed }) {
       uniforms: {
         uZennit: LICHT.uZennit, uHorizont: LICHT.uHorizont, uSonne: LICHT.uSonne, uSchein: LICHT.uSchein, uScheinWeit: LICHT.uScheinWeit,   // tageszeit.js
         uWolkeHell: LICHT.uWolkeHell, uWolkeDunkel: LICHT.uWolkeDunkel,
-        uZeit: { value: 0 }, uWolken: LICHT.uWolken, uSterne: LICHT.uSterne, uBlitz: LICHT.uBlitz, uVulkan: LICHT.uVulkan, uVRicht: { value: new THREE.Vector3(hohen.vulkanOrt ? hohen.vulkanOrt.x : 0, 260, hohen.vulkanOrt ? hohen.vulkanOrt.z : -1000).normalize() },
+        uWurf: WURF, uZeit: { value: 0 }, uWolken: LICHT.uWolken, uSterne: LICHT.uSterne, uBlitz: LICHT.uBlitz, uVulkan: LICHT.uVulkan, uVRicht: { value: new THREE.Vector3(hohen.vulkanOrt ? hohen.vulkanOrt.x : 0, 260, hohen.vulkanOrt ? hohen.vulkanOrt.z : -1000).normalize() },
       },
       vertexShader: `
         varying vec3 vRichtung;
@@ -409,8 +410,7 @@ export function erzeugeWelt({ szene, seed }) {
         // Claude 12.12.: Wolken (ziehende Schönwetterwolken aus vier Lagen Rauschen) und Sonnenscheibe –
         // der Himmel war ein leerer Verlauf
         float hHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float hRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hHash(i), hHash(i + vec2(1, 0)), f.x), mix(hHash(i + vec2(0, 1)), hHash(i + vec2(1, 1)), f.x), f.y); }
+        uniform highp sampler2D uWurf; ${wurfRauschen("hRausch")}
         float hFbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * hRausch(p); p = p * 2.03 + 17.0; a *= 0.5; } return s / 0.875; }
         void main() {
           vec3 dir = normalize(vRichtung);
@@ -614,11 +614,12 @@ export function erzeugeWelt({ szene, seed }) {
   geoOptik.setAttribute("aFarbH", new THREE.BufferAttribute(farbHO, 1));
   geoOptik.computeVertexNormals();
   const geländeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  const KARTE = { uKarteNah: { value: null }, uKarteFern: { value: null }, uKarteMass: { value: new THREE.Vector4(GROESSE, 6500, 0, 0) }, uKarteAn: { value: 0 } };
   // Struktur im Shader: Flecken auf drei Größenskalen (Wiesenflecken, Büschel, Körnung) – ortsfest, keine Textur nötig
   const bodenU = nurOptik(() => bodenTexturen());   // Gras-/Fels-/Sandtextur (landschaft.js), von allen Welten geteilt
   geländeMat.onBeforeCompile = (shader) => {
     spurUniformsEinhaengen(shader);
-    Object.assign(shader.uniforms, bodenU, { uHelle: LICHT.uHelle, uRelief: RELIEF.uRelief, uRGras: RELIEF.uRGras, uRFels: RELIEF.uRFels, uRSand: RELIEF.uRSand });
+    Object.assign(shader.uniforms, bodenU, KARTE, { uWurf: WURF, uHelle: LICHT.uHelle, uRelief: RELIEF.uRelief, uRGras: RELIEF.uRGras, uRFels: RELIEF.uRFels, uRSand: RELIEF.uRSand });
     shader.uniforms.uHoehlenOrte = { value: new THREE.Vector4(HÖHLEN_ORTE.wasser.x, HÖHLEN_ORTE.wasser.z, HÖHLEN_ORTE.feuer.x, HÖHLEN_ORTE.feuer.z) };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aFarbH;\nattribute vec2 aEis;\nvarying float vFarbH;\nvarying vec2 vEis;\nvarying vec3 vWeltPos;\nvarying float vWeltNormalY;")
@@ -629,12 +630,10 @@ export function erzeugeWelt({ szene, seed }) {
         varying float vFarbH;
         varying vec2 vEis;
         varying float vWeltNormalY;${SPUR_GLSL}
-        uniform sampler2D uTexGras, uTexFels, uTexSand, uRGras, uRFels, uRSand; uniform float uRelief; uniform float uHelle; float sandRelief = 0.0;
+        uniform sampler2D uTexGras, uTexFels, uTexSand, uRGras, uRFels, uRSand; uniform float uRelief; uniform float uHelle; float sandRelief = 0.0; uniform sampler2D uKarteNah, uKarteFern; uniform vec4 uKarteMass; uniform float uKarteAn;
         uniform vec4 uHoehlenOrte;
         uniform vec3 uMittelGras, uMittelFels, uMittelSand;
-        float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float gRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(gHash(i), gHash(i + vec2(1, 0)), f.x), mix(gHash(i + vec2(0, 1)), gHash(i + vec2(1, 1)), f.x), f.y); }`)
+        uniform highp sampler2D uWurf; ${wurfRauschen("gRausch")}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         // Claude 20.12.: Höhlenmaul – eine unregelmäßige Öffnung (rund 25 m breit, 20 m hoch) in der Felswand hinter dem Sims;
         // dahinter liegt der dunkle Innenraum (hoehlen.js). Nur Zeichnung: die Wand selbst bleibt fest.
@@ -652,23 +651,38 @@ export function erzeugeWelt({ szene, seed }) {
               // (derselbe Umriss steht in hoehlen.js maulUmriss – dort schließt der Felsgang an)
               float hk = 1.0 + 0.13 * sin(hw * 3.0 + 1.3) + 0.09 * sin(hw * 5.0 + 4.1) + 0.06 * sin(hw * 11.0 + 0.5) + 0.05 * sin(hw * 17.0 + 2.2);
               float he = sqrt(hu * hu / 156.25 + hv * hv / 400.0) / hk;
+              #ifndef BODEN_BACKEN
               if (he < 1.0) discard;
+              #endif
               maulSchatten = max(maulSchatten, (1.0 - smoothstep(1.0, 1.45, he)) * (1.0 - smoothstep(9.0, 18.0, hd)));
             }
           }
         }
         float bergFuell = 0.0;
+        // Claude 24.12. (Leistung): Auf Mittel und Niedrig steht die ganze folgende Rechnung fertig in einer Karte (backeBoden); hier kommt nur noch die Feinstruktur der Nähe dazu
+        #ifndef BODEN_BACKEN
+        if (uKarteAn > 0.5) {
+          vec2 q = vWeltPos.xz; float innen = step(max(abs(q.x), abs(q.y)), uKarteMass.x * 0.5 - 1.0); vec4 k = innen > 0.5 ? texture2D(uKarteNah, vec2(q.x, -q.y) / uKarteMass.x + 0.5) : texture2D(uKarteFern, vec2(q.x, -q.y) / uKarteMass.y + 0.5);
+          diffuseColor.rgb = k.rgb * k.rgb; float s = k.a * 2.0 - 1.0; bergFuell = clamp(s, 0.0, 1.0); float gras = clamp(-s, 0.0, 1.0), nah = 1.0 - smoothstep(45.0, 240.0, distance(cameraPosition, vWeltPos));
+          if (nah > 0.01) { if (gras > 0.03) diffuseColor.rgb *= mix(vec3(1.0), texture2D(uTexGras, q / 4.3).rgb / uMittelGras, gras * nah); if (bergFuell > 0.03) diffuseColor.rgb *= mix(vec3(1.0), texture2D(uTexFels, (vWeltNormalY < 0.7 ? vec2(dot(q, vec2(0.7071)), vWeltPos.y) : q) / 9.0).rgb / uMittelFels, bergFuell * nah * 0.8); }
+        } else
+        #endif
         {
           vec2 q = vWeltPos.xz;
+          #ifdef BODEN_BACKEN
+          #define ABSTAND 1e5
+          #else
+          #define ABSTAND distance(cameraPosition, vWeltPos)
+          #endif
           float gross = gRausch(q / 60.0) * 0.6 + gRausch(q / 27.0) * 0.4;
           float mittel = gRausch(q / 11.0 + 7.3);
           float fein = gRausch(q / 1.6 + 3.1) * 0.6 + gRausch(q / 0.7) * 0.4;
           // Claude 19.12.: die feine Körnung flimmerte auf fernen Hängen als Punktmuster – mit der Entfernung ausblenden
-          float nahAnteil = 1.0 - smoothstep(70.0, 280.0, distance(cameraPosition, vWeltPos));
+          float nahAnteil = 1.0 - smoothstep(70.0, 280.0, ABSTAND);
           fein = mix(0.5, fein, nahAnteil);
           // Claude 19.12. (Stufe 2): echte Texturen als FEINSTRUKTUR – nah fein gekachelt, fern grob (verdeckt die Kachelung);
           // geteilt durch ihre Mittelfarbe, damit die Farbgebung des Geländes unverändert bleibt
-          float texNah = 1.0 - smoothstep(45.0, 240.0, distance(cameraPosition, vWeltPos));
+          float texNah = 1.0 - smoothstep(45.0, 240.0, ABSTAND);
           vec3 tGras = mix(texture2D(uTexGras, q / 41.0).rgb, mix(texture2D(uTexGras, q / 4.3).rgb, texture2D(uTexGras, vec2(q.x * 0.799 - q.y * 0.602, q.x * 0.602 + q.y * 0.799) / 6.9 + 0.41).rgb, smoothstep(0.35, 0.65, mittel)), texNah) / uMittelGras;
           float sandAnteil = 0.0;
           // Claude 19.12.: Geröllfeld rund um die Höhlen – die Wiese reichte bis an die Felsbrocken, die Höhle stand wie
@@ -751,7 +765,11 @@ export function erzeugeWelt({ szene, seed }) {
             diffuseColor.rgb = mix(diffuseColor.rgb, eis, eisAnteil);
             bergFuell = max(bergFuell, eisAnteil);
           }
-          diffuseColor.rgb *= mix(vec3(1.0), tGras, (0.35 + 0.5 * gruen) * (1.0 - bergFuell) * (1.0 - sandAnteil));
+          float grasStark = (0.35 + 0.5 * gruen) * (1.0 - bergFuell) * (1.0 - sandAnteil);
+          diffuseColor.rgb *= mix(vec3(1.0), tGras, grasStark);
+          #ifdef BODEN_BACKEN
+          gl_FragColor = vec4(sqrt(clamp(diffuseColor.rgb, 0.0, 1.0)), 0.5 + 0.5 * (bergFuell - grasStark * (1.0 - bergFuell))); return;
+          #endif
         }
         diffuseColor.rgb *= 1.0 - 0.3 * maulSchatten;
         // Tornado-Spuren (spur.js): verkohlt mit Glutnestern bzw. nass mit Pfützen; ausgefranster Rand
@@ -780,7 +798,7 @@ export function erzeugeWelt({ szene, seed }) {
         // Claude 19.12.: Felsrelief je Bildpunkt – grob (immer) und fein (nur nah), damit Licht und Schatten Struktur zeigen
         if (bergFuell > 0.01) {
           vec2 bq = vWeltPos.xz;
-          float bNah = 1.0 - smoothstep(120.0, 520.0, distance(cameraPosition, vWeltPos));
+          float bNah = uKarteAn > 0.5 ? 0.0 : 1.0 - smoothstep(120.0, 520.0, distance(cameraPosition, vWeltPos));
           float c0 = gRausch(bq / 24.0 + 4.0), cx = gRausch((bq + vec2(2.5, 0.0)) / 24.0 + 4.0), cz = gRausch((bq + vec2(0.0, 2.5)) / 24.0 + 4.0);
           vec3 dW = vec3(c0 - cx, 0.0, c0 - cz) * 4.5;
           if (bNah > 0.0) {
@@ -826,7 +844,22 @@ export function erzeugeWelt({ szene, seed }) {
     return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
   };
   gelände.receiveShadow = true;
-  szene.add(gelände); kachle(gelände, 6, GROESSE);
+  szene.add(gelände); kachle(gelände, 4, GROESSE);
+  /** Bodenkarte (Claude 24.12.2026, Leistung): Farbe des Geländes von oben in zwei Texturen zeichnen – innen 0,73 m je Bildpunkt, das Umland 3,2 m. Alpha: > 0,5 Fels, < 0,5 Gras (Stärke der
+   *  Feinstruktur). Erst wenn die Texturen geladen sind; einmal je Welt, nur wenn Mittel/Niedrig sie braucht. */
+  let karteSoll = false, karteFertig = false;
+  function backeBoden(renderer) {
+    if (karteFertig || ![bodenU.uTexGras, bodenU.uTexFels, bodenU.uTexSand].every(u => u.value.image && u.value.image.width > 1)) return karteFertig;
+    nurOptik(() => {
+      const stoff = geländeMat.clone(); stoff.onBeforeCompile = geländeMat.onBeforeCompile; stoff.defines = { ...stoff.defines, BODEN_BACKEN: 1 }; stoff.side = THREE.DoubleSide;
+      const buehne = new THREE.Scene(), kam = new THREE.OrthographicCamera(), alt = renderer.getRenderTarget(), schatten = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+      const innen = new THREE.Mesh(geoOptik, stoff), aussen = umlandMerk ? new THREE.Mesh(umlandMerk.geometry, stoff) : null; innen.frustumCulled = false; buehne.add(innen); if (aussen) { aussen.frustumCulled = false; aussen.position.y = -2; buehne.add(aussen); }
+      kam.up.set(0, 0, -1); kam.position.set(0, 3000, 0); kam.lookAt(0, 0, 0); kam.near = 1; kam.far = 6000;
+      for (const [u, g] of [[KARTE.uKarteNah, GROESSE], [KARTE.uKarteFern, 6500]]) { kam.left = kam.bottom = -g / 2; kam.right = kam.top = g / 2; kam.updateProjectionMatrix(); const z = new THREE.WebGLRenderTarget(2048, 2048, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 }); renderer.setRenderTarget(z); renderer.clear(); renderer.render(buehne, kam); u.value = z.texture; geoOptik.addEventListener("dispose", () => z.dispose()); }
+      renderer.setRenderTarget(alt); renderer.shadowMap.autoUpdate = schatten; stoff.dispose(); karteFertig = true;
+    });
+    return true;
+  }
   /** Ausschnitt des Bodens viermal feiner zeichnen (Claude 23.12.2026, Flussmündung: auf dem 5-m-Netz lief die Wasserlinie im Zickzack). Grenzen auf dem 5-m-Raster;
    *  form(x, z) = genaue Höhe; zum Rand hin geht sie ins grobe Netz über, damit keine Lücke klafft. Nur Zeichnung, nur im Browser. */
   let fein = null;
@@ -851,7 +884,7 @@ export function erzeugeWelt({ szene, seed }) {
       gelände.add(m);
     });
   }
-  let umlandHoehe = null;
+  let umlandHoehe = null, umlandMerk = null;
   // Umland-Gebirge (nur Zeichnung): grobes Netz (50 m) rund um das Spielgelände bis in den Dunst, gleiche Farben und
   // derselbe Shader. Es beginnt etwas unter dem Rand des feinen Netzes (Schürze), damit an der Naht keine Lücken klaffen.
   nurOptik(() => {
@@ -892,8 +925,8 @@ export function erzeugeWelt({ szene, seed }) {
       return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
     };
     const umlandNetz = new THREE.Mesh(g, geländeMat); umlandNetz.renderOrder = 2;
-    umlandNetz.name = "umland";
-    szene.add(umlandNetz); kachle(umlandNetz, 9, AUSSEN);
+    umlandNetz.name = "umland"; umlandMerk = umlandNetz;
+    szene.add(umlandNetz); kachle(umlandNetz, 5, AUSSEN);
   });
 
   // ---- Felsen, Bäume, Büsche, Gras, Blumen: vegetation.js (Quaternius-Naturpaket, Detail nur nah an der Kamera)
@@ -914,7 +947,7 @@ export function erzeugeWelt({ szene, seed }) {
     }
     return n ? summe / n : 0;
   })();
-  const wasserUniforms = { uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: LICHT.uSonne, uSpHorizont: LICHT.uSpHorizont, uSpZenit: LICHT.uSpZenit, uGlanz: LICHT.uGlanz, uWasserLicht: LICHT.uWasserLicht,
+  const wasserUniforms = { uWurf: WURF, uZeit: { value: 0 }, uUfer: { value: uferBasis }, uSonne: LICHT.uSonne, uSpHorizont: LICHT.uSpHorizont, uSpZenit: LICHT.uSpZenit, uGlanz: LICHT.uGlanz, uWasserLicht: LICHT.uWasserLicht,
     // Claude 12.12.: See-Mitte/-Radius/-Tiefe für Tiefenfarbe und Uferschaum
     uSee: { value: new THREE.Vector4(hohen.see.x, hohen.see.z, hohen.see.radius, hohen.see.tiefe + 3.5) },
     // Claude 19.12.: gezeichnete Wassertiefe rund um den See (das Ufer ist kein Kreis mehr) + Spiegelung (landschaft.js)
@@ -959,9 +992,7 @@ export function erzeugeWelt({ szene, seed }) {
         vec3 aces(vec3 x) {
           return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
         }
-        float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float wRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y); }
+        uniform highp sampler2D uWurf; ${wurfRauschen("wRausch")}
         // Wellenhöhe aus wandernden Rausch-Lagen (zwei Richtungen) – daraus die Neigung je Bildpunkt
         float wellen(vec2 p) {
           return wRausch(p * 0.22 + vec2(uZeit * 0.35, uZeit * 0.12)) * 0.55
@@ -1068,7 +1099,9 @@ export function erzeugeWelt({ szene, seed }) {
       if (zier.bergwald) zier.bergwald.setzeAnteil(stufe >= 2 ? 1 : stufe === 1 ? 0.6 : 0.35); },
     zier,         // für Tests (Anzahl Halme, Spiegelgröße)
     /** vor jedem Hauptbild aufrufen (main.js): zeichnet bei Bedarf das Spiegelbild für den See */
-    vorZeichnen: (renderer, szeneJetzt, kamera) => zier.spiegel.vorZeichnen(renderer, szeneJetzt, kamera),
+    vorZeichnen: (renderer, szeneJetzt, kamera) => { if (karteSoll && !karteFertig) backeBoden(renderer); KARTE.uKarteAn.value = karteSoll && karteFertig ? 1 : 0; return zier.spiegel.vorZeichnen(renderer, szeneJetzt, kamera); },
+    setzeBodenKarte: (an) => { karteSoll = !!an; },      // Mittel und Niedrig: vorgerechnete Bodenfarbe
+    bodenKarte: () => ({ soll: karteSoll, fertig: karteFertig, an: KARTE.uKarteAn.value }),
     pflanzen,     // für Tests (erzwingeStufe, info)
     // gezeichnetes Gelände (baeche.js): feines Netz innen; hoeheWeit nimmt außerhalb davon das grobe Umland-Netz
     gelaendeNetz: { netz: gelände, groesse: GROESSE, segmente: SEGMENTE_OPTIK, hoehe: (x, z) => (fein && x > fein.x0 && x < fein.x1 && z > fein.z0 && z < fein.z1 ? fein.hoehe(x, z) : netzHoehe(x, z)), roh: hv, verfeinere,

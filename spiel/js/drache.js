@@ -313,8 +313,11 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
   // Gruppenposition (der Flug addiert seine neue Position – so stimmt es auch einen Schritt später)
   const FLUEGEL_KNOCHEN = ["wing2_L", "wing3_L", "wing5_L", "wing2_R", "wing3_R", "wing5_R"].map(K).filter(Boolean);
   const _fpListe = FLUEGEL_KNOCHEN.map(() => new THREE.Vector3());
+  const FLUEGEL_KETTE = []; for (const b of FLUEGEL_KNOCHEN) { const kette = []; for (let k = b; k && k !== gruppe; k = k.parent) kette.unshift(k); for (const k of kette) if (!FLUEGEL_KETTE.includes(k)) FLUEGEL_KETTE.push(k); }
   function fluegelPunkte() {
-    FLUEGEL_KNOCHEN.forEach((b, i) => b.getWorldPosition(_fpListe[i]).sub(gruppe.position));
+    // Claude 24.12.: jeden Knochen der Ketten einmal rechnen (getWorldPosition rechnete für jeden der sechs Punkte die ganze Kette samt Rumpf neu – gleiches Ergebnis, ein Viertel der Arbeit)
+    gruppe.updateWorldMatrix(true, false); for (const k of FLUEGEL_KETTE) k.updateWorldMatrix(false, false);
+    FLUEGEL_KNOCHEN.forEach((b, i) => _fpListe[i].setFromMatrixPosition(b.matrixWorld).sub(gruppe.position));
     return _fpListe;
   }
 

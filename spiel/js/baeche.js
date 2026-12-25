@@ -15,6 +15,7 @@
 import * as THREE from "three";
 import { LICHT, DUNST_ADDITIV } from "./tageszeit.js";
 import { nurOptik } from "./welt.js";
+import { WURF, wurfRauschen } from "./rauschkarte.js";
 import { lavafeldRissSpitzen, LAVAFELD_HALBACHSEN } from "./lavaspalte.js";
 
 const RASTER = 4;                 // m: Raster der Wegsuche
@@ -311,10 +312,10 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
       gl_Position = projectionMatrix * mvPosition;
       #include <fog_vertex>
     }`;
+  const mitWurf = (u) => Object.assign(u, { uWurf: WURF });      // nach dem Zusammenlegen anhängen: merge() würde die Textur kopieren
   const RAUSCHEN = `
     float bHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float bRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-      return mix(mix(bHash(i), bHash(i + vec2(1, 0)), f.x), mix(bHash(i + vec2(0, 1)), bHash(i + vec2(1, 1)), f.x), f.y); }`;
+    uniform highp sampler2D uWurf; ${wurfRauschen("bRausch")}`;
 
   /** Gras und gezeichnete Fichten aus dem Bett nehmen (nur Zeichnung). */
   function haltFrei(punkte, halb) {
@@ -380,7 +381,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
       haltFrei(punkte, 9);
       info.bach = { punkte: punkte.length, laenge: punkte.length * 2, tiefsterEinschnitt: +Math.max(...boden.map((b, i) => b - sohle[i])).toFixed(1) };
       const wasserMaterial = (stehend) => { const mat = new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uEnde: { value: stehend ? 1e9 : laengeFluss }, uUferBei: { value: stehend ? 1e9 : laengeUfer } }]),
+        uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uEnde: { value: stehend ? 1e9 : laengeFluss }, uUferBei: { value: stehend ? 1e9 : laengeUfer } }])),
         vertexShader: SCHATTIERER_KOPF,
         fragmentShader: `
           uniform float zeit; uniform float uEnde; uniform float uUferBei;
@@ -681,7 +682,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
           return mix(lavaHoeheEin(x, s + 61.0, st, lavaZug(st, zeit, 1.0)), lavaHoeheEin(x, s, st, lavaZug(st, zeit, 0.0)), w);
         }`;
       const mat = new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]),
+        uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }])),
         vertexShader: `
           uniform float zeit;
           attribute float aSteil; attribute vec3 aRicht; attribute float aHeiss; attribute float aDick;
@@ -793,7 +794,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
       (fe.zeitMaterialien ??= []).push(mat);
       // Lichthof: Die Glut strahlt auf Ufer und Umgebung ab – ein breites, weiches, aufaddiertes Band über dem Strom
       const hofMat = new THREE.ShaderMaterial({
-        uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]),
+        uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }])),
         vertexShader: SCHATTIERER_KOPF,
         fragmentShader: `
           uniform float zeit;
@@ -834,8 +835,8 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         tg.setIndex(index);
         const sp = []; for (let i = 0; i < 5; i++) sp.push(spalten[i] ? new THREE.Vector4(...spalten[i]) : new THREE.Vector4(1e4, 1e4, 1e4, 1e4));
         const fladenMat = new THREE.ShaderMaterial({
-          uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uZu: { value: zu }, uTrieb: { value: trieb },
-            uSpalten: { value: sp }, uRandMass: { value: new THREE.Vector3(...randMass) }, uGross: { value: gross }, uWulst: { value: wulst } }]),
+          uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uZu: { value: zu }, uTrieb: { value: trieb },
+            uSpalten: { value: sp }, uRandMass: { value: new THREE.Vector3(...randMass) }, uGross: { value: gross }, uWulst: { value: wulst } }])),
           vertexShader: `
             uniform float zeit;
             attribute float aRand; attribute vec3 aRicht; attribute float aHub; uniform float uWulst;
@@ -1075,8 +1076,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         const spiegelY = rand + 0.5;                                                       // der Lavasee steht bis zur Schwelle und läuft dort über
         const GLUT = `
           float kHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-          float kRausch(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(kHash(i), kHash(i + vec2(1, 0)), f.x), mix(kHash(i + vec2(0, 1)), kHash(i + vec2(1, 1)), f.x), f.y); }
+          uniform highp sampler2D uWurf; ${wurfRauschen("kRausch")}
           float kSchollen(vec2 p) {
             vec2 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0;
             for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
@@ -1097,7 +1097,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
           vec3 kAces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }`;
         // Lavasee: Schollen treiben langsam im Kreis, in der Mitte brodelt es (beim Ausbruch reißt die Kruste auf)
         const seeMat = new THREE.ShaderMaterial({
-          uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }]),
+          uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 } }])),
           vertexShader: `
             varying vec2 vOrt;
             #include <common>
@@ -1154,7 +1154,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
           #include <fog_pars_vertex>`;
         // Fontäne
         const fontMat = new THREE.ShaderMaterial({
-          uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uDauer: { value: 13 }, uOrt: { value: new THREE.Vector3(vk.x, spiegelY + 2, vk.z) }, uMass: { value: 900 } }]),
+          uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uDauer: { value: 13 }, uOrt: { value: new THREE.Vector3(vk.x, spiegelY + 2, vk.z) }, uMass: { value: 900 } }])),
           vertexShader: `${KOPF}
             void main() {
               float leben = aFlug.y, tau = mod(zeit - aFlug.x, leben), geburt = zeit - tau;
@@ -1195,7 +1195,7 @@ export function erzeugeBaeche({ szene, hohen, hoehlen, lavaspalte, lavafeldAbsta
         gruppe.add(fontaene);
         // Asche und Rauch
         const rauchMat = new THREE.ShaderMaterial({
-          uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uDauer: { value: 16 }, uOrt: { value: new THREE.Vector3(vk.x, spiegelY + 12, vk.z) }, uMass: { value: 900 } }]),
+          uniforms: mitWurf(THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { zeit: { value: 0 }, uDauer: { value: 16 }, uOrt: { value: new THREE.Vector3(vk.x, spiegelY + 12, vk.z) }, uMass: { value: 900 } }])),
           vertexShader: `${KOPF}
             void main() {
               float leben = aFlug.y, tau = mod(zeit - aFlug.x, leben), geburt = zeit - tau;

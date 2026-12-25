@@ -9,6 +9,7 @@ import { rauschTextur } from "./braende.js";
 import { LICHT } from "./tageszeit.js";
 import { TORNADO_SCHRITTE, HELL, DUNKEL } from "./tornadobild.js";
 import { setzeTornadoZusatzlicht } from "./tornado-modell.js";
+import { HALB, HALB_GLSL, meldeHalbbild } from "./halbbild.js";
 
 let zz = 90210; const zufall = () => { zz = (Math.imul(zz, 1664525) + 1013904223) >>> 0; return zz / 4294967296; };
 const zw = (a, b) => a + (b - a) * zufall();
@@ -19,8 +20,8 @@ const KNALL_NAEHE = 0.20;   // ab dieser Nähe (0 = Ränder berühren sich, 1 = 
 
 export function erzeugeTornadoprall(o) { return ohneSpielZufall(() => baue(o)); }
 function baue({ szene, hoehe, ton }) {
-  const gruppe = new THREE.Group(); gruppe.name = "Tornadoprall"; gruppe.visible = false; szene.add(gruppe);
-  const U = { uZeit: { value: 0 }, uMitte: { value: new THREE.Vector3() }, uR0: { value: 27 }, uAuf: { value: 0 }, uDeck: { value: 0 }, uFort: { value: 0 }, uWucht: { value: 0 }, uFeuer: { value: new THREE.Vector2(20, 0) }, uWasser: { value: new THREE.Vector2(-20, 0) },
+  const gruppe = new THREE.Group(); gruppe.name = "Tornadoprall"; meldeHalbbild(gruppe); gruppe.visible = false; szene.add(gruppe);
+  const U = { ...HALB, uZeit: { value: 0 }, uMitte: { value: new THREE.Vector3() }, uR0: { value: 27 }, uAuf: { value: 0 }, uDeck: { value: 0 }, uFort: { value: 0 }, uWucht: { value: 0 }, uFeuer: { value: new THREE.Vector2(20, 0) }, uWasser: { value: new THREE.Vector2(-20, 0) },
     uBlitzOrt: { value: new THREE.Vector3() }, uBl: { value: 0 }, uRausch: { value: rauschTextur() }, uSonne: LICHT.uSonne, uHell: HELL, uDunkel: DUNKEL, uSchritte: TORNADO_SCHRITTE };
   const KOPF = `uniform float uZeit; uniform vec3 uMitte; uniform float uR0; uniform float uAuf; uniform float uDeck; uniform float uFort; uniform float uWucht; uniform vec2 uFeuer; uniform vec2 uWasser; uniform vec3 uBlitzOrt; uniform float uBl; uniform sampler2D uRausch; uniform vec3 uSonne; uniform vec3 uHell; uniform vec3 uDunkel; uniform float uSchritte;
     #define HOCH ${HOCH.toFixed(1)}
@@ -32,7 +33,7 @@ function baue({ szene, hoehe, ton }) {
   const stoff = (innen, hut) => new THREE.ShaderMaterial({ uniforms: U, ...MISCH, side: innen ? THREE.BackSide : THREE.FrontSide, depthTest: !innen,
     vertexShader: `${KOPF} varying vec3 vOrt; void main() { float hoch = HOCH * uAuf, y0 = ${hut ? "hoch * 0.46" : "-5.0"}, y1 = ${hut ? "hoch * 1.10 + 1.0" : "hoch * 0.46 + 0.5"}, B = ${hut ? "OBEN" : "UNTEN"}; vec3 p = uMitte + vec3(position.x * B * 1.02, mix(y0, y1, position.y), position.z * B * 1.02); vOrt = p; vec3 k = cameraPosition - uMitte; bool drin = length(k.xz) < B * 1.04 + 1.0 && k.y > y0 - 1.0 && k.y < y1 + 1.0;
       gl_Position = uDeck > 0.01 && drin == ${innen ? "true" : "false"} ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }`,
-    fragmentShader: `${KOPF} varying vec3 vOrt;
+    fragmentShader: `${KOPF} varying vec3 vOrt; ${HALB_GLSL}
       float streu(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
       float tief(vec2 q, float y, float stufe) { float k = floor(y), f = y - k; f = f * f * (3.0 - 2.0 * f); return mix(textureLod(uRausch, q + vec2(k * 0.371, k * 0.713), stufe).r, textureLod(uRausch, q + vec2((k + 1.0) * 0.371, (k + 1.0) * 0.713), stufe).r, f); }
       // Halbmesser: unten auseinandergedrückt, schlanker Stamm, oben rollt der Hut nach außen
@@ -45,7 +46,7 @@ function baue({ szene, hoehe, ton }) {
       void main() { vec3 o = cameraPosition - uMitte, d = normalize(vOrt - cameraPosition); float a = dot(d.xz, d.xz) + 1e-6, b = dot(o.xz, d.xz), dy = abs(d.y) < 1e-4 ? 1e-4 : d.y, hoch = HOCH * uAuf, rest = 1.0; vec3 summe = vec3(0.0), so = normalize(uSonne + vec3(0.0, 0.25, 0.0));
         vec3 sonne = max(mix(vec3(max(uHell.r, max(uHell.g, uHell.b))), uHell, 0.5), vec3(0.28, 0.33, 0.42)), schatten = max(uDunkel, vec3(0.15, 0.18, 0.25));
         { float B = ${hut ? "OBEN" : "UNTEN"}, y0 = ${hut ? "hoch * 0.46" : "-4.0"}, y1 = ${hut ? "hoch * 1.10" : "hoch * 0.46"}, disc = b * b - a * (dot(o.xz, o.xz) - B * B); if (disc <= 0.0) discard;
-          float q = sqrt(disc), ya = (y0 - o.y) / dy, yb = (y1 - o.y) / dy, t0 = max(max(0.0, (-b - q) / a), min(ya, yb)), t1 = min((-b + q) / a, max(ya, yb)); if (t1 <= t0) discard;
+          float q = sqrt(disc), ya = (y0 - o.y) / dy, yb = (y1 - o.y) / dy, t0 = max(max(0.0, (-b - q) / a), min(ya, yb)), t1 = min((-b + q) / a, min(szeneWeit(d), max(ya, yb))); if (t1 <= t0) discard;
           float N = clamp(uSchritte * 0.60, 7.0, 24.0), dt = (t1 - t0) / N, t = t0 + dt * mix(0.5, streu(floor(gl_FragCoord.xy) + 5.588 * floor(mod(uZeit * 60.0, 32.0))), 0.9);
           for (int i = 0; i < 24; i++) { if (float(i) >= N || rest < 0.03) break; vec3 p = o + d * t; float n, rho, dichte = dampf(p, n, rho);
             if (dichte > 0.01) { float h = clamp(p.y / (hoch + 1.0), 0.0, 1.0), n2, r2, al = 1.0 - exp(-dichte * dt * ${hut ? "0.105" : "0.17"}), sch = uSchritte > 24.0 ? exp(-1.5 * dampf(p + so * uR0 * 0.55, n2, r2)) : clamp(0.55 + 0.45 * dot(normalize(p.xz + 1e-3), so.xz) * rho, 0.0, 1.0);
@@ -67,22 +68,22 @@ function baue({ szene, hoehe, ton }) {
       vec3 bahn(float t, float glut) { vec2 seite = normalize((glut > 0.5 ? uFeuer : uWasser) + 1e-3); float w = atan(seite.y, seite.x) + (iZ.x - 0.5) * 4.4, v = 12.0 + 34.0 * iZ.y * iZ.y, hoch = 22.0 + 36.0 * iZ.z; return vec3(cos(w) * (uR0 * 0.55 + v * t), 6.0 + 34.0 * iY + hoch * t - 9.0 * t * t, sin(w) * (uR0 * 0.55 + v * t)); }
       void main() { vGlut = step(0.5, iZ.w); float dauer = 2.6 + 2.2 * iY, l = fract(uZeit / dauer + iZ.w * 13.0), t = l * dauer; vec3 p = uMitte + bahn(t, vGlut), q = uMitte + bahn(t + 0.05, vGlut); vec4 mv = viewMatrix * vec4(p, 1.0); vec2 v = (viewMatrix * vec4(q - p, 0.0)).xy, L = normalize(v + 1e-4); float gr = max((vGlut > 0.5 ? 0.40 + 1.10 * iZ.x * iZ.x : 0.40 + 1.2 * iZ.x * iZ.x), -mv.z * 0.0017), lang = vGlut > 0.5 ? 2.0 + length(v) * 1.1 / gr : 1.5 + length(v) * 0.7 / gr;
         mv.xy += L * position.y * gr * lang + vec2(-L.y, L.x) * position.x * gr; vU = position.xy * 2.0; vAlt = l; vA = smoothstep(0.0, 0.06, l) * (1.0 - smoothstep(0.70, 1.0, l)) * step(fract(iZ.y * 7.13 + iY), uFlug); gl_Position = vA > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`,
-    fragmentShader: `${KOPF} varying vec2 vU; varying float vA; varying float vGlut; varying float vAlt; void main() { float a = smoothstep(1.0, 0.15, length(vU)) * vA; if (a < 0.02) discard; if (vGlut > 0.5) { vec3 c = mix(vec3(1.0, 0.86, 0.50), vec3(1.0, 0.26, 0.03), smoothstep(0.0, 0.65, vAlt)); gl_FragColor = vec4(c * a * (1.35 - 0.6 * vAlt), a * 0.30); }
+    fragmentShader: `${KOPF} varying vec2 vU; varying float vA; varying float vGlut; varying float vAlt; ${HALB_GLSL} void main() { float a = smoothstep(1.0, 0.15, length(vU)) * vA; if (a < 0.02 || verdeckt()) discard; if (vGlut > 0.5) { vec3 c = mix(vec3(1.0, 0.86, 0.50), vec3(1.0, 0.26, 0.03), smoothstep(0.0, 0.65, vAlt)); gl_FragColor = vec4(c * a * (1.35 - 0.6 * vAlt), a * 0.30); }
         else { vec3 c = mix(max(uDunkel, vec3(0.2, 0.26, 0.36)), vec3(max(uHell.r, max(uHell.g, uHell.b))) * vec3(0.90, 0.97, 1.0), 0.65); a *= 0.62; gl_FragColor = vec4(c * a, a * 0.85); } }` }));
   fetzen.frustumCulled = false; fetzen.renderOrder = 14; gruppe.add(fetzen);
   // ================================================================ Druckwelle: Staub- und Dampfwall, der dem Gelände folgt, davor die flüchtige Dampfhülle in der Luft
   const BALLEN = 150, wellen = [0, 1].map(() => {
     const g = new THREE.InstancedBufferGeometry(), ort = new THREE.InstancedBufferAttribute(new Float32Array(BALLEN * 4), 4).setUsage(THREE.DynamicDrawUsage), wurf = Float32Array.from({ length: BALLEN * 4 }, zufall);
     g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("iO", ort); g.setAttribute("iZ", new THREE.InstancedBufferAttribute(wurf, 4)); g.instanceCount = BALLEN;
-    const u = { uAlt: { value: 0 }, uStark: { value: 0 }, uRausch: U.uRausch, uHell: HELL, uDunkel: DUNKEL }, m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, ...MISCH,
+    const u = { ...HALB, uAlt: { value: 0 }, uStark: { value: 0 }, uRausch: U.uRausch, uHell: HELL, uDunkel: DUNKEL }, m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, ...MISCH,
       vertexShader: "attribute vec4 iO; attribute vec4 iZ; uniform float uAlt; varying vec2 vU; varying vec4 vZ; varying float vNah; void main() { vZ = iZ; float w = iZ.x * 6.283 + uAlt * (iZ.y - 0.5) * 1.6, c = cos(w), s = sin(w); vU = position.xy; vec2 e = mat2(c, s, -s, c) * position.xy; vec4 mv = viewMatrix * vec4(iO.xyz, 1.0); vNah = smoothstep(4.0, 26.0, -mv.z); mv.xy += e * iO.w; gl_Position = projectionMatrix * mv; }",
-      fragmentShader: `uniform float uAlt; uniform float uStark; uniform sampler2D uRausch; uniform vec3 uHell; uniform vec3 uDunkel; varying vec2 vU; varying vec4 vZ; varying float vNah;
-        void main() { float n = texture2D(uRausch, vU * 0.17 + vZ.xy * 7.0 + vec2(0.0, uAlt * 0.03)).r * 0.6 + texture2D(uRausch, vU * 0.42 + vZ.zw * 5.0).r * 0.4; n = clamp((n - 0.5) * 2.2 + 0.5, 0.0, 1.0); float a = smoothstep(0.0, 0.55, 1.0 - length(vU) + (n - 0.5) * 0.9) * smoothstep(1.0, 0.80, length(vU)) * uStark * vNah * (0.35 + 0.35 * vZ.w); if (a < 0.01) discard;
+      fragmentShader: `uniform float uAlt; uniform float uStark; uniform sampler2D uRausch; uniform vec3 uHell; uniform vec3 uDunkel; varying vec2 vU; varying vec4 vZ; varying float vNah; ${HALB_GLSL}
+        void main() { if (verdeckt()) discard; float n = texture2D(uRausch, vU * 0.17 + vZ.xy * 7.0 + vec2(0.0, uAlt * 0.03)).r * 0.6 + texture2D(uRausch, vU * 0.42 + vZ.zw * 5.0).r * 0.4; n = clamp((n - 0.5) * 2.2 + 0.5, 0.0, 1.0); float a = smoothstep(0.0, 0.55, 1.0 - length(vU) + (n - 0.5) * 0.9) * smoothstep(1.0, 0.80, length(vU)) * uStark * vNah * (0.35 + 0.35 * vZ.w); if (a < 0.01) discard;
           float h = max(uHell.r, max(uHell.g, uHell.b)); vec3 c = mix(uDunkel * vec3(0.62, 0.58, 0.54), mix(vec3(h), uHell, 0.35) * vec3(0.88, 0.83, 0.76), clamp(0.10 + 1.05 * n, 0.0, 1.0)); gl_FragColor = vec4(c * a, a); }` }));
     m.frustumCulled = false; m.visible = false; m.renderOrder = 11.5; gruppe.add(m);
-    const hu = { uStark: { value: 0 }, uHell: HELL }, h = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 18), new THREE.ShaderMaterial({ uniforms: hu, ...MISCH, side: THREE.DoubleSide,
+    const hu = { ...HALB, uStark: { value: 0 }, uHell: HELL }, h = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 18), new THREE.ShaderMaterial({ uniforms: hu, ...MISCH, side: THREE.DoubleSide,
       vertexShader: "varying vec3 vN; varying vec3 vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = position; gl_Position = projectionMatrix * viewMatrix * w; }",
-      fragmentShader: "uniform float uStark; uniform vec3 uHell; varying vec3 vN; varying vec3 vP; void main() { float r = 1.0 - abs(dot(normalize(vN), normalize(vP - cameraPosition))), a = smoothstep(0.05, 0.62, r) * smoothstep(1.0, 0.62, r) * 0.34 * uStark; if (a < 0.006) discard; gl_FragColor = vec4(max(uHell, vec3(0.35)) * a, a * 0.7); }" }));
+      fragmentShader: HALB_GLSL + "\nuniform float uStark; uniform vec3 uHell; varying vec3 vN; varying vec3 vP; void main() { if (verdeckt()) discard; float r = 1.0 - abs(dot(normalize(vN), normalize(vP - cameraPosition))), a = smoothstep(0.05, 0.62, r) * smoothstep(1.0, 0.62, r) * 0.34 * uStark; if (a < 0.006) discard; gl_FragColor = vec4(max(uHell, vec3(0.35)) * a, a * 0.7); }" }));
     h.frustumCulled = false; h.visible = false; h.renderOrder = 14; gruppe.add(h);
     return { m, u, ort, wurf, h, hu, alt: -1, wucht: 0, x: 0, y: 0, z: 0 };
   });
@@ -93,8 +94,8 @@ function baue({ szene, hoehe, ton }) {
   // ================================================================ Blitze zwischen den Rüsseln: Band zur Kamera, heller Kern mit Hof
   const S = 22, AESTE = 3, V = (S + 1) * 2 * (1 + AESTE), blitze = [0, 1].map(() => {
     const g = new THREE.BufferGeometry(), ort = new THREE.BufferAttribute(new Float32Array(V * 3), 3).setUsage(THREE.DynamicDrawUsage), qu = [], ix = []; for (let a = 0; a <= AESTE; a++) for (let i = 0; i <= S; i++) { qu.push(-1, a ? 0.45 : 1, 1, a ? 0.45 : 1); if (i < S) { const k = (a * (S + 1) + i) * 2; ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
-    g.setAttribute("position", ort); g.setAttribute("uv", new THREE.Float32BufferAttribute(qu, 2)); g.setIndex(ix); const u = { uKraft: { value: 0 } }, m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, ...MISCH, side: THREE.DoubleSide, vertexShader: "varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
-      fragmentShader: "uniform float uKraft; varying vec2 vU; void main() { float q = abs(vU.x), a = (smoothstep(0.17, 0.05, q) + 0.34 * pow(1.0 - q, 2.6)) * uKraft * vU.y; if (a < 0.006) discard; gl_FragColor = vec4(mix(vec3(0.46, 0.60, 1.0), vec3(0.95, 0.97, 1.0), smoothstep(0.24, 0.06, q)) * a, a * 0.2); }" })); m.frustumCulled = false; m.visible = false; m.renderOrder = 14; gruppe.add(m);
+    g.setAttribute("position", ort); g.setAttribute("uv", new THREE.Float32BufferAttribute(qu, 2)); g.setIndex(ix); const u = { ...HALB, uKraft: { value: 0 } }, m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, ...MISCH, side: THREE.DoubleSide, vertexShader: "varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }",
+      fragmentShader: HALB_GLSL + "\nuniform float uKraft; varying vec2 vU; void main() { if (verdeckt()) discard; float q = abs(vU.x), a = (smoothstep(0.17, 0.05, q) + 0.34 * pow(1.0 - q, 2.6)) * uKraft * vU.y; if (a < 0.006) discard; gl_FragColor = vec4(mix(vec3(0.46, 0.60, 1.0), vec3(0.95, 0.97, 1.0), smoothstep(0.24, 0.06, q)) * a, a * 0.2); }" })); m.frustumCulled = false; m.visible = false; m.renderOrder = 14; gruppe.add(m);
     return { m, u, ort, alt: -1, doppelt: 9 };
   });
   const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _r = new THREE.Vector3(), _q = new THREE.Vector3(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), haupt = Array.from({ length: S + 1 }, () => new THREE.Vector3());

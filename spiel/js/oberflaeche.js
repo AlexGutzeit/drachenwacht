@@ -223,7 +223,7 @@ export function erzeugeOberflaeche() {
   function pruefeHinweis() {
     if (el.hinweisAnzeige.hidden) return;
     if (performance.now() > hinweisBis) el.hinweisAnzeige.hidden = true;
-    else reiheUnter(el.hinweisAnzeige, ["runden-zeit", "schluss-stand", "tdm-stand", "ei-stand", "katapult-anzeige", "tornado-anzeige", "ring-anzeige", "abschuss-meldungen"]);      // lag am Handy auf diesen Anzeigen (24.12.)
+    else reiheUnter(el.hinweisAnzeige, ["runden-zeit", "schluss-stand", "tdm-stand", "ei-stand", "katapult-anzeige", "tornado-anzeige", "ring-anzeige", "abschuss-meldungen", "radar", "tornado-ruf-knopf"]);      // lag am Handy auf diesen Anzeigen (24.12.)
   }
 
   // Etappe 5a: großer Hinweis „Tippen oder Taste drücken zum Abheben“

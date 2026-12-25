@@ -46,17 +46,16 @@ function erzeugeArt(szene, teile, kapazitaet, schatten) {
     szene.add(im);
     return im;
   });
+  // Claude 24.12.: Rinde und Laub derselben Pflanze stehen am selben Ort – ein gemeinsamer Puffer statt je Teil einer (halb so viel hochzuladen)
+  const lage = meshes[0].instanceMatrix; for (const im of meshes) im.instanceMatrix = lage;
   return {
-    setze(i, matrix) { for (const im of meshes) im.setMatrixAt(i, matrix); },
+    setze(i, matrix) { matrix.toArray(lage.array, i * 16); },
     anzahl(n) {
-      for (const im of meshes) {
-        im.count = n; im.visible = n > 0;      // leere Arten kosteten je Bild eine volle Material-Einrichtung (23.12.)
-        // nur den belegten Teil hochladen
-        im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, n * 16);
-        im.instanceMatrix.needsUpdate = true;
-      }
+      for (const im of meshes) { im.count = n; im.visible = n > 0; }      // leere Arten kosteten je Bild eine volle Material-Einrichtung (23.12.)
+      if (!n) return;
+      lage.clearUpdateRanges(); lage.addUpdateRange(0, n * 16); lage.needsUpdate = true;      // nur den belegten Teil hochladen
     },
-    meshes,
+    meshes, lage,
   };
 }
 
@@ -325,7 +324,7 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   const faenger = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([], 3)),
     new THREE.MeshBasicMaterial());
   faenger.frustumCulled = false;
-  faenger.onBeforeRender = (_r, _s, kam) => { if (kam.isPerspectiveCamera) letzteKamera = kam; };
+  faenger.onBeforeRender = (_r, _s, kam) => { if (kam.isPerspectiveCamera && !kam.userData.spiegel) letzteKamera = kam; };
   szene.add(faenger);
 
   let STUFE_WEITE = [150, 280];      // m: bis hier Original, bis hier LOD1, dahinter LOD2 (jeweils ±UEBERBLENDUNG)
@@ -373,7 +372,7 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
       }
       for (const st of stufen) {
         const a = d.art[st];
-        for (const im of a.meshes) im.instanceMatrix.array.set(d.matrix, a.n * 16);
+        a.lage.array.set(d.matrix, a.n * 16);
         a.n++;
       }
     }
@@ -427,111 +426,105 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
     ring.mitte = null;
   }
   let dichteFaktor = 1;              // Leistungsstufe: dünnt nur aus (verbleibende Büschel bleiben stehen)
-  // Zellinhalt hängt nur vom Raster ab → einmal berechnen und merken (spart hill()/wald() bei jeder Neuberechnung)
-  const zellCache = new Map();
-  function zelle(ring, k0, gx, gz) {
-    const key = k0 * 1e8 + (gx + 5000) * 1e4 + (gz + 5000);
-    let c = zellCache.get(key);
-    if (c !== undefined) return c;
-    c = null;
-    const R = ring.raster;
-    const x = (gx + hash(gx, gz, k0 + 1) - 0.5) * R, z = (gz + hash(gx, gz, k0 + 2) - 0.5) * R;
+  // Claude 24.12. (Leistung): Der Bewuchs liegt in KACHELN zu FELD × FELD Rasterpunkten. Eine Kachel wird einmal berechnet (Inhalt hängt nur vom Raster ab) und hält ihre
+  // Matrizen je Art fertig hintereinander; Sichtkegel, Reichweite und Detailstufe werden je Kachel entschieden, nur in der Überblendzone je Pflanze. Vorher liefen bei jedem
+  // Rasterschritt 11 700 Zellen durch eine Nachschlagetabelle, das meiste davon in einem einzigen Bild (gebremster Prozessor: 15 ms am Stück).
+  RINGE.forEach((ring, n) => { ring.k0 = n * 10; ring.feld = Math.max(2, Math.round((n === 1 ? 60 : 30) / ring.raster)); ring.kacheln = new Map(); ring.nah = []; });
+  function zelle(ring, gx, gz) {
+    const k0 = ring.k0, R = ring.raster, x = (gx + hash(gx, gz, k0 + 1) - 0.5) * R, z = (gz + hash(gx, gz, k0 + 2) - 0.5) * R;
+    if (hash(gx, gz, k0 + 9) > dichteFaktor) return null;      // dünner auf schwachen Geräten: gar nicht erst berechnen
     const h = hohen.hill(x, z), r = Math.hypot(x, z);
-    if (h >= 0.8 && h <= 70                                   // kein Wasser, nicht hoch am Berg
+    if (!(h >= 0.8 && h <= 70                                   // kein Wasser, nicht hoch am Berg
       && !(r < 140 && hash(gx, gz, k0 + 7) < 0.85)            // Stadt: nur vereinzelt
       && !sperrOrte.some(o => Math.hypot(x - o.x, z - o.z) < 40)
       && !gesperrt(x, z)
-      && hash(gx, gz, k0 + 3) <= 0.55 + hohen.wald(x, z) * 0.25) {
-      let wahl = hash(gx, gz, k0 + 4), k = 0;
-      for (; k < ring.liste.length - 1; k++) { wahl -= ring.liste[k].anteil; if (wahl < 0) break; }
-      const g = (0.75 + hash(gx, gz, k0 + 5) * 0.6) * ring.groesse;
-      c = { k, auswahl: hash(gx, gz, k0 + 9),
-        matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.05 + optik(x, z, h), z),
-          new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(gx, gz, k0 + 6) * 6.28), new THREE.Vector3(g, g, g)) };
+      && hash(gx, gz, k0 + 3) <= 0.55 + hohen.wald(x, z) * 0.25)) return null;
+    let wahl = hash(gx, gz, k0 + 4), k = 0;
+    for (; k < ring.liste.length - 1; k++) { wahl -= ring.liste[k].anteil; if (wahl < 0) break; }
+    const g = (0.75 + hash(gx, gz, k0 + 5) * 0.6) * ring.groesse;
+    return { k, m: _zm.compose(_zp.set(x, h - 0.05 + optik(x, z, h), z), _zq.setFromAxisAngle(_zo, hash(gx, gz, k0 + 6) * 6.28), _zs.set(g, g, g)) };
+  }
+  const _zm = new THREE.Matrix4(), _zp = new THREE.Vector3(), _zq = new THREE.Quaternion(), _zo = new THREE.Vector3(0, 1, 0), _zs = new THREE.Vector3();
+  function baueKachel(ring, kx, kz) {
+    const F = ring.feld, je = ring.liste.map(() => []); let y0 = 1e9, y1 = -1e9;
+    for (let i = 0; i < F; i++) for (let j = 0; j < F; j++) { const c = zelle(ring, kx * F + i, kz * F + j); if (!c) continue; const l = je[c.k], el = c.m.elements; for (let q = 0; q < 16; q++) l.push(el[q]); y0 = Math.min(y0, el[13]); y1 = Math.max(y1, el[13]); }
+    const s = F * ring.raster, x = (kx * F + (F - 1) / 2) * ring.raster, z = (kz * F + (F - 1) / 2) * ring.raster, halb = s * 0.7072, leer = y1 < y0;
+    return { leer, je: je.map(l => l.length ? Float32Array.from(l) : null), x, z, halb, mitte: new THREE.Vector3(x, leer ? 0 : (y0 + y1) / 2, z), radius: leer ? 0 : Math.hypot(halb, (y1 - y0) / 2) + ring.groesse * 2.5 + 2 };
+  }
+  const schluessel = (kx, kz) => (kx + 5000) * 10000 + (kz + 5000);
+  /** Kacheln in Reichweite bereitstellen, höchstens „hoechstens“ neue auf einmal (Rückgabe: fertig?) */
+  function sammle(ring, kp, hoechstens) {
+    const s = ring.feld * ring.raster, w = Math.ceil(ring.aussen / s) + 1, mx = Math.round(kp.x / s), mz = Math.round(kp.z / s); let neu = 0, fertig = true;
+    if (ring.mitte && ring.mitte.x === mx && ring.mitte.z === mz && ring.voll) return true;
+    ring.nah.length = 0;
+    for (let i = -w; i <= w; i++) for (let j = -w; j <= w; j++) {
+      const kx = mx + i, kz = mz + j, x = (kx * ring.feld + (ring.feld - 1) / 2) * ring.raster, z = (kz * ring.feld + (ring.feld - 1) / 2) * ring.raster, d = Math.hypot(x - kp.x, z - kp.z), rand = s * 1.42;
+      if (d - rand > ring.aussen || d + rand < ring.innen) continue;
+      const key = schluessel(kx, kz); let c = ring.kacheln.get(key);
+      if (!c) { if (neu >= hoechstens) { fertig = false; continue; } neu++; c = baueKachel(ring, kx, kz); ring.kacheln.set(key, c); }
+      if (!c.leer) ring.nah.push(c);
     }
-    if (zellCache.size > 120000) zellCache.clear();
-    zellCache.set(key, c);
-    return c;
+    ring.mitte = { x: mx, z: mz }; ring.voll = fertig;
+    if (ring.kacheln.size > 1400) for (const [key, c] of ring.kacheln) if (Math.hypot(c.x - kp.x, c.z - kp.z) > ring.aussen + 4 * s) ring.kacheln.delete(key);      // nur Fernes vergessen (vorher wurde alles auf einmal geleert)
+    return fertig;
   }
 
-  function aktualisiereRing(ring, kamera, k0) {
-    const R = ring.raster;
-    const cx = Math.round(kamera.x / R), cz = Math.round(kamera.z / R);
-    const zellen = Math.ceil((ring.aussen + R) / R);   // Rand: die Kamera wandert bis 0,8 R bis zur nächsten Neuberechnung
-    const innenZ = ring.innen > 0 ? Math.max(0, (ring.innen - 1.5 * R) / R) : -1;
-    const aktiv = [];
-    for (let i = -zellen; i <= zellen; i++) for (let j = -zellen; j <= zellen; j++) {
-      const q2 = i * i + j * j;
-      if (q2 > zellen * zellen || q2 < innenZ * innenZ) continue;   // innen blendet der Shader ohnehin aus
-      const c = zelle(ring, k0, cx + i, cz + j);
-      if (c && c.auswahl <= dichteFaktor) aktiv.push(c);
-    }
-    ring.aktiv = aktiv;
-  }
-
-  // jedes Bild: nur Büschel im Sichtkegel zeichnen (Kugel um den Fuß, großzügiger Rand gegen Lücken am Bildrand)
-  const bewuchsKugel = new THREE.Sphere();
+  // Büschel im Sichtkegel zeichnen (Kugel um die Kachel, großzügiger Rand gegen Lücken am Bildrand)
+  const bewuchsKugel = new THREE.Sphere(), zaehler = [], zaehlerFern = [];
   function zeichneRing(ring) {
-    const zaehler = ring.liste.map(() => 0), zaehlerFern = ring.liste.map(() => 0);
-    const kam = letzteKamera, kp = KAMERA_UNIFORM.value;
-    if (kam) setzeSicht(kam);
-    const rad = ring.groesse * 2.5 + 2, u = UEBERBLENDUNG + 1;
-    const nahBis2 = ring.lodAb ? (ring.lodAb + u) ** 2 : Infinity, fernAb2 = ring.lodAb ? Math.max(0, ring.lodAb - u) ** 2 : Infinity;
-    for (const c of ring.aktiv || []) {
-      const e = c.matrix.elements;
-      if (kam) {
-        bewuchsKugel.center.set(e[12], e[13], e[14]);
-        bewuchsKugel.radius = rad;
-        if (!sicht.intersectsSphere(bewuchsKugel)) continue;
+    const kam = letzteKamera, kp = KAMERA_UNIFORM.value, L = ring.liste; if (kam) setzeSicht(kam);
+    for (let k = 0; k < L.length; k++) zaehler[k] = zaehlerFern[k] = 0;
+    const u = UEBERBLENDUNG + 8, nahBis = ring.lodAb ? ring.lodAb + u : Infinity, fernAb = ring.lodAb ? Math.max(0, ring.lodAb - u) : Infinity;      // Rand: gezeichnet wird bis zu fünf Bilder später
+    for (const c of ring.nah) {
+      const d = Math.hypot(c.x - kp.x, c.z - kp.z); if (d - c.halb > ring.aussen || d + c.halb < ring.innen) continue;      // dort hat der Schattierer alles auf null geschrumpft
+      if (kam) { bewuchsKugel.center.copy(c.mitte); bewuchsKugel.radius = c.radius; if (!sicht.intersectsSphere(bewuchsKugel)) continue; }
+      const nah = d - c.halb < nahBis, fern = d + c.halb > fernAb, einzeln = nah && fern;
+      for (let k = 0; k < L.length; k++) {
+        const m = c.je[k]; if (!m) continue; const e = L[k], n = m.length / 16;
+        if (!einzeln) { const art = nah ? e.art : e.fern, z = nah ? zaehler : zaehlerFern; if (z[k] + n <= e.kapazitaet) { art.lage.array.set(m, z[k] * 16); z[k] += n; } continue; }
+        for (let i = 0; i < m.length; i += 16) { const dp = Math.hypot(m[i + 12] - kp.x, m[i + 14] - kp.z);      // in der Überblendzone beide Fassungen (der Schattierer teilt die Pixel auf)
+          if (dp < nahBis && zaehler[k] < e.kapazitaet) kopiere(m, i, e.art.lage.array, zaehler[k]++ * 16);
+          if (dp > fernAb && zaehlerFern[k] < e.kapazitaet) kopiere(m, i, e.fern.lage.array, zaehlerFern[k]++ * 16); }
       }
-      const eintrag = ring.liste[c.k];
-      const d2 = (e[12] - kp.x) ** 2 + (e[14] - kp.z) ** 2;
-      // in der Überblendzone beide Fassungen (der Shader teilt die Pixel auf)
-      if (d2 < nahBis2 && zaehler[c.k] < eintrag.kapazitaet) eintrag.art.setze(zaehler[c.k]++, c.matrix);
-      if (d2 > fernAb2 && zaehlerFern[c.k] < eintrag.kapazitaet) eintrag.fern.setze(zaehlerFern[c.k]++, c.matrix);
     }
-    ring.liste.forEach((b, k) => { b.art.anzahl(zaehler[k]); if (b.fern) b.fern.anzahl(zaehlerFern[k]); });
+    for (let k = 0; k < L.length; k++) { L[k].art.anzahl(zaehler[k]); if (L[k].fern) L[k].fern.anzahl(zaehlerFern[k]); }
   }
-
-  function aktualisiereBewuchs(kamera) {
-    RINGE.forEach((ring, n) => {
-      if (ring.mitte && Math.hypot(kamera.x - ring.mitte.x, kamera.z - ring.mitte.z) < ring.raster * 0.8) return;
-      aktualisiereRing(ring, kamera, n * 10);
-      ring.mitte = { x: kamera.x, z: kamera.z };
-    });
-    for (const ring of RINGE) zeichneRing(ring);
-  }
+  function kopiere(von, i, nach, j) { for (let q = 0; q < 16; q++) nach[j + q] = von[i + q]; }
 
   // ---------------------------------------------------------------- pro Bild
-  let takt = 1, bildNr = 0;
+  // Claude 24.12.: reihum – je Bild EINE Lage (Bäume oder einer der vier Ringe) statt alles in jedem dritten Bild. Bei schnellem Umschauen alle sofort; der Sichtkegel ist 40° weiter als das Bild.
+  let dran = 0, erstes = true; const letzteRicht = [0, 1, 2, 3, 4].map(() => new THREE.Vector3()), letzterOrt = [0, 1, 2, 3, 4].map(() => new THREE.Vector3(1e9, 0, 0)), _richt = new THREE.Vector3();
   function aktualisiere(dt, kamera) {
-    KAMERA_UNIFORM.value.copy(letzteKamera ? letzteKamera.position : kamera);
-    if (bildNr++ % takt) return;      // Claude 23.12.: untere Stufen nur jedes 2./3. Bild – der Sichtkegel ist 40° weiter als das Bild
-    aktualisiereBaeume(kamera);
-    KAMERA_UNIFORM.value.copy(letzteKamera ? letzteKamera.position : kamera);
-    if (!leicht) aktualisiereBewuchs(KAMERA_UNIFORM.value);   // Raster um die Kamera (wie die Einblendung)
+    const kam = letzteKamera, kp = KAMERA_UNIFORM.value.copy(kam ? kam.position : kamera); if (kam) kam.getWorldDirection(_richt);
+    dran = (dran + 1) % 5;
+    for (let q = 0; q < 5; q++) {
+      const gedreht = kam && letzteRicht[q].dot(_richt) < 0.966, weg = letzterOrt[q].distanceToSquared(kp);      // 15°
+      if (!(erstes || gedreht || weg > 900 || (q === dran && (weg > 0.04 || letzteRicht[q].dot(_richt) < 0.99998 || (q && !RINGE[q - 1].voll))))) continue;
+      letzteRicht[q].copy(_richt); letzterOrt[q].copy(kp);
+      if (q === 0) aktualisiereBaeume(kamera); else if (!leicht) { const ring = RINGE[q - 1]; sammle(ring, kp, erstes || weg > 900 ? 1e9 : 4); zeichneRing(ring); }
+    }
+    if (kam) erstes = false;
   }
 
   function setzeQualitaet(stufe) {
     // stufe 0 (niedrig) … 2 (hoch) … 3 (sehr hoch, Alex 12.12.: für starke Rechner): Original-/LOD1-Bäume nur
     // näher an der Kamera bzw. bei 3 deutlich weiter hinaus
     const st = Math.max(0, Math.min(3, stufe));
-    if (!leicht) setzeBaumWeite([[45, 130], [90, 200], [150, 280], [240, 430]][st]); takt = [3, 2, 1, 1][st];
+    if (!leicht) setzeBaumWeite([[45, 130], [90, 200], [150, 280], [240, 430]][st]); erstes = true;
     // Bewuchs: Raster bleibt fest (sonst springen alle Büschel); niedrige Stufen dünnen nur aus
     const df = [0.35, 0.65, 1, 1][st];
-    if (df !== dichteFaktor) { dichteFaktor = df; for (const r of RINGE) r.mitte = null; }
+    if (df !== dichteFaktor) { dichteFaktor = df; vergiss(); }
   }
 
   // Sperrflächen, die erst nach dem Aufbau feststehen (z. B. Lavafeld aus quellen.js): Bäume, Bewuchs und
   // Baum-Kollision dort entfernen. fn(x, z) → true = gesperrt.
-  const sperren = [];
+  const sperren = [], vergiss = () => { erstes = true; for (const r of RINGE) { r.mitte = null; r.voll = false; r.kacheln.clear(); r.nah.length = 0; } };
   function gesperrt(x, z) { for (const f of sperren) if (f(x, z)) return true; return false; }
   function sperre(fn) {
     sperren.push(fn);
     for (const d of baumDaten) if (fn(d.mitte.x, d.mitte.z)) d.gesperrt = true;
     for (const [k, liste] of hindernisRaster) hindernisRaster.set(k, liste.filter(o => !(o.art === "baum" && fn(o.x, o.z))));
-    zellCache.clear();
-    for (const r of RINGE) r.mitte = null;
+    vergiss();
   }
 
   function info() {
@@ -539,7 +532,7 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
     return { baeume: baeume.length, stufen, gezeichnet: alleArten.reduce((s, a) => s + a.n, 0), weite: STUFE_WEITE };
   }
   /** Nur das Gras einer Fläche weglassen (reine Zeichnung – Bäume und ihre Kollision bleiben). */
-  function sperreBewuchs(fn) { sperren.push(fn); zellCache.clear(); for (const r of RINGE) r.mitte = null; }
+  function sperreBewuchs(fn) { sperren.push(fn); vergiss(); }
   /** Standorte von Bäumen und Felsen mit Platzbedarf (baeche.js lässt Bach und Lava darum herumfließen). */
   const hindernisOrte = () => hindernisse.map(o => ({ x: o.x, z: o.z, r: o.art === "baum" ? 5 : Math.max(o.rx, o.rz || o.rx) + 3 }));
   return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte, istGesperrt: gesperrt };

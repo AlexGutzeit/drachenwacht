@@ -12,6 +12,7 @@
 
 import * as THREE from "three";
 import { LICHT, beiTageszeit } from "./tageszeit.js";
+import { erzeugeHalbbild } from "./halbbild.js";      // Tornados auf Mittel/Niedrig in kleinerer Auflösung
 
 const GANZ = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const LESETIEFE = `
@@ -109,21 +110,39 @@ export function erzeugeNachbild({ renderer }) {
       gl_FragColor = vec4(c, 1.0);
     }`, { tTiefe: { value: null }, uWelt: { value: new THREE.Matrix4() }, uKam: { value: new THREE.Vector3() }, uNebel: LICHT.uTalnebel, uNebelFarbe: { value: new THREE.Vector3() }, uNebelSonne: { value: new THREE.Vector3() }, uSonneR: LICHT.uSonne, tBild: { value: null }, tAo: { value: null }, tGlut: { value: null }, tStrahl: { value: null }, uZeig: { value: 0 }, uZeit: { value: 0 }, uTropfen: { value: 0 }, uAo: { value: 0 }, uGlut: { value: 0 }, uStrahl: { value: 0 }, uStrahlFarbe: { value: new THREE.Color(1, 0.72, 0.42) }, uFarbe: { value: 0 }, uSeite: { value: 1 } });
 
+  // ---- Claude 24.12.: „leicht“ für Mittel und Niedrig: Kanten nachträglich glätten (FXAA: Helligkeitssprünge suchen und entlang der Kante mitteln) und Farbabstimmung in EINEM Durchgang.
+  // Vorher glättete die Zeichenfläche selbst mit vier Proben je Bildpunkt – auf „Mittel“ ein Drittel der ganzen Bildzeit (Laptop-Chip: 37 statt 25 ms).
+  const mLeicht = mat(`
+    varying vec2 vUv; uniform sampler2D tBild; uniform vec2 uPx; uniform float uSeite; uniform float uFarbe;
+    float hell(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+    void main() {
+      vec3 m = texture2D(tBild, vUv).rgb; float lm = hell(m), a = hell(texture2D(tBild, vUv + uPx * vec2(-0.5, -0.5)).rgb), b = hell(texture2D(tBild, vUv + uPx * vec2(0.5, -0.5)).rgb), c = hell(texture2D(tBild, vUv + uPx * vec2(-0.5, 0.5)).rgb), d = hell(texture2D(tBild, vUv + uPx * vec2(0.5, 0.5)).rgb);
+      float lo = min(lm, min(min(a, b), min(c, d))), hi = max(lm, max(max(a, b), max(c, d))); vec3 f = m;
+      if (hi - lo > max(0.028, hi * 0.085)) {
+        vec2 r = vec2(-((a + b) - (c + d)), (a + c) - (b + d));      // quer zum Helligkeitsgefälle = entlang der Kante
+        float kl = 1.0 / (min(abs(r.x), abs(r.y)) + max((a + b + c + d) * 0.03125, 0.0078)); r = clamp(r * kl, -6.0, 6.0) * uPx;
+        vec3 n = 0.5 * (texture2D(tBild, vUv + r * (1.0 / 3.0 - 0.5)).rgb + texture2D(tBild, vUv + r * (2.0 / 3.0 - 0.5)).rgb), w = n * 0.5 + 0.25 * (texture2D(tBild, vUv - r * 0.5).rgb + texture2D(tBild, vUv + r * 0.5).rgb); float lw = hell(w); f = lw < lo || lw > hi ? n : w; }
+      if (uFarbe > 0.0) { vec3 g = clamp(f, 0.0, 1.0); g = mix(g, g * g * (3.0 - 2.0 * g), 0.14); float y = hell(g); g += mix(vec3(-0.012, 0.0, 0.022), vec3(0.022, 0.008, -0.018), smoothstep(0.15, 0.75, y)); vec2 e = (vUv - 0.5) * vec2(mix(1.0, uSeite, 0.5), 1.0); g *= 1.0 - 0.20 * smoothstep(0.30, 0.95, length(e)); f = mix(f, g, uFarbe); }
+      gl_FragColor = vec4(f, 1.0); }`, { tBild: { value: null }, uPx: { value: new THREE.Vector2() }, uSeite: { value: 1 }, uFarbe: { value: 1 } });
+
   const rt = (br, ho, typ = THREE.UnsignedByteType, format = THREE.RGBAFormat) => new THREE.WebGLRenderTarget(Math.max(1, br | 0), Math.max(1, ho | 0), { type: typ, format, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   function freigeben() {
+    halb.freigeben();
     for (const z of [ziel, ao, aoTmp, strahl, ...glut]) if (z) { if (z.depthTexture) z.depthTexture.dispose(); z.dispose(); }
     ziel = ao = aoTmp = strahl = null; glut = []; glutAb = []; glutAuf = []; b = h = 0;
   }
   function anlegen(nb, nh) {
     freigeben(); b = nb; h = nh;
-    ziel = new THREE.WebGLRenderTarget(b, h, { samples: 4, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    ziel = new THREE.WebGLRenderTarget(b, h, { samples: stufe < 1 ? 0 : 4, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     ziel.texture.colorSpace = THREE.SRGBColorSpace; ziel.texture.internalFormat = "RGBA8"; ziel.isXRRenderTarget = true;   // wie der Bildschirm behandeln (siehe oben)
     ziel.depthTexture = new THREE.DepthTexture(b, h, THREE.UnsignedIntType);   // wird punktweise gelesen (kein Verschleifen über Kanten)
+    if (stufe < 1) { halb.vorwaermen(ziel, teiler); return; }
     if (stufe >= 2) { const t = stufe >= 3 ? 1 : 2; ao = rt(b / t, h / t); aoTmp = rt(b / t, h / t); mAo.defines.PROBEN = stufe >= 3 ? 18 : 10; mAo.needsUpdate = true; }
     for (let i = 0, br = b / 2, ho = h / 2; i < 6 && br > 8 && ho > 8; i++, br /= 2, ho /= 2) glutAb.push(rt(br, ho, THREE.HalfFloatType));
     glutAuf = glutAb.slice(0, -1).map(z => rt(z.width, z.height, THREE.HalfFloatType)); glut = [...glutAb, ...glutAuf];      // bei kleinen Bildern gibt es weniger Stufen – die alte Zählung verrutschte dann (24.12.)
     strahl = rt(b / 4, h / 4);
   }
+  const halb = erzeugeHalbbild({ renderer, lauf: (m, nach) => lauf(m, nach), mat }); let teiler = 2;
   function lauf(m, nach) { flaeche.material = m; renderer.setRenderTarget(nach); renderer.render(buehne, auge); }
 
   beiTageszeit((t) => { const f = new THREE.Color(t.dunst).convertLinearToSRGB(), s = new THREE.Color(t.sonnenFarbe).convertLinearToSRGB(), k = Math.min(1, (t.helle ?? 1) * 1.05); mEnde.uniforms.uNebelFarbe.value.set(f.r, f.g, f.b); mEnde.uniforms.uNebelSonne.value.set(s.r, s.g, s.b).multiplyScalar(k); });
@@ -136,8 +155,9 @@ export function erzeugeNachbild({ renderer }) {
     if (groesse.x !== b || groesse.y !== h) anlegen(groesse.x, groesse.y);
     const an = { ao: 1, glut: 1, strahl: 1, farbe: 1, ...(probe || {}) };
     renderer.info.autoReset = false; renderer.info.reset();                              // Zähler (Dreiecke, Aufrufe) über alle Durchgänge
-    renderer.setRenderTarget(ziel); renderer.render(szene, kamera);
+    if (!(stufe < 1 && an.halb !== 0 && halb.zeichne(szene, kamera, ziel, teiler))) { renderer.setRenderTarget(ziel); renderer.render(szene, kamera); }
     const autoAlt = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
+    if (stufe < 1) { const u = mLeicht.uniforms; u.tBild.value = ziel.texture; u.uPx.value.set(1 / b, 1 / h); u.uSeite.value = b / h; u.uFarbe.value = an.farbe; lauf(mLeicht, null); renderer.shadowMap.autoUpdate = autoAlt; renderer.info.autoReset = true; return; }
     const nf = [kamera.near, kamera.far], e = mEnde.uniforms;
     e.tBild.value = ziel.texture; e.uSeite.value = b / h; e.tTiefe.value = ziel.depthTexture; e.uKam.value.copy(kamera.position); e.uWelt.value.multiplyMatrices(kamera.matrixWorld, kamera.projectionMatrixInverse);
     if (ao && an.ao) {
@@ -170,7 +190,8 @@ export function erzeugeNachbild({ renderer }) {
     renderer.shadowMap.autoUpdate = autoAlt; renderer.info.autoReset = true;
   }
   return {
-    /** 0 = aus (direkt auf den Schirm), 1 = Leuchten + Farbe, 2 = dazu Kontaktschatten, 3 = Kontaktschatten in voller Auflösung */
+    /** 0 = aus (direkt auf den Schirm), 0,5 = nur Kantenglättung + Farbe (Mittel, Niedrig), 1 = Leuchten + Farbe, 2 = dazu Kontaktschatten, 3 = Kontaktschatten in voller Auflösung */
+    setzeTeiler: (x) => { teiler = x; }, halb,
     setzeStufe(n) { if (n === stufe) return; stufe = n; freigeben(); },
     stufe: () => stufe, zeichne, freigeben, setzeProbe: (p) => { probe = p; },
     strahlFarbe: mEnde.uniforms.uStrahlFarbe.value,
