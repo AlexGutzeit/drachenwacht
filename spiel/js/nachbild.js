@@ -82,14 +82,17 @@ export function erzeugeNachbild({ renderer }) {
   const mEnde = mat(`
     varying vec2 vUv; uniform sampler2D tBild; uniform sampler2D tAo; uniform sampler2D tGlut; uniform sampler2D tStrahl;
     uniform sampler2D tTiefe; uniform mat4 uWelt; uniform vec3 uKam; uniform float uNebel; uniform vec3 uNebelFarbe; uniform vec3 uNebelSonne; uniform vec3 uSonneR;
-    uniform float uZeig; uniform float uZeit; uniform float uTropfen; uniform float uAo; uniform float uGlut; uniform float uStrahl; uniform vec3 uStrahlFarbe; uniform float uFarbe; uniform float uSeite;
+    uniform float uVorn; uniform vec2 uNahFern; uniform float uZeig; uniform float uZeit; uniform float uTropfen; uniform float uAo; uniform float uGlut; uniform float uStrahl; uniform vec3 uStrahlFarbe; uniform float uFarbe; uniform float uSeite;
     float streu(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
     float nR(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(streu(i), streu(i + vec2(1, 0)), f.x), mix(streu(i + vec2(0, 1)), streu(i + vec2(1, 1)), f.x), f.y); }
+    float weitM(vec2 u) { float z = texture2D(tTiefe, u).r; return uNahFern.x * uNahFern.y / (uNahFern.y - z * (uNahFern.y - uNahFern.x)); }
     void main() {
       vec2 uv = vUv;
+      // Claude 25.12.: Fliegt der eigene Drache VOR einem Feuertornado, legten sich dessen Schein und Hitzeflimmern über ihn – er wirkte durchsichtig. Nahes (unter ~30 m) bekommt dann nur wenig davon ab
+      float hinten = uVorn > 0.0 ? mix(1.0, smoothstep(24.0, 48.0, weitM(vUv)), uVorn) : 1.0;
       // flimmernde Luft über Lava und Bränden: wo unterhalb viel Glut leuchtet, verschiebt sich das Bild ein wenig
       if (uGlut > 0.0) { float g = texture2D(tGlut, uv - vec2(0.0, 0.035)).r + texture2D(tGlut, uv - vec2(0.0, 0.08)).r * 0.7; float w = smoothstep(0.10, 0.9, g) * 0.0022;
-        uv += w * vec2(sin(uv.y * 190.0 - uZeit * 9.0) + 0.6 * sin(uv.y * 87.0 + uv.x * 60.0 - uZeit * 6.0), 0.5 * sin(uv.x * 140.0 + uZeit * 7.0)); }
+        vec2 uvAlt = uv; w *= hinten; uv += w * vec2(sin(uv.y * 190.0 - uZeit * 9.0) + 0.6 * sin(uv.y * 87.0 + uv.x * 60.0 - uZeit * 6.0), 0.5 * sin(uv.x * 140.0 + uZeit * 7.0)); if (uVorn > 0.0 && weitM(uv) < 30.0) uv = uvAlt; }
       // Wassertropfen auf der Linse: jede Zelle ein Tropfen, der das Bild wie eine kleine Linse umkehrt und langsam herunterläuft
       float tropf = 0.0;
       if (uTropfen > 0.01) for (int k = 0; k < 2; k++) { vec2 z = vec2(uSeite, 1.0) * (k == 0 ? 6.0 : 11.0), q = uv * z + vec2(float(k) * 3.7, 0.0); q.y += uZeit * 0.05 * float(k + 1); vec2 i = floor(q), f = fract(q) - 0.5; float a = streu(i * 7.0 + 3.0 + float(k) * 40.0), b = streu(i * 13.0 + 11.0);
@@ -102,13 +105,13 @@ export function erzeugeNachbild({ renderer }) {
       if (uNebel > 0.0) { vec4 w = uWelt * vec4(vUv * 2.0 - 1.0, texture2D(tTiefe, vUv).r * 2.0 - 1.0, 1.0); vec3 v = w.xyz / w.w - uKam; float d = length(v); vec3 r = v / d; d = min(d, 2600.0); const float H = 13.0; float k = r.y * d / H, ks = abs(k) < 0.001 ? 1.0 : (1.0 - exp(-k)) / k;
         vec3 ziel = uKam + r * min(d, 420.0); float schwade = 0.45 + 1.1 * (nR(ziel.xz / 85.0 + uZeit * vec2(0.020, 0.008)) * 0.65 + nR(ziel.xz / 31.0 - uZeit * vec2(0.030, -0.012)) * 0.35);
         float od = uNebel * exp(-(uKam.y - 3.0) / H) * ks * d * schwade, n = min(1.0 - exp(-od), 0.88); c = mix(c, mix(uNebelFarbe, uNebelSonne, pow(max(dot(r, uSonneR), 0.0), 5.0) * 0.75), n); }
-      if (uGlut > 0.0 || uStrahl > 0.0) { vec3 lin = pow(c, vec3(2.2)); lin += texture2D(tGlut, vUv).rgb * uGlut * (1.0 - 0.85 * smoothstep(0.25, 0.9, max(c.r, c.g)));   // helle Stellen behalten ihre Zeichnung
+      if (uGlut > 0.0 || uStrahl > 0.0) { vec3 lin = pow(c, vec3(2.2)); lin += texture2D(tGlut, vUv).rgb * uGlut * mix(0.22, 1.0, hinten) * (1.0 - 0.85 * smoothstep(0.25, 0.9, max(c.r, c.g)));   // helle Stellen behalten ihre Zeichnung
         lin += uStrahlFarbe * texture2D(tStrahl, vUv).r * uStrahl; c = pow(lin / (1.0 + max(vec3(0.0), lin - 0.8) * 0.75), vec3(1.0 / 2.2)); }
       if (uFarbe > 0.0) { vec3 f = clamp(c, 0.0, 1.0); f = mix(f, f * f * (3.0 - 2.0 * f), 0.14); float y = dot(f, vec3(0.299, 0.587, 0.114));
         f += mix(vec3(-0.012, 0.0, 0.022), vec3(0.022, 0.008, -0.018), smoothstep(0.15, 0.75, y)); vec2 e = (vUv - 0.5) * vec2(mix(1.0, uSeite, 0.5), 1.0);
         f *= 1.0 - 0.20 * smoothstep(0.30, 0.95, length(e)); c = mix(c, f, uFarbe); c += (streu(gl_FragCoord.xy) - 0.5) / 255.0; }
       gl_FragColor = vec4(c, 1.0);
-    }`, { tTiefe: { value: null }, uWelt: { value: new THREE.Matrix4() }, uKam: { value: new THREE.Vector3() }, uNebel: LICHT.uTalnebel, uNebelFarbe: { value: new THREE.Vector3() }, uNebelSonne: { value: new THREE.Vector3() }, uSonneR: LICHT.uSonne, tBild: { value: null }, tAo: { value: null }, tGlut: { value: null }, tStrahl: { value: null }, uZeig: { value: 0 }, uZeit: { value: 0 }, uTropfen: { value: 0 }, uAo: { value: 0 }, uGlut: { value: 0 }, uStrahl: { value: 0 }, uStrahlFarbe: { value: new THREE.Color(1, 0.72, 0.42) }, uFarbe: { value: 0 }, uSeite: { value: 1 } });
+    }`, { tTiefe: { value: null }, uWelt: { value: new THREE.Matrix4() }, uKam: { value: new THREE.Vector3() }, uNebel: LICHT.uTalnebel, uNebelFarbe: { value: new THREE.Vector3() }, uNebelSonne: { value: new THREE.Vector3() }, uSonneR: LICHT.uSonne, tBild: { value: null }, tAo: { value: null }, tGlut: { value: null }, tStrahl: { value: null }, uVorn: { value: 0 }, uNahFern: { value: new THREE.Vector2(1, 1000) }, uZeig: { value: 0 }, uZeit: { value: 0 }, uTropfen: { value: 0 }, uAo: { value: 0 }, uGlut: { value: 0 }, uStrahl: { value: 0 }, uStrahlFarbe: { value: new THREE.Color(1, 0.72, 0.42) }, uFarbe: { value: 0 }, uSeite: { value: 1 } });
 
   // ---- Claude 24.12.: „leicht“ für Mittel und Niedrig: Kanten nachträglich glätten (FXAA: Helligkeitssprünge suchen und entlang der Kante mitteln) und Farbabstimmung in EINEM Durchgang.
   // Vorher glättete die Zeichenfläche selbst mit vier Proben je Bildpunkt – auf „Mittel“ ein Drittel der ganzen Bildzeit (Laptop-Chip: 37 statt 25 ms).
@@ -136,7 +139,7 @@ export function erzeugeNachbild({ renderer }) {
     ziel = new THREE.WebGLRenderTarget(b, h, { samples: stufe < 1 ? 0 : 4, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     ziel.texture.colorSpace = THREE.SRGBColorSpace; ziel.texture.internalFormat = "RGBA8"; ziel.isXRRenderTarget = true;   // wie der Bildschirm behandeln (siehe oben)
     ziel.depthTexture = new THREE.DepthTexture(b, h, THREE.UnsignedIntType);   // wird punktweise gelesen (kein Verschleifen über Kanten)
-    if (stufe < 1) { halb.vorwaermen(ziel, teiler); return; }
+    halb.vorwaermen(ziel, teiler); if (stufe < 1) return;
     if (stufe >= 2) { const t = stufe >= 3 ? 1 : 2; ao = rt(b / t, h / t); aoTmp = rt(b / t, h / t); mAo.defines.PROBEN = stufe >= 3 ? 18 : 10; mAo.needsUpdate = true; }
     for (let i = 0, br = b / 2, ho = h / 2; i < 6 && br > 8 && ho > 8; i++, br /= 2, ho /= 2) glutAb.push(rt(br, ho, THREE.HalfFloatType));
     glutAuf = glutAb.slice(0, -1).map(z => rt(z.width, z.height, THREE.HalfFloatType)); glut = [...glutAb, ...glutAuf];      // bei kleinen Bildern gibt es weniger Stufen – die alte Zählung verrutschte dann (24.12.)
@@ -147,6 +150,7 @@ export function erzeugeNachbild({ renderer }) {
 
   beiTageszeit((t) => { const f = new THREE.Color(t.dunst).convertLinearToSRGB(), s = new THREE.Color(t.sonnenFarbe).convertLinearToSRGB(), k = Math.min(1, (t.helle ?? 1) * 1.05); mEnde.uniforms.uNebelFarbe.value.set(f.r, f.g, f.b); mEnde.uniforms.uNebelSonne.value.set(s.r, s.g, s.b).multiplyScalar(k); });
   const groesse = new THREE.Vector2(), sPos = new THREE.Vector3(), blick = new THREE.Vector3();
+  let vorn = 0, vornZeit = 0;      // 0…1: ein Tornado ist zu sehen (weich ein und aus)
   let probe = null;   // Prüfhilfe: einzelne Effekte abschalten { ao, glut, strahl, farbe }
   /** Zeichnet das Hauptbild samt Nachbearbeitung auf den Bildschirm. sonne = Richtung zur Sonne (Einheitsvektor). */
   function zeichne(szene, kamera, sonne, strahlKraft = 0.85, tropfen = 0) {
@@ -155,7 +159,8 @@ export function erzeugeNachbild({ renderer }) {
     if (groesse.x !== b || groesse.y !== h) anlegen(groesse.x, groesse.y);
     const an = { ao: 1, glut: 1, strahl: 1, farbe: 1, ...(probe || {}) };
     renderer.info.autoReset = false; renderer.info.reset();                              // Zähler (Dreiecke, Aufrufe) über alle Durchgänge
-    if (!(stufe < 1 && an.halb !== 0 && halb.zeichne(szene, kamera, ziel, teiler))) { renderer.setRenderTarget(ziel); renderer.render(szene, kamera); }
+    const tornado = an.halb !== 0 && halb.zeichne(szene, kamera, ziel, teiler), jetzt = performance.now(); vorn += ((tornado ? 1 : 0) - vorn) * Math.min(1, (jetzt - vornZeit) / 600); if (vorn < 0.004) vorn = 0; vornZeit = jetzt;
+    if (!tornado) { renderer.setRenderTarget(ziel); renderer.render(szene, kamera); }
     const autoAlt = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
     if (stufe < 1) { const u = mLeicht.uniforms; u.tBild.value = ziel.texture; u.uPx.value.set(1 / b, 1 / h); u.uSeite.value = b / h; u.uFarbe.value = an.farbe; lauf(mLeicht, null); renderer.shadowMap.autoUpdate = autoAlt; renderer.info.autoReset = true; return; }
     const nf = [kamera.near, kamera.far], e = mEnde.uniforms;
@@ -185,7 +190,7 @@ export function erzeugeNachbild({ renderer }) {
         if (kraft > 0.01) { u.tTiefe.value = ziel.depthTexture; u.uSonne.value.set(sx, sy); u.uAn.value = kraft; u.uSeite.value = b / h; lauf(mStrahl, strahl); e.tStrahl.value = strahl.texture; e.uStrahl.value = strahlKraft * an.strahl; }
       }
     }
-    e.uFarbe.value = an.farbe; e.uZeig.value = an.zeig || 0; e.uZeit.value = (performance.now() / 1000) % 1000; e.uTropfen.value = an.tropfen ?? tropfen;
+    e.uVorn.value = vorn; e.uNahFern.value.set(...nf); e.uFarbe.value = an.farbe; e.uZeig.value = an.zeig || 0; e.uZeit.value = (performance.now() / 1000) % 1000; e.uTropfen.value = an.tropfen ?? tropfen;
     lauf(mEnde, null);
     renderer.shadowMap.autoUpdate = autoAlt; renderer.info.autoReset = true;
   }

@@ -1,4 +1,6 @@
 // halbbild.js – große weiche Dinge (Tornados, ihre Wolken und Schauer, der Aufprall) in kleinerer Auflösung zeichnen (Claude 25.12.2026, Leistung für Mittel und Niedrig; reine Zeichnung).
+// Ab „Hoch“ derselbe Weg in voller Auflösung (25.12., Alex: „der Drache verschwindet gefühlt schon hinter dem Tornado, wenn ich optisch noch gar nicht ganz ran geflogen bin“): Vorher
+// entschied die unsichtbare Hülle des Tornados (bis 6× so breit wie der Rüssel) – wer sie berührte, wurde vom ganzen Tornado übermalt, auch von dem, was noch hinter ihm lag.
 // Ablauf (nachbild.js, nur wenn ein Tornado zu sehen ist): 1. Szene ohne sie und ohne Strahlen/Funken · 2. Entfernung je Bildpunkt klein festhalten · 3. die weichen Dinge klein zeichnen; ihre
 // Schattierer hören an dieser Entfernung auf (halbeTiefe) · 4. vergrößert darüberlegen · 5. Strahlen, Funken und Dampf in voller Auflösung obenauf.
 import * as THREE from "three";
@@ -38,7 +40,7 @@ export function erzeugeHalbbild({ renderer, lauf, mat }) {
     if (!klein || klein.width !== b || klein.height !== h || voll.width !== ziel.width || voll.height !== ziel.height) { freigeben();
       klein = new THREE.WebGLRenderTarget(b, h, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); klein.texture.colorSpace = THREE.SRGBColorSpace; klein.texture.internalFormat = "RGBA8"; klein.isXRRenderTarget = true;      // dieselben Schattierer wie im Hauptbild (sonst übersetzte der erste Tornado neu)
       tiefe = new THREE.WebGLRenderTarget(b, h, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-      voll = new THREE.WebGLRenderTarget(ziel.width, ziel.height, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      voll = teiler === 1 ? tiefe : new THREE.WebGLRenderTarget(ziel.width, ziel.height, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       const u = mDrauf.uniforms; u.tBild.value = klein.texture; u.tKlein.value = tiefe.texture; u.tVoll.value = voll.texture; u.uGr.value.set(b, h); }
   }
   /** Beim Anlegen der Bildpuffer (Laden, Stufenwechsel): Puffer anlegen und die beiden Hilfsschattierer übersetzen, damit der erste Tornado nicht stockt */
@@ -51,7 +53,7 @@ export function erzeugeHalbbild({ renderer, lauf, mat }) {
     const alle = []; for (const g of da) g.traverse(o => { if (o.isMesh) alle.push(o); }); const zu = [...alle, ...obenauf], masken = zu.map(o => o.layers.mask); for (const o of zu) o.layers.set(EBENE);
     renderer.setRenderTarget(ziel); renderer.render(szene, kamera); zu.forEach((o, i) => { o.layers.mask = masken[i]; });
     const auto = renderer.autoClear, schatten = renderer.shadowMap.autoUpdate, ca = renderer.getClearAlpha(); renderer.shadowMap.autoUpdate = false;
-    mTiefe.uniforms.tTiefe.value = ziel.depthTexture; mTiefe.uniforms.uNahFern.value.set(kamera.near, kamera.far); lauf(mTiefe, tiefe); lauf(mTiefe, voll);
+    mTiefe.uniforms.tTiefe.value = ziel.depthTexture; mTiefe.uniforms.uNahFern.value.set(kamera.near, kamera.far); lauf(mTiefe, tiefe); if (voll !== tiefe) lauf(mTiefe, voll);
     HALB.uTL.value = tiefe.texture; HALB.uTPx.value.set(1 / b, 1 / h); HALB.uTAn.value = 1; weich.children = [...lichter, ...da]; weich.fog = oben.fog = szene.fog;
     renderer.setRenderTarget(klein); renderer.setClearAlpha(0); renderer.clear(); renderer.autoClear = false; renderer.render(weich, kamera); HALB.uTAn.value = 0;
     lauf(mDrauf, ziel);

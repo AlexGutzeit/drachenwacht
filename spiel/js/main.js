@@ -1269,7 +1269,7 @@ function setzeStufe(n) {
   welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
   // Bauwerke (bauwerke.js): ab dieser Entfernung die einfache Fernfassung der Häuser
   if (stadt.bauwerke) { stadt.bauwerke.setzeFernAbstand(qualitätsStufe < -1 ? 420 : qualitätsStufe < 0 ? 300 : qualitätsStufe === 0 ? 180 : qualitätsStufe === 1 ? 95 : 60); stadt.bauwerke.setzeSchattenEinfach(qualitätsStufe >= 1); }
-  welt.setzeBodenKarte(qualitätsStufe >= 1); nachbild.setzeTeiler(qualitätsStufe >= 2 ? 1.5 : 2); nachbild.setzeStufe(NACHBILD_STUFE[qualitätsStufe] || 0); setzeRelief(qualitätsStufe <= 0); stelleWiese(); VULKAN_ANTEIL.value = qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.6 : 0.35; TORNADO_SCHRITTE.value = [46, 38, 28, 19, 14, 11][qualitätsStufe + 2];
+  welt.setzeBodenKarte(qualitätsStufe >= 1); nachbild.setzeTeiler(qualitätsStufe >= 2 ? 1.5 : qualitätsStufe === 1 ? 2 : 1); nachbild.setzeStufe(NACHBILD_STUFE[qualitätsStufe] || 0); setzeRelief(qualitätsStufe <= 0); stelleWiese(); VULKAN_ANTEIL.value = qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.6 : 0.35; TORNADO_SCHRITTE.value = [46, 38, 28, 19, 14, 11][qualitätsStufe + 2];
   anwendenPixelRatio();
   oberflaeche.setzeFpsZusatz(STUFEN_NAME[qualitätsStufe] + (einstellungen.qualitaet === "auto" ? " (auto)" : ""));
 }
