@@ -130,6 +130,7 @@ const zielhilfe = erzeugeZielhilfe({
   pruefeKollision: (x, y, z) => strahlen.pruefeKollision(x, y, z),
   holeDrachen: () => verwaltung.kugeln(verwaltung.spielerId()),
 });
+nachbild.setzeMarke(zielhilfe.ring);      // Fadenkreuz flimmert nicht mit der heißen Luft (Claude 25.12.)
 
   // Etappe 5a: Pause wie ❚❚/P/Esc (Tests + HUD-Knopf). Claude 11.12.: auch
   // am Katapult echte Pause – Weiterfliegen geht über den Knopf „Abheben“.
@@ -152,6 +153,7 @@ const zielhilfe = erzeugeZielhilfe({
     onPause: pausiereOderWeiter,
     aufAbheben: () => katapultAbheben(),   // Gamepad-Knopf B
     aufTornadoRuf: () => rufeTornado(), aufGreifen: () => greifTaste(),     // Taste T / Gamepad-Knopf X
+    aufAnsicht: () => { if (zustand === "laeuft" || zustand === "netz") setzeAnsicht(einstellungen.ansicht === "augen" ? "hinten" : "augen", true); },      // Taste V / Gamepad View / Augen-Knopf
   });
 let kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen });
 const oberflaeche = erzeugeOberflaeche();
@@ -219,6 +221,14 @@ function setzeSchubhebel(an) {
 setzeSchubhebel(einstellungen.schubhebel);
 schalterSchub?.addEventListener("click", () => setzeSchubhebel(!einstellungen.schubhebel));
 oberflaeche.schalterZielhilfe.addEventListener("click", () => setzeZielhilfe(!einstellungen.zielhilfe));
+// Kameraansicht (Claude 25.12.2026, Alex: Ego-Perspektive „aus den Augen des Drachen“)
+const schalterAnsicht = document.getElementById("schalter-ansicht"), knopfAnsicht = document.getElementById("knopf-ansicht");
+function setzeAnsicht(wahl, melden = false) {
+  einstellungen.ansicht = wahl === "augen" ? "augen" : "hinten"; const augen = einstellungen.ansicht === "augen"; speichereEinstellungen(einstellungen); kameraCtrl.setzeEgo(augen);
+  if (schalterAnsicht) schalterAnsicht.textContent = augen ? "Aus den Augen" : "Von hinten"; if (knopfAnsicht) { knopfAnsicht.classList.toggle("an", augen); knopfAnsicht.setAttribute("aria-pressed", String(augen)); }
+  if (melden) oberflaeche.zeigeHinweis(augen ? "Ansicht: aus den Augen des Drachen" : "Ansicht: von hinten", 1.6);
+}
+setzeAnsicht(einstellungen.ansicht); schalterAnsicht?.addEventListener("click", () => setzeAnsicht(einstellungen.ansicht === "augen" ? "hinten" : "augen"));
 
 // ------------------------------------------------------------------
 // Spieler-Drache liegt im Kern (Etappe 6a); hier nur die Vorschau
@@ -485,7 +495,7 @@ function starteNetzWelt(los) {
   eiModell = baueEi();
   gruppe.add(eiModell.gruppe);
   eiSys.setzeModell(eiModell);
-  kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen });
+  kameraCtrl = erzeugeKamera({ kamera, hohen: welt.hohen }); kameraCtrl.setzeEgo(einstellungen.ansicht === "augen");
   // Debug-Zugriff (window.__d) auf den NETZ-Kern umhängen (Tests mit ?debug=1)
   if (window.__d) Object.assign(window.__d, { szene, welt, stadt, hoehlenSys, verwaltung,
     kampf, ki, partikel, strahlen, feuerSys, lichter, brennen, quellenSys, modus,
@@ -829,12 +839,12 @@ let einzelstartGestartet = false;   // 3 Feuer-KIs nur beim ersten Spielstart
 // Kern (Etappe 6a); hier läuft drumherum nur die Darstellung.
 
 // Etappe 5a: Abheben aus dem Nest – beliebige Eingabe (Tipp/Taste/Knüppel)
-window.addEventListener("keydown", (e) => { if (/^(KeyP|Escape|KeyT|KeyM|KeyG|F\d+)$/.test(e.code)) return;      // Pause, Ruf, Ton, Greifen heben nicht ab (23.12.)
+window.addEventListener("keydown", (e) => { if (/^(KeyP|Escape|KeyT|KeyM|KeyG|KeyV|F\d+)$/.test(e.code)) return;      // Pause, Ruf, Ton, Greifen, Ansicht heben nicht ab
   if (zustand === "laeuft") kern.setzeNestTipp(true);
   else if (zustand === "netz") { kern.setzeNestTipp(true); netzAbhebenFallsNest(); } });
 window.addEventListener("pointerdown", (e) => {
-  if (zustand === "laeuft" && e.target && e.target.id !== "knopf-pause") kern.setzeNestTipp(true);
-  if (zustand === "netz" && e.target && !e.target.closest(".bildschirm") && e.target.id !== "knopf-pause") { kern.setzeNestTipp(true); netzAbhebenFallsNest(); }
+  if (zustand === "laeuft" && e.target && !["knopf-pause", "knopf-ansicht"].includes(e.target.id)) kern.setzeNestTipp(true);
+  if (zustand === "netz" && e.target && !e.target.closest(".bildschirm") && !["knopf-pause", "knopf-ansicht"].includes(e.target.id)) { kern.setzeNestTipp(true); netzAbhebenFallsNest(); }
 });
 
 // Drachen außerhalb des Bildes nicht zeichnen (13 000 Dreiecke je Stück; Skelett-Netze sortiert three hier nicht selbst aus). Nur das Netz, nicht die Gruppe – die fragt das Spiel ab.
@@ -1159,7 +1169,8 @@ function schleife(zeit) {
         { ...fz, ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
           erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben(), greifBeben, tornadoprall.beben(kamera.position)),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
-        spielerGruppe());
+        spielerGruppe(), spieler.phase === "flug" && spieler.lebt ? spieler.modell.auge() : null);
+      strahlbild.setzeEgo(kameraCtrl.egoWert()); if (kameraCtrl.imKopf()) { spieler.schutzMesh.visible = spieler.blitzMesh.visible = false; if (spieler.modell.maulSchein) spieler.modell.maulSchein.visible = false; }      // von innen lägen Schutzhülle und Treffer-Blitz als Schleier vor dem Auge
       // Etappe 5a: Katapult-Zielmodus – Kamera schräg von oben auf den Zielkreis
       const kz = katapultSys.info();
       if (katapultSys.zielmodusAktiv() && kz.benutzer === spieler.id) {

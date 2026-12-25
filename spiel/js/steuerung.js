@@ -11,7 +11,7 @@ export function istTouchGeraet() {
   return m("(pointer: coarse)") || !m("(any-pointer: fine)");
 }
 
-export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTornadoRuf, aufGreifen } = {}) {
+export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTornadoRuf, aufGreifen, aufAnsicht } = {}) {
   const eingabe = { nicken: 0, kurve: 0, rolle: 0, boost: false, spucken: false, looping: false };
   const tasten = new Set();
   const touch = { knueppelNicken: 0, knueppelKurve: 0, boost: false, spucken: false, rolle: 0, looping: false };
@@ -42,7 +42,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   // ---------------------------------------------------------------- Tastatur
   const relevant = new Set(["KeyW", "KeyS", "KeyA", "KeyD",
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-    "KeyQ", "KeyE", "KeyR", "KeyT", "KeyG", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
+    "KeyQ", "KeyE", "KeyR", "KeyT", "KeyG", "KeyV", "ShiftLeft", "ShiftRight", "Space", "KeyP", "Escape"]);
 
   // Claude 22.12.: In Textfeldern (Name, Raumname, Chat) gehören die Tasten der Seite – die Leertaste war dort wirkungslos. Ebenso
   // Leertaste/Pfeile auf Knöpfen und Reglern der Menüs (Klasse „bildschirm“); Knöpfe über dem Spiel zählen nicht dazu.
@@ -62,6 +62,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
       if (e.code === "KeyR" && !e.repeat) fordereLooping();
       if (e.code === "KeyT" && !e.repeat && aufTornadoRuf) aufTornadoRuf();   // Tornado-Ruf (Claude 13.12.)
       if (e.code === "KeyG" && !e.repeat && aufGreifen) aufGreifen();         // Greifen (Claude 23.12.2026)
+      if (e.code === "KeyV" && !e.repeat && aufAnsicht) aufAnsicht();         // Ego-Ansicht an/aus (Claude 25.12.2026)
       if (e.code === "KeyP") { if (e.repeat) return; onPause && onPause(); return; }
       if (e.code === "Escape") {
         if (mausAktiv) { beendeZeigersperre(); return; }
@@ -192,6 +193,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
   bindeKnopf("knopf-rolle-l", (an) => { touch.rolle = an ? -1 : 0; if (an) fordereRolle(-1); });
   bindeKnopf("knopf-rolle-r", (an) => { touch.rolle = an ? 1 : 0; if (an) fordereRolle(1); });
   bindeKnopf("knopf-looping", (an) => { touch.looping = an; if (an) fordereLooping(); });
+  bindeKnopf("knopf-ansicht", (an) => { if (an && aufAnsicht) aufAnsicht(); });
   bindeKnopf("knopf-pause", (an) => { if (an && onPause) onPause(); });   // Handy: Pause (wie P/Esc)
 
   // Hochformat-Hinweis (Spiel bleibt bedienbar)
@@ -235,6 +237,7 @@ export function erzeugeSteuerung({ onPause, aufZeigersperre, aufAbheben, aufTorn
       if (flanke(1) && aufAbheben) aufAbheben();
       if (flanke(2) && aufTornadoRuf) aufTornadoRuf();   // X: Tornado-Ruf
       if (flanke(11) && aufGreifen) aufGreifen();        // rechter Stick gedrückt: Greifen
+      if (flanke(8) && aufAnsicht) aufAnsicht();         // View/Select: Ego-Ansicht
       if (flanke(9) && onPause) onPause();
     }
   }

@@ -109,5 +109,5 @@ export function erzeugeZielhilfe({ szene, kamera, pruefeKollision, holeDrachen }
 
   // Claude 12.12.: nach dem Neuaufbau der Welt (Mehrspieler) wieder einhängen – der Ring lag sonst in der
   // geleerten Szene und die Zielhilfe blieb im Mehrspieler unsichtbar
-  return { aktualisiere, holeZielpunkt, verstecke, haengeEin: (s) => { s.add(ring); } };
+  return { ring, aktualisiere, holeZielpunkt, verstecke, haengeEin: (s) => { s.add(ring); } };
 }

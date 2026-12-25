@@ -70,6 +70,7 @@ function texturFuer(art, original) {
 function nurZeichnung(fn) { const alt = Math.random; let z = 4711; Math.random = () => { z = (Math.imul(z, 1664525) + 1013904223) >>> 0; return z / 4294967296; }; try { return fn(); } finally { Math.random = alt; } }
 
 // ---------------------------------------------------------------- Drache erzeugen
+const AUGE_VOR = -0.10, AUGE_HOCH = 0.42;      // Augenpunkt: Anteil der Strecke Kopfgelenk–Schnauzenspitze nach vorn bzw. nach oben
 export function erzeugeDrache({ art = "wasser" } = {}) {
   const feuer = art === "feuer";
   const gruppe = new THREE.Group();          // Fluglage (setzt drachen.js)
@@ -129,6 +130,10 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
     maulAnker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), schnauze);
     if (maulSchein) { maulAnker.add(maulSchein); maulAnker.updateMatrixWorld(true); const g = maulAnker.getWorldScale(new THREE.Vector3()).x || 1; maulSchein.userData.g = 1 / g; maulSchein.position.set(0, 0, -0.35 / g); }
   }
+  // Augenpunkt für die Ego-Ansicht (kamera.js): zwischen den Augen, knapp über dem Schädel. Reine Rechengröße, kein Objekt
+  const augeLokal = new THREE.Vector3(), _ap = new THREE.Vector3(), _ar = new THREE.Vector3(), augeAntwort = { pos: _ap, richtung: _ar };
+  { const hoch = new THREE.Vector3(0, 1, 0).applyQuaternion(modell.getWorldQuaternion(new THREE.Quaternion())), s = maulAnker.position, l = s.length(); const q = kopf.getWorldQuaternion(new THREE.Quaternion()).invert(); hoch.applyQuaternion(q); hoch.addScaledVector(s, -hoch.dot(s) / (l * l)).normalize(); augeLokal.copy(s).multiplyScalar(AUGE_VOR).addScaledVector(hoch, l * AUGE_HOCH); }
+  function auge() { kopf.updateWorldMatrix(true, false); maulAnker.updateWorldMatrix(false, false); _ap.copy(augeLokal).applyMatrix4(kopf.matrixWorld); maulAnker.getWorldDirection(_ar); return augeAntwort; }
   const schwanzWurzel = K("tail1"), schwanzSpitze = K("tail8");
   const spitzeL = K("wing5_L"), spitzeR = K("wing5_R");
   const hals = ["neck2", "neck4", "neck6", "neck8"].map(K);
@@ -341,7 +346,7 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
     };
   }
 
-  return { gruppe, aktualisiere, setzeSichtbar, setzePose, gelenkInfo,
+  return { gruppe, aktualisiere, auge, augeLokal, augeAnteil: [AUGE_VOR, AUGE_HOCH], maulSchein, setzeSichtbar, setzePose, gelenkInfo,
     fluegelspitzen, fluegelPunkte, schwanzInfo, krallen, setzeTraegt: (wer) => { traegt = wer || null; },
     /** für den Ton: Phase 0..1 (0,24 oben, 0,72 unten), Schläge je Sekunde (wirklich, im Gleiten gebremst), Takt, Ausschlag 0..1 */
     schlag: () => ({ phase: aktFlug.time / clipFlug.duration, jeS: poseFix ? 0 : aktFlug.timeScale / clipFlug.duration, hz: flügelHz, kraft: 1 - gleitAnteil }), zier, nachBild, griffRuhe, tot, setzePaar: (an) => { paar = an; }, umklammert, alsBeute, raum: inhalt, nacken: [K("neck4"), K("neck5")], maulAnker, maulOffen: () => maulWert, art, haut };

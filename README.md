@@ -4,6 +4,7 @@ Drachen über einer mittelalterlichen Stadt: **Feuerdrachen wollen sie niederbre
 Ein 3D-Browserspiel mit three.js, spielbar mit Tastatur, Maus, Touch oder Gamepad, allein gegen KI-Drachen oder mit Freunden.
 
 - **Drei Spielmodi mit je einem klaren Ziel.** Kampf um die Stadt, Team-Death-Match und Goldenes Ei
+- **Zwei Ansichten.** Von hinten oder aus den Augen des Drachen, jederzeit im Flug umschaltbar
 - **Drei gegen drei.** Allein mit zwei KI-Gefährten, im Mehrspieler füllen Bots die Teams auf
 - **Mehrspieler mit Server.** Ein kleiner Node-Server rechnet die gemeinsame Welt, die Browser zeichnen und steuern
 - **Läuft auch ohne Server.** Der Einzelspieler braucht nur einen statischen Webserver
@@ -69,9 +70,20 @@ Tastatur, Maus, Touch und Gamepad funktionieren nebeneinander, umschalten muss m
 | Schaf oder Bewohner hochnehmen | G | kleiner Knopf erscheint in Reichweite | rechten Stick drücken |
 | Tornado rufen | T | 🌪 rufen (neben der Karte) | X |
 | Katapult (Feuer): zielen · schießen · abheben | WASD · Leertaste · Umschalt | Joystick · „Feuer!“ · „Abheben ↑“ | linker Stick · A · B |
+| Ansicht: aus den Augen · von hinten | V | 👁 | View (Select) |
 | Pause | P / Esc | ❚❚ | Start |
 
 ![Steuerung am Handy: Joystick links, Knöpfe und Schubhebel rechts](bilder/handy.jpg)
+
+**Ego-Ansicht:** Mit V, View (Select) oder 👁 schaust du aus den Augen deines Drachen, die Schnauze unten im Bild. Gesteuert
+und mit dem Fadenkreuz gezielt wird wie sonst auch. In Kurven neigt sich der Horizont nur leicht, Fassrolle und Looping dreht
+der Blick ganz mit. Im Nest, beim Greifen, nach einem Abschuss und am Katapult zeigt das Spiel den Drachen weiter von außen. Die
+Wahl bleibt gespeichert und steht auch in den Einstellungen unter „Ansicht“.
+
+| | |
+|---|---|
+| ![Blick über die Schnauze des Feuerdrachen, die Flamme schießt auf die Stadt zu](bilder/ego-feuer.jpg) | ![Blick über die Schnauze des Wasserdrachen auf einen Feuertornado](bilder/ego-tornado.jpg) |
+| Aus den Augen des Feuerdrachen | Als Wasserdrache vor einem Feuertornado |
 
 **Joystick am Handy:** Der Kreis unten links steuert stufenlos: Je weiter man den Knopf aus der Mitte schiebt, desto
 stärker neigt sich der Drache, beim Loslassen fliegt er geradeaus weiter. Mehrere Finger gleichzeitig sind möglich, also
@@ -89,7 +101,7 @@ Maus, Joystick und Gamepad. Schaltet man dort die Schubhebel-Steuerung aus, gibt
 verlässt man nur über die Knöpfe „Hauptmenü“ bzw. „Runde verlassen“; erst vom Hauptmenü aus verlässt „Zurück“ die Seite.
 
 Oben rechts zeigt ein kleines **Radar**, wo Stadt, eigenes Nest, Quelle, Katapult, Ei, Gefährten und Tornados liegen
-(Gegner zeigt es nicht). In den Einstellungen: Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch/Extrem –
+(Gegner zeigt es nicht). In den Einstellungen: Ansicht, Grafikstufe (Automatisch/Niedrig/Mittel/Hoch/Sehr hoch/Extrem –
 die Automatik richtet sich nach der Bildrate), Tageszeit, Bildraten-Anzeige, Radar, Vollbild, Ton.
 
 ![Nachts über der Stadt: Brände, Laternen und Lavaströme am Vulkan](bilder/nacht.jpg)

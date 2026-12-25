@@ -14,17 +14,35 @@ export function erzeugeKamera({ kamera, hohen }) {
   const upZiel = new THREE.Vector3();
   let init = false;
   let weich = true;          // Spielstart: von der Startansicht aus weich hinter den Drachen schwenken (kein Sprung)
-  const basisFov = 60;
+  const basisFov = 60; let vFov = 60; const NAH_AUSSEN = kamera.near, NAH_EGO = 0.22;
   let nah = 0, nahZiel = 0;  // 0..1: beim Greifen kommt die Kamera heran und schwenkt zur Seite, damit man Krallen und Kampf sieht (24.12.)
   const _quer = new THREE.Vector3();
   let spuckHub = 0;          // 0..1: beim Spucken steigt die Kamera etwas (Claude 12.12.)
+  // ---- Ego-Ansicht (Claude 25.12.2026, Alex: „Ich würde das Spiel auch gerne aus der Ego-Perspektive des Drachens spielen können“): Blick aus den Augen. Die Verfolgerkamera rechnet immer
+  // mit (ihre Lage liegt in vPos/vQuat), dazwischen wird weich überblendet – Greifen, Absturz, Nest und Katapult zeigt das Spiel weiter von außen.
+  let egoSoll = false, ego = 0, vDa = false; const vPos = new THREE.Vector3(), vQuat = new THREE.Quaternion(), aVersatz = new THREE.Vector3(), _e = new THREE.Vector3(), _g = new THREE.Quaternion(), _k = new THREE.Quaternion(), _w = new THREE.Quaternion();
+  let kopfGier = 0, kopfNick = 0; const SEITE = new THREE.Vector3(1, 0, 0), VORN = new THREE.Vector3(0, 0, 1), HOCH_ACHSE = new THREE.Vector3(0, 1, 0), WENDE = new THREE.Quaternion().setFromAxisAngle(HOCH_ACHSE, Math.PI); let augeDa = false;
+  /** auge = { pos, richtung } (Welt): Augenpunkt und Blick des Kopfes */
+  function egoSicht(dt, z, gruppe, auge) {
+    const innen = egoSoll && !!auge && !z.fest && nahZiel < 0.05 && (z.nestYaw === null || z.nestYaw === undefined);
+    ego = Math.min(1, Math.max(0, ego + (innen ? dt / 0.55 : -dt / 0.40))); if (!auge && !augeDa) ego = 0; if (ego <= 0) { augeDa = false; return; }
+    // Das Auge sitzt fest am Kopf (hinge es nach, sähe man in scharfen Kurven in den eigenen Schädel); beruhigt wird nur die Blickrichtung – der Kopf nickt mit jedem Flügelschlag
+    _g.copy(gruppe.quaternion); _k.copy(_g).invert(); if (auge) { _e.copy(auge.pos).sub(gruppe.position).applyQuaternion(_k); aVersatz.copy(_e); _e.copy(auge.richtung).applyQuaternion(_k);
+      const gi = Math.atan2(_e.x, _e.z), ni = Math.asin(THREE.MathUtils.clamp(_e.y / Math.max(0.01, _e.length()), -1, 1)); kopfGier += (gi - kopfGier) * (augeDa ? 1 - Math.exp(-dt * 4) : 1); kopfNick += (ni - kopfNick) * (augeDa ? 1 - Math.exp(-dt * 1.1) : 1); augeDa = true; }      // ohne Auge (abgeschossen): vom letzten Stand aus nach außen gleiten
+    // Kurvenlage nur gut zur Hälfte mitnehmen (angenehmer), Fassrolle und Looping ganz
+    _w.copy(_g).multiply(_k.setFromAxisAngle(VORN, -(z.schräglage || 0) * 0.45)); /* Kopf nach links/rechts erst ab 3° mitnehmen (darunter ist es Flügelschlag); nach oben/unten langsam – im Schweben zielt der Drache mit dem Kopf */ _w.multiply(_k.setFromAxisAngle(HOCH_ACHSE, Math.sign(kopfGier) * Math.max(0, Math.abs(kopfGier) - 0.05) * 0.65)).multiply(_k.setFromAxisAngle(SEITE, -kopfNick * 0.8)); _w.multiply(WENDE);
+    _e.copy(aVersatz).applyQuaternion(_g).add(gruppe.position); const s = ego * ego * (3 - 2 * ego); kamera.position.lerp(_e, s); kamera.quaternion.slerp(_w, s);
+    if (z.erschuetterung > 0) { const q = z.erschuetterung * s; kamera.rotateX((Math.random() - 0.5) * q * 0.035); kamera.rotateZ((Math.random() - 0.5) * q * 0.045); }
+    const fov = 74 + THREE.MathUtils.clamp((z.tempo - 25) * 0.55, -3, 16); kamera.fov += (fov - kamera.fov) * s;
+  }
 
   /**
    * @param {number} dt
    * @param {object} zustand Flugzustand aus flug.aktualisiere
    * @param {THREE.Object3D} dracheGruppe
    */
-  function aktualisiere(dt, zustand, dracheGruppe) {
+  function aktualisiere(dt, zustand, dracheGruppe, auge = null) {
+    if (vDa) { kamera.position.copy(vPos); kamera.quaternion.copy(vQuat); }      // Verfolgerkamera dort weiterführen, wo sie ohne Ego-Ansicht stünde
     const pos = zustand.pos;
     const loop = THREE.MathUtils.clamp(zustand.looping || 0, 0, 1);
     dracheGruppe.getWorldDirection(richtung); // Objekt-+Z ist die Blickrichtung des Modells
@@ -95,12 +113,15 @@ export function erzeugeKamera({ kamera, hohen }) {
 
     // FOV weitet sich mit dem Tempo
     const zielFov = basisFov + THREE.MathUtils.clamp((zustand.tempo - 25) * 0.45, -2, 14);
-    kamera.fov += (zielFov - kamera.fov) * Math.min(1, dt * 3);
-    kamera.updateProjectionMatrix();
+    vFov += (zielFov - vFov) * Math.min(1, dt * 3); kamera.fov = vFov;
+    vDa = ego > 0 || egoSoll; if (vDa) { vPos.copy(kamera.position); vQuat.copy(kamera.quaternion); }
+    egoSicht(dt, zustand, dracheGruppe, auge);
+    kamera.near = ego > 0.5 ? NAH_EGO : NAH_AUSSEN; kamera.updateProjectionMatrix();
   }
 
   // nach Wiedereinstieg/Teleport: sofort hinter den Drachen (weich = false)
-  function zuruecksetzen(weichSchwenken = false) { init = false; weich = weichSchwenken; kamera.up.set(0, 1, 0); }
+  function zuruecksetzen(weichSchwenken = false) { init = false; vDa = false; augeDa = false; weich = weichSchwenken; kamera.up.set(0, 1, 0); }
 
-  return { aktualisiere, zuruecksetzen, setzeNah: (w) => { nahZiel = w; } };
+  return { aktualisiere, zuruecksetzen, setzeNah: (w) => { nahZiel = w; },
+    setzeEgo: (an) => { egoSoll = !!an; }, imKopf: () => ego > 0.6, egoWert: () => ego };
 }
