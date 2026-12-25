@@ -265,6 +265,7 @@ node tests/regeln.mjs                                  # Spielregeln ohne Browse
 node tests/dampf-treffen.mjs                           # Dampf: Tornado gegen Tornado, Strahl gegen Strahl, Lava, Katapult löschen
 node tests/greifen.mjs                                 # Greifen: Zupacken, Sturzflug, Loslassen, Losreißen
 node tests/greifen-netz.mjs                            # Greifen im Mehrspieler (zwei Verbindungen, eigener Server)
+node tests/schuetze.mjs                                # Abschüsse und Häuser zählen für den wirklichen Schützen
 node tests/auftakt.mjs                                 # zufälliger Auftakt der KI (erster Tornado/Katapultschuss)
 node tests/bilanz.mjs stadt 30                         # Balance: 30 Runden KI gegen KI, wiederholbar (auch tdm, ei)
 node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten

@@ -128,6 +128,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
     // Schaden/Effekte rechnen mit der Summe der Mengen, NICHT mit der
     // Partikelzahl – so übersteht der Umbau des Wasserstrahls die Sache.
     menge: new Float32Array(max),
+    wer: new Int32Array(max),    // Drachen-Id des Schützen (−1 = niemand), nur für die Wertung (25.12.)
   };
   let aktiv = 0;
   let wirk = 0;                // davon Partikel mit Wirkmenge
@@ -191,6 +192,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
     A.rotV[i] = o.rotV !== undefined ? o.rotV : (Math.random() - 0.5) * 1.2;
     A.ohne[i] = o.ohneKollision ? 1 : 0;
     A.menge[i] = o.menge || 0;
+    A.wer[i] = o.wer !== undefined ? o.wer : -1;
     return i;
   }
 
@@ -292,6 +294,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
   const ohneKollidiert = (i) => !!A.ohne[i];
   // Wirkmenge des Partikels (für schaden/ Löschen/Entfachen)
   const menge = (i) => A.menge[i];
+  const wer = (i) => A.wer[i];
   /** Teil der Wirkung verbraucht (Strahl gegen Strahl, strahlen.js); bleibt über 0 – sonst zählte das Teilchen als Zier. */
   const setzeMenge = (i, v) => { if (A.menge[i] > 0) A.menge[i] = Math.max(1e-9, v); };
 
@@ -304,7 +307,7 @@ function erzeugePool({ szene, kapazitaet, deko = kapazitaet, additiv, tiefeSchre
 
   return {
     punkte, mat, spawn, aktualisiere, schreibePuffer, setzeQualitaet, raeume,
-    posX, posY, posZ, velX, velY, velZ, loesche, ohneKollidiert, menge, setzeMenge,
+    posX, posY, posZ, velX, velY, velZ, loesche, ohneKollidiert, menge, setzeMenge, wer,
     alterAnteil: (i) => A.alter[i] / A.maxLeben[i],   // 0 = frisch … 1 = am Lebensende
     anzahl: () => aktiv,
     max: () => max,

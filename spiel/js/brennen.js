@@ -78,7 +78,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   function melde(typ, haus, wer) {
     if (!ereignisCb) return;
     ereignisCb({
-      typ, hausId: haus.id, wer,      // wer: Drachen-Id(s), wenn Katapult oder Tornado es waren (sonst sucht modus.js den nächsten Spuckenden)
+      typ, hausId: haus.id, wer,      // wer: Drachen-Id(s), denen es gutgeschrieben wird (undefined = niemandem)
       pos: [haus.position.x, haus.position.y, haus.position.z],
     });
   }
@@ -123,6 +123,9 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   }
 
   // ------------------------------------------------------------ Zustand
+  // Claude 25.12.: Wer hat das Haus angezündet bzw. gelöscht? Wer am meisten dazu beigetragen hat. haus.beitrag = { Drachen-Id: Wirkmenge } seit dem letzten Wechsel
+  const merkeBeitrag = (haus, wer, menge) => { if (wer === undefined || !menge) return; if (!haus.beitrag) haus.beitrag = {}; haus.beitrag[wer] = (haus.beitrag[wer] || 0) + menge; };
+  const meisterBeitrag = (haus) => { let bester, m = 0; for (const id in haus.beitrag || {}) if (haus.beitrag[id] > m) { m = haus.beitrag[id]; bester = +id; } return bester; };
   function entzuende(haus, staerke = 0.35, wer) {
     if (!haus.brennbar) return false;
     if (haus.zustand === "zerstoert") return false;
@@ -132,7 +135,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     haus.feuer = Math.max(haus.feuer, staerke);
     haus.zustand = "brennt";
     haus.vollZeit = 0;
-    if (warHeil) melde("entzuendet", haus, wer);
+    if (warHeil) { haus.zuender = wer; haus.beitrag = null; melde("entzuendet", haus, wer); }
     syncHerde(haus);
     stadt.setzeHausBild(haus);
     return true;
@@ -146,13 +149,13 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
     haus.zeitOhneFeuer = letzterZeit;
     syncHerde(haus);
     feuer.dampfSaeule(new THREE.Vector3(haus.position.x, haus.position.y + haus.hoehe * 0.7, haus.position.z));
-    melde("geloescht", haus, wer);
+    haus.beitrag = null; haus.zuender = undefined; melde("geloescht", haus, wer);
     stadt.setzeHausBild(haus);
     return true;
   }
 
   function zerstoere(haus) {
-    haus.naesse = 0; haus.bauRest = undefined;
+    haus.naesse = 0; haus.bauRest = undefined; haus.beitrag = null;
     haus.feuer = 0;
     haus.zustand = "zerstoert";
     haus.gesundheit = 0;
@@ -174,7 +177,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
 
   // ------------------------------------------------------------ Wirkung
   /** Treffer auf ein Haus oder dessen Brandherd (wasser|feuer, menge). */
-  function reaktionHaus(hausId, art, menge, pos) {
+  function reaktionHaus(hausId, art, menge, pos, wer) {
     const haus = stadt.haeuser.find(h => h.id === hausId);
     if (!haus || !haus.brennbar) return;
     if (haus.zustand === "zerstoert") return;
@@ -185,9 +188,9 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
         if (pos && Math.random() < 0.3) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
         return;
       }
-      haus.feuer = Math.max(0, haus.feuer - HAUS_WASSER_WIRKUNG * (menge || 0));
+      haus.feuer = Math.max(0, haus.feuer - HAUS_WASSER_WIRKUNG * (menge || 0)); merkeBeitrag(haus, wer, menge);
       if (pos && Math.random() < 0.25) feuer.dampfEinzel(new THREE.Vector3(pos[0], pos[1], pos[2]));
-      if (haus.feuer <= 0) loesche(haus);
+      if (haus.feuer <= 0) loesche(haus, meisterBeitrag(haus));
     } else {
       // Nässe: Feuer trocknet zuerst (Dampf) und zündet schwächer (Alex 11.12.)
       const schutz = schutzFaktor(haus);
@@ -197,11 +200,11 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       }
       if (haus.zustand === "aufbau") {
         // Feuer im Aufbau: fängt wieder Feuer, Aufbau stoppt (nass: erst trocknen)
-        if ((haus.naesse || 0) < NAESSE_UEBERGRIEF) entzuende(haus, Math.max(0.2, haus.feuer));
+        if ((haus.naesse || 0) < NAESSE_UEBERGRIEF) entzuende(haus, Math.max(0.2, haus.feuer), wer);
       } else if (haus.zustand === "heil") {
         // Anzünden nach getroffener Menge (ein guter Anflug entzündet)
-        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * schutz);
-        if (haus.feuer >= 0.12) entzuende(haus, haus.feuer);
+        haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0) * schutz); merkeBeitrag(haus, wer, menge);
+        if (haus.feuer >= 0.12) entzuende(haus, haus.feuer, meisterBeitrag(haus));
         else stadt.setzeHausBild(haus);
       } else if (haus.zustand === "brennt") {
         haus.feuer = Math.min(1, haus.feuer + HAUS_FEUER_WIRKUNG * (menge || 0));
@@ -224,7 +227,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
   function schutzFaktor(haus) { return 1 - NAESSE_SCHUTZ * (haus.naesse || 0); }
 
   /** Brandspray aufs Land in der Nähe eines Hauses (Feuerstrahl). */
-  function feuerNaehe(pos, menge) {
+  function feuerNaehe(pos, menge, wer) {
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar || haus.zustand === "zerstoert") continue;
       const r = haus.halbmesser;
@@ -232,17 +235,17 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
       const d = Math.hypot(dx, dz);
       if (d > r + NAehe_FEUER_REICHweite) continue;
       const fall = d <= r ? 1 : 1 - (d - r) / NAehe_FEUER_REICHweite;
-      reaktionHaus(haus.id, "feuer", (menge || 0) * fall * (NAehe_FEUER_WIRKUNG / HAUS_FEUER_WIRKUNG), pos);
+      reaktionHaus(haus.id, "feuer", (menge || 0) * fall * (NAehe_FEUER_WIRKUNG / HAUS_FEUER_WIRKUNG), pos, wer);
     }
   }
 
   /** Gegenstück zu feuerNaehe (Claude 24.12., Alex: Basiswerte gleich): Wasser knapp neben einem brennenden Haus löscht so stark, wie Feuer dort anfacht. */
-  function wasserNaehe(pos, menge) {
+  function wasserNaehe(pos, menge, wer) {
     for (const haus of stadt.haeuser) {
       if (!haus.brennbar || haus.zustand === "zerstoert") continue;      // brennend: löschen, heil: nass machen
       const r = haus.halbmesser, d = Math.hypot(pos[0] - haus.position.x, pos[2] - haus.position.z);
       if (d > r + NAehe_FEUER_REICHweite) continue;
-      reaktionHaus(haus.id, "wasser", (menge || 0) * (d <= r ? 1 : 1 - (d - r) / NAehe_FEUER_REICHweite) * (NAehe_FEUER_WIRKUNG / HAUS_WASSER_WIRKUNG), pos);
+      reaktionHaus(haus.id, "wasser", (menge || 0) * (d <= r ? 1 : 1 - (d - r) / NAehe_FEUER_REICHweite) * (NAehe_FEUER_WIRKUNG / HAUS_WASSER_WIRKUNG), pos, wer);
     }
   }
 
@@ -331,7 +334,7 @@ export function erzeugeBrennSystem({ stadt, feuer, partikel }) {
               const d = Math.hypot(nachbar.position.x - haus.position.x,
                 nachbar.position.z - haus.position.z);
               if (d < UEBERGRIEF_DISTANZ && Math.random() < UEBERGRIEF_CHANCE * dt) {
-                entzuende(nachbar, 0.3);
+                entzuende(nachbar, 0.3, haus.zuender);      // übergesprungen: zählt für den, der das erste Feuer gelegt hat
               }
             }
           }

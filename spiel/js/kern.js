@@ -79,11 +79,12 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   const brennen = erzeugeBrennSystem({ stadt, feuer: feuerSys, partikel });
   // Netz-Modus: Treffer auf Häuser ändern hier NICHTS (nur der Server
   // entscheidet Zünden/Löschen – der Zustand kommt per uebernehme).
-  if (!netzModus) feuerSys.setzeHausBrandCb((hausId, art, menge, pos) => brennen.reaktionHaus(hausId, art, menge, pos));
+  if (!netzModus) feuerSys.setzeHausBrandCb((hausId, art, menge, pos) => brennen.reaktionHaus(hausId, art, menge, pos, strahlen.werTrifft()));
   const dampfSys = erzeugeDampfSystem();
   if (!netzModus) strahlen.setzeHausTreffer((art, zielTyp, id, menge, pos) => {
-    if (zielTyp === "haus") brennen.reaktionHaus(id, art, menge, pos);
-    else if (zielTyp === "boden") { if (art === "feuer") brennen.feuerNaehe(pos, menge); else brennen.wasserNaehe(pos, menge); }
+    const wer = strahlen.werTrifft();
+    if (zielTyp === "haus") brennen.reaktionHaus(id, art, menge, pos, wer);
+    else if (zielTyp === "boden") { if (art === "feuer") brennen.feuerNaehe(pos, menge, wer); else brennen.wasserNaehe(pos, menge, wer); }
     // Etappe 5a: Wasser trifft ein brennendes Haus -> Dampffeld
     if (art === "wasser" && zielTyp === "haus") {
       const haus = stadt.haeuser.find(h => h.id === id);

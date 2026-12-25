@@ -105,6 +105,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
   // (n = Trefferzahl, z = Summe der Zentralität, m = Summe der Wirkmenge).
   // main.js reicht sie pro Schritt an kampf.js; der Schaden rechnet aus m.
   const dracheTreffer = new Map();
+  // Claude 25.12.: Jedes Teilchen weiß, von welchem Drachen es stammt. Vorher galt der nächste spuckende Drache als Schütze.
+  let werTrifft = -1;
+  const mitSchuetze = (pool, fn) => (i, dt, px, py, pz) => { werTrifft = pool.wer(i); const r = fn(i, dt, px, py, pz); werTrifft = -1; return r; };
   function zaehleDrachentreffer(ziel, art, x, y, z, menge) {
     const dk = ziel.drache;
     let e = dracheTreffer.get(dk.id);
@@ -116,6 +119,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     a.n += 1;
     a.z += 1 - Math.min(1, Math.sqrt(d2) / dk.radius);
     a.m += menge || 0;
+    if (werTrifft >= 0) { if (!a.w) a.w = {}; a.w[werTrifft] = (a.w[werTrifft] || 0) + (menge || 0); }      // wer hat wie viel beigetragen? (nur Wertung)
   }
 
   // Segment-vs-Kugel-Prüfung (schnelle Partikel dürfen die Trefferkugel
@@ -479,7 +483,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
           groesse: F.groesse + gross * gross * 0.9, grow: F.grow,
           leben: STRAHL_LEBEN_MIN + Math.random() * (STRAHL_LEBEN_MAX - STRAHL_LEBEN_MIN),
           r: F.r, g: F.g, b: F.b, r1: F.r1, g1: F.g1, b1: F.b1, deckkraft: unsichtbar ? 0 : F.deckkraft, fadeStart: F.fadeStart,
-          menge: leer ? 0 : menge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),      // leerer Tank tröpfelt nur zur Schau
+          wer: q.id, menge: leer ? 0 : menge * (kern ? STRAHL_KERN_WIRKUNG : STRAHL_RAND_WIRKUNG),      // leerer Tank tröpfelt nur zur Schau
         });
       }
     }
@@ -775,8 +779,8 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Partikel-Simulation
     // gespiegelte Flugbahn (Alex 10.12.): Wasser sinkt, Feuer steigt gleich stark; gleiches Bremsen
     kugelnJetzt = holeDrachen();
-    wasser.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.wasser, luft: STRAHL_LUFT, kollidiere: wasserKollidiere });
-    feuerP.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.feuer, luft: STRAHL_LUFT, kollidiere: feuerKollidiere });
+    wasser.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.wasser, luft: STRAHL_LUFT, kollidiere: mitSchuetze(wasser, wasserKollidiere) });
+    feuerP.aktualisiere({ dt, gravitaet: STRAHL_SCHWERKRAFT.feuer, luft: STRAHL_LUFT, kollidiere: mitSchuetze(feuerP, feuerKollidiere) });
     kugelnJetzt = null;
     partikel.dampf.aktualisiere({
       dt, gravitaet: 0, aufwind: 1.1, luft: 0.5, wackel: 0.5,
@@ -822,6 +826,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       v.menge = THREE.MathUtils.clamp(v.menge + dtank + dglut, 0, 1);
     },
     setzeHausTreffer: (cb) => { hausTrefferCb = cb; },
+    werTrifft: () => (werTrifft >= 0 ? werTrifft : undefined),      // während eines Treffers: Drachen-Id des Schützen
     // Etappe 5b: Tornado-Treffer-Weitergabe – Strahlen meldet every
     // Partikeltreffer gegen einen Tornado; tornado.js prüft.
     setzeTornadoTrefferCb: (fn) => { tornadoTrefferCb = fn; },

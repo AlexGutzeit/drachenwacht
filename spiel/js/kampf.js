@@ -77,7 +77,9 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
     while (meldungen.length > 4) meldungen.shift();
   }
 
-  /** Welcher Drache hat diese Art Strahl gerade gefeuert? (nächster) */
+  /** Wer hat in diesem Schritt am meisten getroffen? w = { Drachen-Id: Wirkmenge } aus strahlen.js (Claude 25.12.) – danach richtet sich die Wertung */
+  function schuetzeAus(w) { let bester = null, m = 0; for (const id in w || {}) if (w[id] > m) { const d = verwaltung.finde(+id); if (d) { bester = d; m = w[id]; } } return bester; }
+  /** Welcher Drache hat diese Art Strahl gerade gefeuert? (nächster) – danach wehrt sich die KI (d.letzteSchuetze; Verhalten so ausgemessen) */
   function schuetzeVon(art, opferPos, quellen) {
     let bester = null, besteDist = Infinity;
     for (const q of quellen || []) {
@@ -101,7 +103,7 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
       // im Nest sind sie sicher (unverwundbar by phase)
       if (d.phase !== "flug" && d.phase !== "geparkt") continue;
       if (zeit < d.schutzBis) continue;            // im Schutz: kein Schaden
-      let schaden = 0, treffer = 0, schuetze = null;
+      let schaden = 0, treffer = 0, schuetze = null, echter = null;
       for (const art of ["wasser", "feuer"]) {
         const a = e[art];
         if (!a) continue;
@@ -113,22 +115,22 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
         if (s && s.unverwundbar) continue;
         schaden += (a.m || 0) * SCHADEN_PRO_MENGE * (art === "feuer" ? FEUER_SCHADEN_FAKTOR : 1);
         treffer += a.n;
-        schuetze = s || schuetze;
+        schuetze = s || schuetze; echter = schuetzeAus(a.w) || s || echter;
       }
       if (treffer === 0 || schaden <= 0) continue;
       d.gesundheit = Math.max(0, d.gesundheit - schaden);
       d.letzterTrefferZeit = zeit;
       d.blitzBis = zeit + 0.14;
       if (schuetze) d.letzteSchuetze = schuetze.id;
-      if (schuetze) d.gegnerTreffer = { id: schuetze.id, zeit };   // für die Zuordnung von Umwelt-Toden
+      if (echter) d.gegnerTreffer = { id: echter.id, zeit };   // für die Zuordnung von Umwelt-Toden
       // Rückmeldung
       if (d.spieler) {
         rotRandBis = zeit + 0.5;
         wackeln = Math.min(1, wackeln + 0.25 + schaden * 0.01);
-      } else if (schuetze && schuetze.spieler) {
+      } else if (echter && echter.spieler) {
         trefferMarkeBis = zeit + TREFFER_MARKE_DAUER;
       }
-      if (d.gesundheit <= 0) sterbe(d, schuetze || zuordnen(d));      // die letzten Tropfen fliegen noch, wenn der Schütze schon losgelassen hat (24.12.: zählte für niemanden)
+      if (d.gesundheit <= 0) sterbe(d, echter || zuordnen(d));      // die letzten Tropfen fliegen noch, wenn der Schütze schon losgelassen hat (24.12.: zählte für niemanden)
     }
   }
 
@@ -319,7 +321,7 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
   function netzRueckmeldung(dt, t, hits, quellen, eigener, verlust) {
     zeit = t; wackeln = Math.max(0, wackeln - dt * 1.2);
     for (let i = meldungen.length - 1; i >= 0; i--) if (meldungen[i].bis <= zeit) meldungen.splice(i, 1);
-    for (const [idS, e] of Object.entries(hits || {})) { const d = verwaltung.finde(+idS), a = eigener && e[eigener.art]; if (!d || !d.lebt || (d.netzPhase && d.netzPhase !== "f" && d.netzPhase !== "p") || !a || d.team === eigener.team) continue; const s = schuetzeVon(eigener.art, d.gruppe.position, quellen); if (s === eigener) trefferMarkeBis = zeit + TREFFER_MARKE_DAUER; }
+    for (const [idS, e] of Object.entries(hits || {})) { const d = verwaltung.finde(+idS), a = eigener && e[eigener.art]; if (!d || !d.lebt || (d.netzPhase && d.netzPhase !== "f" && d.netzPhase !== "p") || !a || d.team === eigener.team) continue; if (a.w && a.w[eigener.id] > 0) trefferMarkeBis = zeit + TREFFER_MARKE_DAUER; }
     if (verlust > 0.5) { rotRandBis = zeit + 0.5; wackeln = Math.min(1, wackeln + 0.25 + verlust * 0.01); }
   }
 

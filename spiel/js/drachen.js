@@ -136,6 +136,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     if (i < 0) return false;
     const d = drachen[i];
     szene.remove(d.gruppe); szene.remove(d.schutzMesh); szene.remove(d.blitzMesh); d.schutzMesh.geometry.dispose(); d.blitzMesh.geometry.dispose();
+    d.gruppe.traverse(o => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.dispose(); });      // Knochentextur je Drache (25.12.). Die Materialien bleiben: mit dem letzten verschwände auch sein Schattierer, und die nächste Runde stockte
     drachen.splice(i, 1);
     return true;
   }
