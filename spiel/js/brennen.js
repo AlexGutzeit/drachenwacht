@@ -55,7 +55,9 @@ const GLIMM_DAUER = 15;            // s: Ruine glimmt/raucht noch
 // AUFBAU_WARTEZEIT × (1 ± AUFBAU_STREUUNG), also 29–87 s, im Mittel 58 s. Gemessen 15./16.12. (Stadt 5 min, KI gegen KI,
 // je 200 Runden): fest 71 s → 38 % Wasser; gestreut um 71 s → 41 %; um 64 s → 44 %; um 58 s → 50 % (Stadt am Ende Ø 51,0);
 // Stadt 20 min mit 58 s: 46 % (vorher 45 %). Ein schwächeres Katapult (Nachladen 80 s, Radius 47 m) änderte nichts.
-const AUFBAU_STREUUNG = 0.5;       // Anteil: Wartezeit je Haus = AUFBAU_WARTEZEIT × (0,5 … 1,5)
+// Claude 26.12.: Streuung 0,5 → 0,8. Der Abpfiff bei 5:00 fiel in ein Tal der Schwingung (42,6 % Wasser ±4,4 in 500 Runden, eine Minute vorher 61 %). Die Wartezeit zu senken
+// höbe auch lange Runden zu Wasser; mehr Streuung glättet nur die Wellen: 5 min 48,0 % ±4,4 (500), 20 min 54 % ±7 (200, Wasser 53 % der Zeit vorn).
+const AUFBAU_STREUUNG = 0.8;       // Anteil: Wartezeit je Haus = AUFBAU_WARTEZEIT × (0,2 … 1,8), also 12–108 s
 // Claude 22.12.: 58 → 50 s, mit gleichen Basiswerten und der KI, die im Rückzug wirklich heilt. Mit 58 s lag genau bei 5 min ein
 // Tal (27 % Wasser), mit 50 s ist die Stadt über alle Rundenlängen ausgeglichen (Zahlen: NOTIZEN.md).
 // Claude 24.12.: 50 → 40 s. Gerade Strahlen, reparierte KI, stärkerer Tornado und das Greifen verschoben die Stadt zu Feuer (50 s: 28 % Wasser, Stadt am Ende

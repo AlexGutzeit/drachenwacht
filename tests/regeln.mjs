@@ -52,7 +52,7 @@ function tornadoLauf(schuetzeArt, nurZielen = false) {
   kern.starteRunde({ modus: "stadt", art: "wasser", ohneSpieler: true, dauer: 3600 });
   kern.ki.alleEntfernen();
   const haus = kern.stadt.haeuser.find(h => h.brennbar);
-  // Claude 16.12.: Die Wartezeit bis zum Baubeginn lost jedes Haus beim Zerstören neu aus (58 s × 0,5…1,5); die
+  // Claude 16.12.: Die Wartezeit bis zum Baubeginn lost jedes Haus beim Zerstören neu aus (60 s × 0,2…1,8); die
   // BAUZEIT bleibt nach jeder Zerstörung voll (das war der Fehler vom 12.12.: zweites Mal ohne Bauzeit).
   const { AUFBAU_WARTEZEIT: W, AUFBAU_STREUUNG: S, AUFBAU_DAUER: D } = kern.brennen.aufbauKonstanten;
   const lauf = () => { let s = 0, warte = 0, bau = 0;
@@ -66,7 +66,7 @@ function tornadoLauf(schuetzeArt, nurZielen = false) {
   pruefe(`Wiederaufbau: die Wartezeit davor streut je Zerstörung zwischen ${W * (1 - S)} und ${W * (1 + S)} s`,
     warte.every(z => z >= W * (1 - S) - 0.5 && z <= W * (1 + S) + 0.5) && Math.max(...warte) - Math.min(...warte) > 15,
     "Wartezeiten " + warte.map(z => z.toFixed(0)).join(" ") + " s");
-  pruefe("Wiederaufbau: im Mittel 60 s Wartezeit, gestreut ±50 %", W === 60 && S === 0.5, `W ${W}, S ${S}`);
+  pruefe("Wiederaufbau: im Mittel 60 s Wartezeit, gestreut ±80 %", W === 60 && S === 0.8, `W ${W}, S ${S}`);
 }
 
 // ---------------------------------------------------------------- Endtext Stadtmodus

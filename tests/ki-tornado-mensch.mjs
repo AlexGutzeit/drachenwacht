@@ -75,7 +75,10 @@ for (const art of ["wasser", "feuer"]) {
 // Hier ist ein Gefährte dauerhaft beschädigt auf dem Rückzug (im Test festgehalten) – der andere darf höchstens 20 s
 // allein im Kreis-Zustand bleiben (vorher bis zu 55 s).
 {
-  const r = runde("wasser", 1, 420, true);
+  // Claude 26.12.: Nicht in jeder Runde bleibt überhaupt jemand allein (nach der Streuungs-Änderung kam es mit Startwert 1 nie vor, der Test hatte nichts zu prüfen). Deshalb weitersuchen,
+  // bis die Lage eintritt; die Grenze von 20 s muss in JEDER gesehenen Runde halten.
+  let s = 1, r = runde("wasser", s, 420, true), laengst = r.alleinMax; while (!r.abbrueche && laengst <= 20.6 && s < 8) { r = runde("wasser", ++s, 420, true); laengst = Math.max(laengst, r.alleinMax); }
+  r.alleinMax = laengst; r.runden = s;
   pruefe("allein im Kreis-Zustand: nach spätestens 20 s Abbruch und zurück in den Kampf", r.alleinMax > 5 && r.alleinMax <= 20.6 && r.abbrueche > 0, JSON.stringify(r));
   pruefe("… und ohne Helfer im Anflug kehrt niemand um", r.rueckkehren === 0, `Umkehren ${r.rueckkehren}`);
 }

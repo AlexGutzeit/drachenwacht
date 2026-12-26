@@ -108,7 +108,7 @@ pruefe("außerhalb der Reichweite nichts", stossTempo(250, 1) === 0 && stossTemp
     const satz = () => { const f = Math.hypot(p[0], p[2]); p = [p[0] + p[0] / f * 140, p[1] + 25, p[2] + p[2] / f * 140]; melde(); };
     sende({ t: "testTornado", art: "wasser" }); sende({ t: "testTornado", art: "feuer" }); const k0 = await zahl(5.6); let nah = 1e9;
     for (let i = 0; i < 1000; i++) { const t = T(); if (t.length === 2) nah = Math.hypot(t[0].x - t[1].x, t[0].z - t[1].z); if (nah < 23) break; melde(0); await pause(50); }
-    pruefe("die Tornados treffen sich am Server", nah < 23, `${nah.toFixed(0)} m, ${ich()?.ph}`); await pause(120); satz(); const k1 = await zahl(5.8); pruefe("Server lässt den weggedrückten Mitspieler gewähren", k1 === k0, `Korrekturen ${k0} → ${k1}`);
+    pruefe("die Tornados treffen sich am Server", nah < 23, `${nah.toFixed(0)} m, ${ich()?.ph}`); await pause(1500); /* erst wenn die Front ihn am Server sicher erreicht hat (62 m: ~0,3 s nach dem Knall, die Erlaubnis gilt 6 s); mit 120 ms kam der Satz manchmal davor */ satz(); const k1 = await zahl(5.8); pruefe("Server lässt den weggedrückten Mitspieler gewähren", k1 === k0, `Korrekturen ${k0} → ${k1}`);
     await zahl(1.5); satz(); const k2 = await zahl(5.8); pruefe("Gegenprobe: derselbe Satz ohne Druckwelle wird gebremst", k2 > k1, `${k1} → ${k2}`);
   } catch (e) { pruefe("Mehrspieler-Teil läuft durch", false, e.message); } finally { try { ws.close(); } catch {} server.kill(); } }
 console.log(`\n${ok} OK, ${schlecht} FAIL`); process.exit(schlecht ? 1 : 0);

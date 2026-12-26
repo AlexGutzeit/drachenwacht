@@ -156,7 +156,7 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
 - **Film zur Runde:** Nach jeder Runde zeigt der Knopf auf dem Endbildschirm die besten Momente noch einmal, mit eigener
   Kamera, Zeitlupe und Untertiteln (weiter mit → oder Leertaste, Ende mit Esc). Auch im Mehrspieler.
 - **Wiederaufbau:** Ruinen werden nach einer Wartezeit ohne Feuer wieder aufgebaut. Die Wartezeit ist je Haus
-  verschieden (etwa eine halbe bis anderthalb Minuten), die Bauzeit beträgt gut eine Minute.
+  verschieden (etwa 10 bis 110 Sekunden), die Bauzeit beträgt gut eine Minute.
 - **Auftakt:** Die KI beginnt ihren ersten Tornado und ihren ersten Katapultschuss in jeder Runde nach einer zufälligen
   Wartezeit (20–90 s) – keine Runde beginnt wie die andere.
 - **Nässe:** Wasserstrahl und Wassertornado machen heile Häuser nass (je länger gesprüht, desto nasser; dunkle,
