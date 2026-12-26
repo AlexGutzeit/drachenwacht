@@ -209,8 +209,9 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     }
   }
 
+  let dampfRuhig = () => false;      // Strahlenduell: strahlbild.js zeichnet dort eigenen, wirbelnden Dampf – die vielen runden Wölkchen gäben ein glattes, milchiges Ei
   function dampfWolke(x, y, z, staerke) {
-    if (OHNE_BILD) return;
+    if (OHNE_BILD) return; if (dampfRuhig(x, y, z)) return;
     const n = Math.round(3 + staerke * 4);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 0.7;
@@ -763,11 +764,11 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
       if (!q.aktiv) continue;
       const v = vorratHole(q.id);
       if (q.art === "wasser") {
-        if (!q.unbegrenzt) v.tank = Math.max(0, v.tank - WASSER_VERBRAUCH * dt);
+        if (!q.unbegrenzt) v.tank = Math.max(0, v.tank - WASSER_VERBRAUCH * (q.verbrauch ?? 1) * dt);
         emitWasser(q);
       } else {
         // Claude 24.12.: erst abziehen, dann dieselbe Leer-Schwelle wie beim Wasser. Vorher reichte die Selbstfüllung jedes Schritts, und Feuer spuckte leer unbegrenzt mit voller Wirkung weiter
-        if (!q.unbegrenzt) v.glut = Math.max(0, v.glut - GLUT_VERBRAUCH * dt);
+        if (!q.unbegrenzt) v.glut = Math.max(0, v.glut - GLUT_VERBRAUCH * (q.verbrauch ?? 1) * dt);
         if (q.unbegrenzt || v.glut > 0.001) emitFeuer(q);
       }
     }
@@ -830,6 +831,7 @@ export function erzeugeStrahlen({ szene, partikel, hohen, stadt, feuer, hoehlen 
     // Etappe 5b: Tornado-Treffer-Weitergabe – Strahlen meldet every
     // Partikeltreffer gegen einen Tornado; tornado.js prüft.
     setzeTornadoTrefferCb: (fn) => { tornadoTrefferCb = fn; },
+    setzeDampfRuhig: (fn) => { dampfRuhig = fn; },
     setzeStrahlDampfCb: (fn) => { strahlDampfCb = fn; },
     setzeBodenWasserCb: (fn) => { bodenWasserCb = fn; },
     setzeKatapultWasserCb: (fn) => { katapultWasserCb = fn; },

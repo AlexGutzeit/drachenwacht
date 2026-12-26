@@ -174,12 +174,12 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
 
   /** @param z { tempo, nicken, boost, steigt, pitch, yaw, rolleRichtung, spucken } */
   function aktualisiere(dt, z) {
-    nachBild(); zeit += dt;
+    nachBild(); zeit += dt; zTot = 0;
     zurückgesetzt.clear();
     const pitch = z.pitch || 0;
     // Schweben: nie gleiten, kräftig schlagen (Schubhebel-Steuerung)
-    const gleite = poseFix ? poseFix === "gleiten" : (!z.schwebt && !z.boost && !z.steigt && pitch < -0.045);
-    gleitAnteil += ((gleite ? 1 : 0) - gleitAnteil) * Math.min(1, dt * (poseFix ? 8 : 2.2));
+    const gleite = poseFix ? poseFix === "gleiten" : (z.surft || (!z.schwebt && !z.boost && !z.steigt && pitch < -0.045));      // auf der Druckwelle: Flügel aus und tragen lassen
+    gleitAnteil += ((gleite ? 1 : 0) - gleitAnteil) * Math.min(1, dt * (poseFix ? 8 : z.surft ? 6 : 2.2));
 
     // Schlagfrequenz eines großen Tiers: Reiseflug ~0,85–1,2 Hz, Boost/Steigen ~1,6 Hz
     const zielHz = z.schwebt ? 1.9 : z.boost || z.steigt ? 1.6 : 0.85 + 0.35 * THREE.MathUtils.clamp(((z.tempo || 25) - 15) / 30, 0, 1);
@@ -236,14 +236,14 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
         s.hoch = THREE.MathUtils.clamp(s.hoch + s.hochV * dt, -0.25, 0.25);
       }
     }
-    zRuhig = z.boost ? 0.7 : 1; zGreift = !!z.greift; zBeute = !!z.gepackt; zOffen += dt;
+    zSturz = !!z.sturz; zRuhig = z.boost ? 0.7 : 1; zGreift = !!z.greift; zBeute = !!z.gepackt; zOffen += dt;
     if (feuer) for (const m of materialien) m.emissiveIntensity = 0.05 + 0.03 * Math.sin(zeit * 5);
     if (poseFix) zier();
     if (maulSchein) { maulSchein.visible = maulWert > 0.03; maulSchein.material.opacity = maulWert * (feuer ? 0.85 : 0.45) * (0.85 + 0.15 * Math.sin(zeit * 31)); maulSchein.scale.setScalar((feuer ? 2.6 : 1.9) * (0.7 + 0.3 * maulWert) * (maulSchein.userData.g || 1)); }
   }
 
   /** Einmal je Bild (nur im Browser, nur für sichtbare Drachen): Schwanz, Beine, Arme – gleiche Flugphase wie der Rechenschritt – und die Greifhaltung. */
-  let zRuhig = 1, zGreift = false, zBeute = false, zOffen = 0, mZier = null, zFlug = null, zGleit = null;
+  let zTot = 0, totWert = 0, zSturz = false, sturzWert = 0, zRuhig = 1, zGreift = false, zBeute = false, zOffen = 0, mZier = null, zFlug = null, zGleit = null;
   function zier() {
     if (!IM_BROWSER) return; const dt2 = Math.min(zOffen, 0.1); zOffen = 0;
     if (!mZier) nurZeichnung(() => { mZier = new THREE.AnimationMixer(modell); zFlug = mZier.clipAction(clipZier); zGleit = mZier.clipAction(clipZier.clone()); zFlug.play(); zGleit.play(); zFlug.timeScale = zGleit.timeScale = 0; zGleit.time = aktGleit.time; });
@@ -256,6 +256,10 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
     }
 
     if (ringRest > 0 && !paar) { ringRest = Math.max(0, ringRest - dt2 * 5); vorGriff(); ring.position.copy(ringP).multiplyScalar(ringRest); ring.quaternion.copy(EINS).slerp(ringQ, ringRest); gruppe.updateMatrixWorld(true); }
+    // Abgeschossen: im Fallen reißt der Fahrtwind die Flügel hin und her, am Boden liegt er ausgestreckt da
+    totWert += ((zTot ? 1 : 0) - totWert) * Math.min(1, dt2 * 5); if (totWert > 0.01 && !paar) { vorGriff(); if (zTot === 2) haltung().schlaff(zeit); else { haltung().falte(0.75 + 0.35 * Math.sin(zeit * 8.3), 0.6 + 0.4 * Math.sin(zeit * 6.9 + 2)); haltung().windeDich(zeit, 0.7); } haltung().blende(totWert); }
+    // Sturzflug: die Flügel liegen am Körper und zittern im Fahrtwind; beim Abfangen gehen sie auf
+    sturzWert += ((zSturz ? 1 : 0) - sturzWert) * Math.min(1, dt2 * (zSturz ? 6 : 4)); if (sturzWert > 0.01 && !zGreift && !zBeute && !paar) { vorGriff(); const z1 = 0.10 + 0.025 * Math.sin(zeit * 37), z2 = 0.10 + 0.025 * Math.sin(zeit * 41 + 1); haltung().falte(z1, z2); haltung().pfeil(zeit); haltung().blende(sturzWert * sturzWert * (3 - 2 * sturzWert)); }
     // Schaf oder Bewohner in den Händen (stadtleben.js setzt es an HALT)
     haltWert += ((traegt ? 1 : 0) - haltWert) * Math.min(1, dt2 * 9); greifWert += ((zGreift ? 1 : 0) - greifWert) * Math.min(1, dt2 * 7); beuteWert += ((zBeute ? 1 : 0) - beuteWert) * Math.min(1, dt2 * (zBeute ? 8 : 3));
     if (haltWert > 0.01 || greifWert > 0.01 || beuteWert > 0.01) { vorGriff(); if (haltWert > 0.01 && !zGreift && !zBeute) { const [r, h] = MASS[traegt || zuletzt] || MASS.schaf; haltung().packe(r, h); haltung().blende(haltWert); if (traegt) zuletzt = traegt; }
@@ -290,12 +294,12 @@ export function erzeugeDrache({ art = "wasser" } = {}) {
   const ringP = new THREE.Vector3(), ringQ = new THREE.Quaternion(), EINS = new THREE.Quaternion(); let ringRest = 0; const ringMerk = () => { ringP.copy(ring.position); ringQ.copy(ring.quaternion); ringRest = 1; };
   /** Neu im Nest oder in der Runde: keine Reste von Griff und Trudeln */
   /** Abgeschossen (Sturz, am Boden): Griffhaltung und Maulglut klingen aus. aktualisiere() läuft dann nicht mehr – beides blieb sonst eingefroren stehen (24.12.) */
-  function tot(dt) {
-    if (!IM_BROWSER) return;
-    zeit += dt; zOffen += dt; zGreift = zBeute = false; maulWert *= Math.exp(-dt * 6);
+  function tot(dt, liegt = false) {
+    if (!IM_BROWSER) return; zTot = liegt ? 2 : 1;
+    zeit += dt; zOffen += dt; zGreift = zBeute = zSturz = false; maulWert *= Math.exp(-dt * 6);
     if (maulSchein) { maulSchein.visible = maulWert > 0.03; maulSchein.material.opacity = maulWert * (feuer ? 0.85 : 0.45); }
   }
-  function griffRuhe() { nachBild(); greifWert = beuteWert = haltWert = ringRest = 0; traegt = null; zGreift = zBeute = false; }
+  function griffRuhe() { nachBild(); greifWert = beuteWert = haltWert = ringRest = sturzWert = totWert = zTot = 0; traegt = null; zGreift = zBeute = zSturz = false; }
 
   function setzeSichtbar(s) { gruppe.visible = s; }
 

@@ -22,6 +22,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
 import "./umgebung.mjs";   //MUSS vor den Spielmodulen kommen (Node-20-Ladehaken)
+import { STOSS_ZEIT } from "../spiel/js/druckwelle.js";
 
 const DT = 1 / 60;               // fester Simulationsschritt
 const MAX_KONTO = 0.25;          // kein Aufholen über 0,25 s
@@ -73,11 +74,14 @@ function plausiblePos(d, pos) {
   // Bezug: zuletzt angenommene Meldung; nach Phasenwechsel die Server-Position
   const g = d.gruppe.position;
   const ref = gleichePhase ? lp.pos : [g.x, g.y, g.z];
-  const budget = gleichePhase
+  // Druckwelle der Tornados (Claude 25.12.): Wen sie trifft, der darf eine Weile weiter kommen als aus eigener Kraft
+  const stoss = d.stossReserve && jetzt < d.stossReserve.bis ? d.stossReserve : null;
+  let budget = (gleichePhase
     ? Math.min(PLAUS_BUDGET_MAX, lp.budget + PLAUS_TEMPO * Math.max(0, jetzt - lp.zeit))
-    : PLAUS_PUFFER_WECHSEL;
+    : PLAUS_PUFFER_WECHSEL) + (stoss ? stoss.weg : 0);
   const dx = pos[0] - ref[0], dy = pos[1] - ref[1], dz = pos[2] - ref[2];
   const dist = Math.hypot(dx, dy, dz);
+  budget += Math.max(0, -dy) * 0.45;      // Überschall-Sturzflug (Claude 25.12.): bis 96 m/s, aber nur, wer wirklich fällt – jeder Meter Höhe erlaubt fast einen halben Meter mehr Weg
   let neu = pos, rest = budget - dist;
   if (dist > budget) {
     lageKorrekturen++;
@@ -89,6 +93,7 @@ function plausiblePos(d, pos) {
   // Flugphysik hält ehrliche Spieler ohnehin 1,6 m über Grund
   const boden = Math.max(kern.welt.hohen.hill(neu[0], neu[2]), 0) + 1.2;
   if (neu[1] < boden) { if (neu === pos) neu = [pos[0], pos[1], pos[2]]; neu[1] = +boden.toFixed(2); lageKorrekturen++; }
+  if (stoss) { stoss.weg = Math.min(stoss.weg, rest); rest -= stoss.weg; }      // zuerst zählt das eigene Budget, dann die Reserve
   d.lagePruef = { zeit: jetzt, phaseSeit: d.zeitPhase, phase: d.phase, pos: neu,
     budget: gleichePhase ? rest : PLAUS_BUDGET_MAX };   // nach dem Wechsel startet das Budget voll
   return neu;
@@ -122,6 +127,13 @@ async function start() {
       return;
     }
     sende({ t: "ereignis", e });
+  });
+
+  // Druckwelle: Der Client schiebt seinen Drachen selbst; hier wird nur der zusätzliche Weg erlaubt (plausiblePos)
+  kern.tornadoSys.setzeStossCb((d, v) => {
+    if (d.steuerung !== "fern") return;
+    const jetzt = performance.now() / 1000, alt = d.stossReserve && jetzt < d.stossReserve.bis ? d.stossReserve.weg : 0;
+    d.stossReserve = { weg: Math.min(200, alt + v * STOSS_ZEIT * 1.25 + 60), bis: jetzt + 6 };
   });
 
   // Runde starten (aufstellungMehrspieler stellt Teams + Bots auf)
@@ -269,7 +281,7 @@ function sendeZustand() {
       sp: d.spuckt ? 1 : 0, ...(d.vorrat ? { v: d.vorrat } : {}) })),
     haeuser: delta, hv: voll ? 1 : 0,
     tornados: z.tornados,
-    ...(z.griff && (z.griff.g.length || z.griff.t.length || z.griff.p.length) ? { griff: z.griff } : { griff: { g: [] } }),
+    ...(z.griff && (z.griff.g.length || z.griff.t.length || z.griff.p.length) ? { griff: z.griff } : { griff: { g: [] } }), ...(z.duell ? { duell: z.duell } : {}),
     // Claude 12.12.: Tornado-Ladung + Abklingzeit je Team (HUD der Mitspieler)
     tl: z.tornadoLadung ? { w: z.tornadoLadung.l.wasser, f: z.tornadoLadung.l.feuer,
       aw: z.tornadoLadung.a.wasser, af: z.tornadoLadung.a.feuer,
@@ -330,7 +342,7 @@ function verarbeite(n) {
     if (d && kern) kern.greifTaste(d.id);
   } else if (n.t === "ringen") {
     const d = dracheVon.get(n.id);
-    if (d && kern) kern.griffSys.ringe(d.id, n.s);
+    if (d && kern) { if (Math.abs(n.s) === 2) kern.duellSys.weiche(d.id, Math.sign(n.s)); else if (!kern.griffSys.ringe(d.id, n.s)) kern.duellSys.ringe(d.id, n.s); }
   } else if (n.t === "spass") {
     // Schaf oder Bewohner hochgenommen/losgelassen: nur Bild, wird an alle weitergereicht
     const d = dracheVon.get(n.id);
@@ -342,7 +354,7 @@ function verarbeite(n) {
   } else if (n.t === "verlassen") {
     const d = dracheVon.get(n.id);
     if (!d) return;
-    spassLos(n.id); kern.griffSys.loese(d);
+    spassLos(n.id); kern.griffSys.loese(d); kern.duellSys.loese(d);
     if (n.bot) {
       // Claude 11.12.: Raumeinstellung „Bot bei Abbruch“ – die volle Spiel-KI übernimmt sofort (wie botUebernehmen)
       heimModus.delete(d.id);
@@ -363,7 +375,7 @@ function verarbeite(n) {
     // ggf. der Bot weiter (botUebernehmen).
     const d = dracheVon.get(n.id);
     if (!d) return;
-    kern.griffSys.loese(d);      // ein Packender ohne Verbindung ließe nie los
+    kern.duellSys.loese(d); kern.griffSys.loese(d);      // ein Packender ohne Verbindung ließe nie los
     if (d.phase === "geparkt") { if (kern.katapultSys.info().benutzer === d.id) kern.katapultSys.verlasseZielmodus(); d.abhebenZeit = 0; }      // Katapult freigeben
     spassLos(n.id);
     heimModus.set(d.id, "heim");
@@ -391,7 +403,7 @@ function verarbeite(n) {
     botUebernommen.delete(n.id);
     d.eingabeFn = null;
     d.steuerung = "fern";
-    d.unverwundbar = false;
+    d.unverwundbar = false; d.lagePruef = null;      // Bezug ist die Stelle, an der er jetzt fliegt, nicht die vor dem Abbruch (er sprang sonst zurück, 26.12.)
     kern.verwaltung.setzeFernLage(d, null);
   } else if (n.t === "stop") {
     laufend = false;

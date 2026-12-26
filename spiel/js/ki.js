@@ -134,7 +134,7 @@ function wrap(a) {
   return a;
 }
 
-export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen, katapult, tornado, dampf, griff, holeEi }) {
+export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen, katapult, tornado, dampf, griff, duell = null, holeEi }) {
   const kis = new Map();              // drachenId -> KI-Zustand
   // Etappe 5e: Modus-Verhalten (wer kümmert sich um die Stadt, Tornado-Wert im TDM)
   // Etappe 5f: holeEi() liefert das Ei-System (Modus Goldenes Ei)
@@ -760,9 +760,9 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     return eingabe;
   }
   /** Ringen: takt Drücke je Sekunde, je Griff ±25 % (mal flinker, mal träger), beide im Wechsel links/rechts. */
-  function ringeKi(ki, d, dt, takt) {
+  function ringeKi(ki, d, dt, takt, sys = griff) {
     if (!(ki.ringBis > laufendeZeit - 0.5)) { ki.ringLaune = 0.75 + Math.random() * 0.5; ki.ringAkk = 0; ki.ringSeite = 1; } ki.ringBis = laufendeZeit;
-    ki.ringAkk += dt * takt * ki.ringLaune; while (ki.ringAkk >= 1) { ki.ringAkk -= 1; ki.ringSeite = -ki.ringSeite; griff.ringe(d.id, ki.ringSeite); }
+    ki.ringAkk += dt * takt * ki.ringLaune; while (ki.ringAkk >= 1) { ki.ringAkk -= 1; ki.ringSeite = -ki.ringSeite; sys.ringe(d.id, ki.ringSeite); }
   }
   /** Im Luftkampf: hinter dem Gegner? Dann ab und zu statt zu spucken von oben heran und zupacken. true = Eingabe ist gesetzt. */
   function lauere(ki, d, fz, eingabe, feind, zeit) {
@@ -1641,6 +1641,10 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     ki.hindernisSeite = 0;
 
     const fz = flugZustand(d);
+    if (duell && duell.imDuell(d)) { ki.zustand = "duell"; if (zeit > (ki.duellSchub || 0)) { ki.duellSchub = zeit + 0.5 + Math.random() * 0.7; ki.ringLaune = 0.45 + Math.random() * 1.1; ki.ringBis = zeit; if (!(ki.ringAkk >= 0)) { ki.ringAkk = 0; ki.ringSeite = 1; } }      // drückt in Schüben
+      ringeKi(ki, d, dt, (ki.schwierigkeit.halten + ki.schwierigkeit.wehr) / 2, duell); eingabe.spucken = true;
+      // liegt sie weit zurück, reißt sie sich manchmal los (je Duell einmal überlegt)
+      const x = duell.von(d); if (ki.duellNr !== x) { ki.duellNr = x; ki.duellWeicht = Math.random() < 0.35; } if (ki.duellWeicht && (x.w === d ? x.p : 1 - x.p) < 0.24) duell.weiche(d.id, Math.random() < 0.5 ? 1 : -1); return eingabe; }
     if (griff && griff.gebunden(d)) return griffSchritt(ki, d, fz, eingabe, dt, zeit);
     if (ki.hochBis > zeit) { eingabe.nicken = 1; eingabe.schub = 1; ki.zustand = "kampf"; return eingabe; }      // nach dem Loslassen: abfangen
     const zustand = waehleZustand(ki, d, zeit);
@@ -1701,7 +1705,27 @@ export function erzeugeKI({ verwaltung, hohen, stadt, hoehlen, strahlen, quellen
     }
     // Etappe 5c: Schubhebel aus dem Wunsch (Gating + Automatik + Statistik)
     schubRegler.anwenden(eingabe, ki, d, dt);
+    stuerze(ki, d, fz, eingabe, zustand, zeit);
     return eingabe;
+  }
+
+  /** Überschall-Sturzflug (flug.js: STURZ, Claude 25.12.2026): Fliegt ein Gegner weit unter ihr und ungefähr voraus, lässt sich die KI oft auf ihn hinabfallen und fängt über ihm ab; kommt
+   *  sie hoch aus dem Gebirge, nimmt sie manchmal so den kurzen Weg ins Tal. Ohne diesen Entschluss stürzt eine KI nie (sturzflug: false), auch nicht mit Boost steil abwärts. */
+  const STURZ_AUS = new Set(["kampf", "anflug", "patrouille", "löschen", "einweichen", "tornadoSchuss"]);
+  function stuerze(ki, d, fz, eingabe, zustand, zeit) {
+    const ueber = fz.pos.y - Math.max(hohen.hill(fz.pos.x, fz.pos.z), 0);
+    if (ki.sturzBis > zeit) {
+      if (STURZ_AUS.has(zustand) && ueber > 36 && fz.pos.y > ki.sturzTief) { eingabe.nicken = -1; eingabe.schub = 1; eingabe.rolle = 0; eingabe.looping = false; eingabe.sturzflug = true; return; }
+      ki.sturzBis = 0; ki.fangBis = zeit + 0.9;
+    }
+    eingabe.sturzflug = false;
+    if (ki.fangBis > zeit && fz.pitch < 0) { eingabe.nicken = 0.7; return; }
+    if (ueber < 70 || !(zeit > (ki.sturzAb || 0)) || !STURZ_AUS.has(zustand) || d.flug.ausdauer() < 0.45) return;
+    ki.sturzAb = zeit + 1; let tief = 0; const f = zustand === "kampf" ? findeFeind(ki, d) : null;
+    if (f) { const p = f.gruppe.position, dx = p.x - fz.pos.x, dz = p.z - fz.pos.z, w = Math.hypot(dx, dz), winkel = Math.atan2(dx, dz) - fz.yaw;
+      if (fz.pos.y - p.y < 28 || w > 120 || Math.abs(Math.atan2(Math.sin(winkel), Math.cos(winkel))) > 0.8 || Math.random() > 0.7) return; tief = p.y + 10;
+    } else if (zustand === "kampf" || ueber < 85 || Math.random() > 0.35) return;
+    ki.sturzBis = zeit + 3; ki.sturzTief = tief; ki.sturzAb = zeit + 14 + Math.random() * 16;
   }
 
   // ------------------------------------------------------------ Öffentliche API

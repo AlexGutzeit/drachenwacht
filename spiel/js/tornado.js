@@ -26,6 +26,7 @@
 import * as THREE from "three";
 import { baueTornado, bereiteTornadoVor, loescheTornadolicht } from "./tornado-modell.js";
 import { tornadoNeigung } from "./strahl-werte.js";
+import { KNALL_NAEHE, NACHSCHLAG, WELLE_DAUER, wellenRadius, wellenTempo, stossTempo, SURF_ENDE, SURF_FANG, SURF_NAH, REISS_AB } from "./druckwelle.js";
 
 // ---- Konstanten (Regeln von Alex, bestätigt; Tabelle in NOTIZEN.md)
 const LADE_DAUER = 10;             // s von 0 auf 100 % (mit der Mindestzahl Kreisender)
@@ -117,6 +118,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     abbrueche: {},   // grund -> anzahl (verlassen / getroffen)
     treffen: 0,      // Sekunden, in denen sich Wasser- und Feuertornado berührt haben
     treffenZahl: 0,  // Zahl der Begegnungen
+    wellen: 0,       // Druckwellen
+    surfer: 0,       // Ritte auf der Druckwelle
   };
   let treffenCb = null;        // (x, y, z, radius) → kern.js legt dort das Dampffeld an
   let treffenLief = false, treffenDampfAkk = 0;
@@ -161,6 +164,46 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     b.tf.kraft = Math.max(0, kf - verlust * kw);
     if (treffenCb) treffenCb(b.x, b.boden + 14, b.z, b.reich);
     treffenDampf(b, dt);
+  }
+
+  // ---- Druckwelle (Claude 25.12., druckwelle.js): beim Aufprall und beim letzten Schlag. Läuft im rechnenden Kern UND beim Mehrspieler-Client (der rechnet den eigenen Drachen selbst).
+  const wellen = []; let wellenNr = 0, geknallt = false, seitTreffen = 99, zahlVorher = 0, letzteOrte = [], abstandVorher = 1e9, stossCb = null, reissCb = null, gebunden = null;
+  function loeseWelleAus(x, z, wucht) { wellen.push({ id: ++wellenNr, x, y: Math.max(hohen.hill(x, z), 0), z, wucht, alt: 0, getroffen: new Set(), surfer: new Set(), fang: new Map(), mit: new Map() }); statistik.wellen++; }
+  /** hält den Drachen auf dem Kamm der Front (gut 4 m davor); false = er reitet nicht (mehr) */
+  function surfe(d, w, front) {
+    if (gebunden && gebunden(d)) return false;      // gepackt, packend oder trudelnd reitet niemand
+    const p = d.flug.gruppePos, dx = p.x - w.x, dz = p.z - w.z, flach = Math.hypot(dx, dz), ab = Math.hypot(flach, p.y - w.y - 12); if (flach < ab * 0.5 || flach < 8) return false;
+    return d.flug.surfe(dx / flach, dz / flach, Math.min(150, wellenTempo(w.alt, w.wucht) * ab / flach + (front + 4 - ab) * 3));
+  }
+  function druckwellen(dt, nurBild = false) {
+    const b = begegnung();
+    if (b) { if (seitTreffen > 4) geknallt = false; seitTreffen = 0; if (!geknallt && b.naehe > KNALL_NAEHE) { geknallt = true; loeseWelleAus(b.x, b.z, 1); } } else seitTreffen += dt;
+    // Bricht einer während des Ringens oder kurz danach zusammen: letzter Schlag dort, wo er stand (er schrumpft vorher und gilt dann schon als getrennt)
+    if (geknallt && zahlVorher === 2 && aktive.size === 1 && seitTreffen < 8 && abstandVorher < 75) { const bleibt = [...aktive.keys()][0], weg = letzteOrte.find(o => o.art !== bleibt); if (weg) loeseWelleAus(weg.x, weg.z, NACHSCHLAG); }
+    zahlVorher = aktive.size; if (zahlVorher === 2) { letzteOrte = [...aktive.values()].map(t => ({ art: t.art, x: t.x, z: t.z })); abstandVorher = Math.hypot(letzteOrte[0].x - letzteOrte[1].x, letzteOrte[0].z - letzteOrte[1].z); }
+    for (let i = wellen.length - 1; i >= 0; i--) {
+      const w = wellen[i]; w.alt += dt; if (w.alt > WELLE_DAUER) { wellen.splice(i, 1); continue; }
+      const front = wellenRadius(w.alt, w.wucht); if (nurBild) continue;      // im Film stößt sie niemanden mehr weg
+      // Surfen (Alex 25.12.): Wer beim Eintreffen ungefähr vom Aufprall wegfliegt, reitet auf der Front mit – bis er wegdreht, anstößt oder sie ausläuft (flug.js surfe)
+      for (const d of w.surfer) if (!d.lebt || d.unverwundbar || d.phase !== "flug" || w.alt > SURF_ENDE || !surfe(d, w, front)) w.surfer.delete(d);
+      // … oder wer sich gleich nach dem Treffer in ihre Laufrichtung dreht (Alex: „Nur wenn ich mich rein drehe und mit fliege, reite ich“). Wer das nicht tut, wird nur weggedrückt und fliegt danach weiter.
+      for (const [d, bis] of w.fang) { if (!d.lebt || d.unverwundbar || d.phase !== "flug" || w.alt > bis || w.alt > SURF_ENDE - 0.5 || front - Math.hypot(d.flug.gruppePos.x - w.x, d.flug.gruppePos.y - w.y - 12, d.flug.gruppePos.z - w.z) > SURF_NAH) w.fang.delete(d); else if (surfe(d, w, front)) { w.fang.delete(d); w.surfer.add(d); statistik.surfer++; } }
+      for (const d of verwaltung.drachen) {
+        // Mitspieler rechnet ihr eigenes Gerät: Wer hier länger als einen Augenblick auf Höhe der Front bleibt, reitet (nur fürs Bild, tornadoprall.js)
+        if (d.steuerung === "fern") { const q = d.gruppe.position, v = Math.hypot(q.x - w.x, q.y - w.y - 12, q.z - w.z) - front; if (d.lebt && d.phase === "flug" && v > -24 && v < 14 && w.alt < SURF_ENDE) w.mit.set(d, (w.mit.get(d) || 0) + dt); else w.mit.delete(d); }
+        if (w.getroffen.has(d.id)) continue;
+        const p = d.steuerung !== "fern" && d.flug?.gruppePos ? d.flug.gruppePos : d.gruppe.position, dx = p.x - w.x, dy = p.y - w.y - 12, dz = p.z - w.z, ab = Math.hypot(dx, dy, dz);
+        if (ab > front) continue;
+        w.getroffen.add(d.id);      // jede Front trifft jeden nur einmal – und nur, wenn sie gerade über ihn läuft (nicht, wer später dahinter abhebt)
+        if (!d.lebt || d.unverwundbar || d.phase !== "flug" || front - ab > 25) continue;
+        const v = stossTempo(ab, w.wucht); if (v < 0.5) continue;
+        // vom Zentrum weg; über dem Boden läuft der Druck auch nach oben, nie nach unten
+        const flach = Math.hypot(dx, dz), ux = flach > 0.5 ? dx / flach : 1, uz = flach > 0.5 ? dz / flach : 0, hoch = clamp(dy / Math.max(ab, 1), 0.14, 0.75), quer = Math.sqrt(1 - hoch * hoch);
+        if (d.steuerung !== "fern") { if (w.alt < SURF_ENDE && surfe(d, w, front)) { w.surfer.add(d); statistik.surfer++; } else { d.flug.stosse(ux * quer * v, hoch * v, uz * quer * v); if (v > 6) w.fang.set(d, w.alt + SURF_FANG); } }
+        if (stossCb) stossCb(d, v);
+        if (reissCb && v >= REISS_AB) reissCb(d, ux * quer * v, hoch * v, uz * quer * v);      // Alex 25.12.: Wer einen anderen gepackt hat, wird von ihm weggerissen (griff.js)
+      }
+    }
   }
 
   /** Kreist-Region je Art – Bereich wie der Heilbereich der großen Quelle. */
@@ -333,7 +376,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     // Auflöse-Effekt: Gischt bzw. Funken/Rauch
     const feuer = t.art === "feuer";
     const y = hohen.hill(t.x, t.z);
-    for (let i = 0; i < 60; i++) {
+    if (grund !== "schnitt") for (let i = 0; i < 60; i++) {      // Zeitsprung im Film: er löst sich nicht auf, er ist dort nur nicht
       const a = Math.random() * Math.PI * 2, r = Math.random() * 8;
       const px = t.x + Math.cos(a) * r, pz = t.z + Math.sin(a) * r;
       if (feuer) {
@@ -573,7 +616,7 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       if (t.alter > LEBEN_MAX) { entfern(t, "max"); continue; }
       if (t.alter > LEBEN_MIN && t.kraft <= 0) { entfern(t, "kraft"); }
     }
-    treffenDerTornados(dt);
+    treffenDerTornados(dt); druckwellen(dt);
   }
 
   // ---- Prüfschnitt
@@ -606,7 +649,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       team[a].auflader.clear();
       statistik.entstanden[a] = 0; statistik.ladungMax[a] = 0;
     }
-    statistik.abbrueche = {}; statistik.treffen = 0; statistik.treffenZahl = 0; treffenLief = false;
+    statistik.abbrueche = {}; statistik.treffen = 0; statistik.treffenZahl = 0; statistik.wellen = statistik.surfer = 0; treffenLief = false;
+    wellen.length = 0; geknallt = false; seitTreffen = 99; zahlVorher = 0; abstandVorher = 1e9;
     kursHistorie.clear();
   }
 
@@ -642,7 +686,13 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
   }
 
   /** Netz-Client-Schritt: Position/Kraft folgen dem Server-Ziel, Optik läuft. */
-  function aktualisiereNetz(dt) {
+  /** Film zur Runde (film.js): Zeitsprung – die Tornados stehen sofort dort, laufende Wellen sind vergessen */
+  function schnitt(liste) {
+    wellen.length = 0; for (const t of [...aktive.values()]) entfern(t, "schnitt"); uebernehme(liste);
+    for (const t of aktive.values()) { t.x = t.zielServer.x; t.z = t.zielServer.z; if (t.kraftZiel !== undefined) t.kraft = t.kraftZiel; t.modell.setzeKraft(t.kraft); t.modell.gruppe.position.set(t.x, hohen.hill(t.x, t.z), t.z); }
+    const b = begegnung(); geknallt = !!b && b.naehe > KNALL_NAEHE; seitTreffen = b ? 0 : 99; zahlVorher = aktive.size; abstandVorher = 1e9;
+  }
+  function aktualisiereNetz(dt, nurBild = false) {
     for (const t of [...aktive.values()]) {
       if (t.zielServer) {
         const k = 1 - Math.exp(-dt * 6);   // folgt in ~1/6 s nach (weich)
@@ -659,11 +709,12 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
     }
     // Dampf der Begegnung auch hier zeigen (gerechnet wird sie am Server)
     { const b = begegnung(); if (b) treffenDampf(b, dt); }
+    druckwellen(dt, nurBild);
   }
 
   return {
     aktualisiere, reset, tornados, ladung, bereit, abklingen, erzeuge, kreist,
-    uebernehme, aktualisiereNetz, wirkeBewegungNetz,
+    uebernehme, aktualisiereNetz, schnitt, wirkeBewegungNetz,
     statistik: () => JSON.parse(JSON.stringify(statistik)),
     // Rohzugriff (main.js: Kollisionskugeln für strahlen.js)
     roh: () => [...aktive.values()].map(t => ({ art: t.art, x: t.x, z: t.z,
@@ -682,7 +733,8 @@ export function erzeugeTornadoSystem({ szene, hohen, stadt, feuer, partikel,
       return true;
     },
     trefferAuf,
-    setzeTreffenCb: (fn) => { treffenCb = fn; },
+    setzeTreffenCb: (fn) => { treffenCb = fn; }, setzeStossCb: (fn) => { stossCb = fn; }, setzeGriffCb: (reisse, gebundenFn) => { reissCb = reisse; gebunden = gebundenFn; },
+    druckwellen: () => wellen,      // Bild und Ton (tornadoprall.js)
     bilder: () => [...aktive.values()].map(t => ({ art: t.art, x: t.x, z: t.z, gruppe: t.modell.gruppe })),      // Zeichenreihenfolge (tornadoprall.js)
     begegnung: () => { const b = begegnung(); return b ? { x: b.x, z: b.z, reich: b.reich, naehe: b.naehe } : null; },
     storer: (art) => (team[art].storer || []).map(d => d.id),

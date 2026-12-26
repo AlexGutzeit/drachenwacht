@@ -349,6 +349,21 @@
      Titel und „Nochmal“/„Hauptmenü“ abgeschnitten und unerreichbar */
   #ende-bildschirm, #ei-zwischen-bildschirm { overflow-y: auto; overflow-x: hidden; justify-content: safe center; }
   body.schlussbild #hud, body.schlussbild #hud-balken, body.schlussbild #radar, body.schlussbild #runden-zeit, body.schlussbild #schubhebel, body.schlussbild #tornado-ruf-knopf, body.schlussbild #feind-balken-wurzel, body.schlussbild #treffer-zeichen, body.schlussbild #treffer-blende, body.schlussbild #abschuss-meldungen, body.schlussbild #einstieg-anzeige, body.schlussbild #hinweis-anzeige, body.schlussbild #tornado-anzeige, body.schlussbild #katapult-anzeige { visibility: hidden; }
+  /* Claude 26.12.: Film zur Runde */
+  body.film #ende-bildschirm, body.film #fps-anzeige { display: none !important; }
+  #ende-film { flex: none; font-size: 16px; padding: 9px 26px; margin: -8px 0 10px; border-color: #d8b872; background: linear-gradient(180deg, #7a5a24, #573d14); box-shadow: 0 4px 18px rgba(200,150,60,.3); }
+  #film { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+  #film-blende { position: absolute; inset: 0; background: #000; }
+  .film-balken { position: absolute; left: 0; right: 0; height: clamp(38px, 11vh, 118px); background: #000; }
+  .film-balken.oben { top: 0; } .film-balken.unten { bottom: 0; display: flex; align-items: center; justify-content: center; }
+  #film-text { margin: 0; padding: 0 16px; font: 500 clamp(15px, 2.5vh, 23px)/1.25 Georgia, "Times New Roman", serif; color: #f2ead8; text-align: center; max-width: 62vw; }
+  #film-zeit { position: absolute; left: max(18px, env(safe-area-inset-left)); font-size: clamp(12px, 1.8vh, 16px); color: #a89f8c; font-variant-numeric: tabular-nums; }
+  #film-titel { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: Georgia, "Times New Roman", serif; color: #f6eedd; text-shadow: 0 2px 22px rgba(0,0,0,.75); }
+  #film-titel strong { font-size: clamp(38px, 9vw, 104px); font-weight: 400; line-height: 1.12; }
+  #film-titel small, #film-titel span { font-size: clamp(15px, 2.2vw, 25px); }
+  .film-knoepfe { position: absolute; right: max(14px, env(safe-area-inset-right)); top: 0; height: clamp(38px, 11vh, 118px); display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+  .film-knoepfe button { font-size: 14px; padding: 6px 14px; background: transparent; border-color: rgba(242,234,216,.35); color: #e6dcc6; box-shadow: none; }
+  @media (max-width: 600px) { #film-text { max-width: 74vw; } #film-zeit { bottom: 4px; } }
   /* Claude 23.12.: Schlussbild – hinter der Siegertafel sieht man die Welt (main.js endszene) */
   #ende-bildschirm { background: radial-gradient(ellipse at 50% 52%, rgba(8,14,24,.80) 0%, rgba(8,14,24,.62) 42%, rgba(8,14,24,.16) 78%); text-shadow: 0 1px 4px rgba(0,0,0,.85); }
   @media (max-height: 500px) {
@@ -807,6 +822,8 @@
           <li><b>Ganz hinten = Schweben:</b> langsam bis Stillstand, kostet Ausdauer (voll reicht ~10 s). Im Stillstand dreht der Drache auf der Stelle und kann bis ~70° nach unten zielen – ideal zum genauen Löschen oder Anzünden. Die Höhe bleibt.</li>
           <li>Ausdauer füllt sich im normalen Flug von selbst wieder auf (nach völliger Leere etwas langsamer).</li>
         </ul>
+        <p><b>Überschall-Sturzflug:</b> Ab etwa 60 m über dem Boden mit <b>Boost die Nase ganz nach unten</b> drücken: Der Drache legt die Flügel an und fällt fast senkrecht, doppelt so schnell wie im Boost. Aus gut 100 m Höhe durchbricht er mit Dampfkegel und Knall die Schallmauer. <b>Selbst hochziehen</b> nimmt den Schwung ein paar Sekunden mit; wer die Nase unten lässt, den fängt der Drache kurz vor dem Boden selbst ab, dann ist der Schwung schnell weg. Knapp über den Dächern fliegen die Ziegel. Mit Beute oder dem Ei geht es nicht.</p>
+        <p><b>Wunden:</b> Wie schlecht es einem Drachen geht, sieht man ihm an: Die Flughaut bekommt Löcher und Risse, und unter halber Lebensenergie zieht ein Wasserdrache Rauch, ein Feuerdrache Dampf hinter sich her. Das bremst ihn nicht, und beim Heilen wächst alles wieder zu. <b>Abgeschossene</b> pflügen durch Felder, Dächer und sogar durch die Stadtmauer; die Lücke ist nach kurzer Zeit geflickt. <b>Abgebrannte Häuser</b> stürzen krachend zusammen, und fällt die Kirche, kippt ihr Turm auf den Marktplatz.</p>
         <p class="tipp">Wer den Schubhebel nicht mag, schaltet ihn in den Einstellungen aus – dann gibt es wieder einen Boost-Knopf (Umschalt).</p>
         <h3>Fassrolle</h3>
         <p>Schnelle Drehung zum Ausweichen, kostet 15 % Ausdauer.</p>
@@ -887,6 +904,9 @@
           <li>Gegnerische Drachen in ihm und dicht daneben nehmen <b>schweren Schaden</b> – auch oben in seiner Wolke.</li>
           <li>Seine Kraft sinkt mit der Zeit. Der Strahl des <b>eigenen</b> Teams macht ihn stärker, der des Gegners schwächt ihn und lenkt ihn seitlich ab.</li>
           <li><b>Tornado trifft Tornado:</b> Begegnen sich Wasser- und Feuertornado (beide brauchen gleich lang bis zum Marktplatz), schwächen sie sich gegenseitig stark, und zwischen ihnen steht eine große Dampfwolke – gefährlich für beide Seiten.</li>
+          <li><b>Druckwelle:</b> Beim Aufprall (und schwächer, wenn danach einer der beiden zusammenbricht) läuft eine Welle nach außen. Sie drückt jeden Drachen weg, je näher, desto stärker: von der Seite kippt sie dich weg, von vorn hebt sie dich an, von hinten schiebt sie dich voran. Schaden macht sie nicht. Hat ein Drache einen anderen gepackt, reißt sie die beiden auseinander, wenn sie nah genug am Aufprall sind. Dagegen lenken oder mit Boost dagegen anfliegen fängt dich schneller ab.</li>
+          <li><b>Auf der Druckwelle surfen:</b> Fliegst du vom Aufprall weg, wenn sie ankommt, oder drehst du dich gleich danach in ihre Richtung, trägt sie dich ein paar Sekunden mit hohem Tempo mit. Leichtes Lenken geht; wer stark wegdreht oder irgendwo anstößt, fällt herunter.</li>
+          <li><b>Strahlenduell:</b> Speien sich ein Wasser- und ein Feuerdrache genau ins Maul, verkeilen sich die Strahlen. Drücke dann abwechselnd <b>Rolle links und rechts</b> (Q E, LB RB, am Handy die beiden Rolle-Knöpfe): Wer schneller wechselt, schiebt den Treffpunkt zum anderen. Jeder Druck kostet Ausdauer. Der Strahl selbst kostet im Duell nur ein Drittel Wasser oder Glut; ist der Vorrat leer, wirst du zurückgedrängt. Am Ende entlädt sich alles in einer Explosion: Der Verlierer nimmt 30 Schaden und wird weggesprengt; nach 5 Sekunden entscheidet, wer vorn liegt. Aussteigen geht auch: kurz <b>voll zur Seite lenken</b> – das kostet 15 Lebensenergie, aber du fliegst sofort weiter.</li>
           <li><b>Belohnung:</b> Stirbt ein Gegner im Tornado, bekommt jeder, der beim Aufladen mitgekreist ist, einen Abschuss (hat ihn kurz vorher ein Gegner getroffen, zählt der Abschuss für diesen).</li>
         </ul>
       </details>
@@ -894,6 +914,7 @@
       <details>
         <summary>Spielmodi</summary>
         <p>Allein: <b>Hauptmenü → Einzelspieler</b>, dort Modus, Team, Schwierigkeit und Rundenlänge wählen. Im Mehrspieler stellt das der Raummaster ein.</p>
+        <p>🎬 <b>Film zur Runde:</b> Am Ende jeder Runde zeigt dir der Knopf auf dem Endbildschirm die besten Momente – Abschüsse, Strahlenduelle, Stürze, Tornados – mit eigener Kamera und Zeitlupe. „Nächste Szene“ (auch <kbd>→</kbd> oder Leertaste) blättert weiter, „Beenden“ oder <kbd>Esc</kbd> hört auf. Im Mehrspieler geht das genauso.</p>
         <h3>Kampf um die Stadt</h3>
         <p>Es zählt nur die Stadt – und zwar ihr Stand am <b>Rundenende</b>: ab <b>50 %</b> gewinnt Wasser, darunter Feuer. Einen vorzeitigen Sieg gibt es nicht; auch eine fast abgebrannte Stadt kann sich bis zum Schluss erholen. In der <b>letzten Minute</b> leuchtet die Zeit, darunter steht, wer gerade führt. Der Endbildschirm zeigt den <b>Verlauf</b> der Stadt über die ganze Runde. Rundenlänge 5–30 Minuten.</p>
         <h3>Team-Death-Match</h3>
@@ -969,6 +990,7 @@
   <div class="bildschirm" id="ende-bildschirm" hidden>
     <h1 id="ende-titel">Die Stadt ist gerettet!</h1>
     <p id="ende-text" class="geschichte"></p>
+    <button id="ende-film" hidden>🎬 Film zur Runde</button>
     <p id="ende-stats"></p>
     <canvas id="ende-verlauf" hidden></canvas>
     <p id="ende-verlauf-text" hidden></p>
@@ -986,6 +1008,15 @@
       <button id="ende-hauptmenue">Hauptmenü</button>
       <button id="ende-zurueck" hidden>Zurück in den Raum</button>
     </div>
+  </div>
+
+  <!-- Claude 26.12.: Film zur Runde (film.js) -->
+  <div id="film" hidden>
+    <div id="film-blende"></div>
+    <div class="film-balken oben"></div>
+    <div class="film-balken unten"><p id="film-text"></p><span id="film-zeit"></span></div>
+    <div id="film-titel" hidden><small>Der Film zur Runde</small><strong>Drachenwacht</strong><span id="film-modus"></span></div>
+    <div class="film-knoepfe"><button id="film-weiter">Nächste Szene</button><button id="film-ende">Beenden</button></div>
   </div>
 
   <div class="bildschirm" id="fremd-bildschirm" hidden>

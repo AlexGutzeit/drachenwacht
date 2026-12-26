@@ -543,6 +543,8 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     }
   }
 
+  /** Film zur Runde (film.js): Zeitsprung – keine Bälle mehr in der Luft */
+  function schnitt() { for (const f of fluege) loescheBall(f.ball); fluege.length = 0; for (const e of netzBaelle.values()) loescheBall(e.ball); netzBaelle.clear(); }
   function reset() {
     bereit = true; ladung = 1; schuesse = 0; geloeschtZahl = 0;
     ladezeit = KATAPULT_LADEZEIT;
@@ -559,7 +561,7 @@ export function erzeugeKatapult({ szene, hohen, stadt, brennen, partikel, hoehle
     aktualisiere, feueren, oeffneZielmodus, verlasseZielmodus, bewegeZiel,
     zielmodusAktiv, holeZiel, reset,
     // Etappe 6b3: Netz (Server: Ereignisse; Client: Übernahme)
-    setzeEinschlagCb, setzeAbfangCb, fluegeInfo, uebernehmeNetz, aktualisiereNetz, einschlagNetz,
+    setzeEinschlagCb, setzeAbfangCb, fluegeInfo, uebernehmeNetz, schnitt, aktualisiereNetz, einschlagNetz,
     dampfWolke,
     trifftKatapult, loesche, setzeGeloeschtCb: (fn) => { geloeschtCb = fn; }, geloeschtZahl: () => geloeschtZahl,
     netzFeuerballAnzahl: () => netzBaelle.size,

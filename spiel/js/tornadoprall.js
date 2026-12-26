@@ -10,13 +10,13 @@ import { LICHT } from "./tageszeit.js";
 import { TORNADO_SCHRITTE, HELL, DUNKEL } from "./tornadobild.js";
 import { setzeTornadoZusatzlicht } from "./tornado-modell.js";
 import { HALB, HALB_GLSL, meldeHalbbild } from "./halbbild.js";
+import { WELLE_DAUER, wellenRadius } from "./druckwelle.js";
 
 let zz = 90210; const zufall = () => { zz = (Math.imul(zz, 1664525) + 1013904223) >>> 0; return zz / 4294967296; };
 const zw = (a, b) => a + (b - a) * zufall();
 function ohneSpielZufall(fn) { const alt = Math.random; Math.random = zufall; try { return fn(); } finally { Math.random = alt; } }
 const MISCH = { transparent: true, depthWrite: false, fog: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation };
 const HOCH = 262;           // m: so hoch schießt der Dampf
-const KNALL_NAEHE = 0.20;   // ab dieser Nähe (0 = Ränder berühren sich, 1 = ineinander) knallt es
 
 export function erzeugeTornadoprall(o) { return ohneSpielZufall(() => baue(o)); }
 function baue({ szene, hoehe, ton }) {
@@ -87,6 +87,41 @@ function baue({ szene, hoehe, ton }) {
     h.frustumCulled = false; h.visible = false; h.renderOrder = 14; gruppe.add(h);
     return { m, u, ort, wurf, h, hu, alt: -1, wucht: 0, x: 0, y: 0, z: 0 };
   });
+  // ================================================================ Wellenkamm (Claude 25.12., Alex: „Richtig schön die Druckwelle sehend und den Drache auf der Druckwelle“ / „auf der Druckwelle surfen“): ringsum laufender Wall aus
+  // verdichtetem Dampf – flacher Rücken, Kamm, eingerollte Vorderseite. Folgt dem Gelände; unter einem Surfer schwillt er bis unter dessen Bauch an.
+  // Aus weichen Dampfballen, die über den Kamm nach vorn abrollen. Querschnitt: [Abstand zur Front in m (bei voller Höhe), Höhe 0…1]
+  const QUER = [[-46, 0.10], [-34, 0.24], [-23, 0.45], [-13, 0.70], [-5, 0.92], [1.5, 1], [6, 0.93], [7.5, 0.72], [5.5, 0.44], [4.5, 0.12]], NAHB = 430, FERNB = 210, KB = NAHB + FERNB, FENSTER = 1.7, ZWEIPI = 6.28318530718;
+  const kaemme = [0, 1].map(() => {
+    const g = new THREE.InstancedBufferGeometry(), ort = new THREE.InstancedBufferAttribute(new Float32Array(KB * 4), 4).setUsage(THREE.DynamicDrawUsage), art = new THREE.InstancedBufferAttribute(new Float32Array(KB * 4), 4).setUsage(THREE.DynamicDrawUsage), wurf = Float32Array.from({ length: KB * 4 }, zufall);
+    g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute("iO", ort); g.setAttribute("iA", art); g.instanceCount = KB;
+    const u = { ...HALB, uAlt: { value: 0 }, uStark: { value: 0 }, uRausch: U.uRausch, uHell: HELL, uDunkel: DUNKEL, uSonne: LICHT.uSonne }, m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, ...MISCH,
+      vertexShader: "attribute vec4 iO; attribute vec4 iA; varying vec2 vU; varying vec4 vA; varying float vNah; varying mat2 vD; void main() { vA = iA; vec4 mv = viewMatrix * vec4(iO.xyz, 1.0); float c = cos(iA.z), s = sin(iA.z); vD = mat2(c, s, -s, c); vU = position.xy; vNah = smoothstep(3.0, 19.0, -mv.z - iO.w * 0.5); mv.xy += position.xy * iO.w; gl_Position = iA.x * vNah > 0.01 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }",
+      fragmentShader: `uniform float uAlt; uniform float uStark; uniform sampler2D uRausch; uniform vec3 uHell; uniform vec3 uDunkel; uniform vec3 uSonne; varying vec2 vU; varying vec4 vA; varying float vNah; varying mat2 vD; ${HALB_GLSL}
+        // vA: Deckung, Höhe am Kamm 0…1, Drehung, Zufall
+        void main() { if (verdeckt()) discard; vec2 q = vD * vU, z = vec2(vA.w * 7.3, vA.w * 3.1); vec2 zug = vec2(0.0, uAlt * 0.10); float n = texture2D(uRausch, q * 0.17 + z + zug).r * 0.42 + texture2D(uRausch, q * 0.45 - z - zug).r * 0.33 + texture2D(uRausch, q * 1.15 + z.yx).r * 0.25; n = clamp((n - 0.5) * 3.0 + 0.5, 0.0, 1.0);
+          float l = length(vU), a = smoothstep(0.0, 0.62, 0.92 - l + (n - 0.5) * 1.35) * smoothstep(1.0, 0.74, l) * uStark * vNah * vA.x; if (a < 0.008) discard;
+          // Kugel mit Beulen: Die Sonnenseite leuchtet, unten und hinten liegt sie im eigenen Schatten
+          vec3 so = normalize((viewMatrix * vec4(uSonne, 0.0)).xyz), N = normalize(vec3(vU + (n - 0.5) * 0.9, sqrt(max(0.05, 1.0 - l * l)))); float licht = clamp(-0.04 + 0.40 * max(dot(N, so), 0.0) + 0.95 * (n - 0.40) + 0.40 * vA.y * (0.55 + 0.45 * vU.y), 0.0, 1.0);
+          float h = max(uHell.r, max(uHell.g, uHell.b)); vec3 c = mix(uDunkel * vec3(0.62, 0.64, 0.70), mix(vec3(h), uHell, 0.45) * vec3(0.95, 0.96, 0.98), licht); c *= mix(vec3(0.84, 0.71, 0.56), vec3(1.0), smoothstep(0.10, 0.85, vA.y + (n - 0.5) * 0.4)); gl_FragColor = vec4(c * a, a); }` }));
+    m.frustumCulled = false; m.visible = false; m.renderOrder = 11.8; gruppe.add(m); return { m, u, ort, art, wurf, liste: Array.from({ length: KB }, () => new Float32Array(9)) };
+  });
+  /** Wall nachführen: weit = Halbmesser der Front, surfer = Orte der Drachen auf dem Kamm. Zwei Drittel der Ballen stehen im Bogen vor der Kamera (fester Platz auf der Welle, am Bogenrand ausgeblendet), der Rest ringsum. */
+  let nahZahl = NAHB, fernZahl = FERNB, dicker = 1;      // schwächere Geräte: weniger, dafür größere Ballen
+  function setzeAnteil(x) { nahZahl = Math.round(NAHB * x); fernZahl = Math.round(FERNB * x); dicker = Math.pow(x, -0.4); }
+  function fuehreKamm(k, w, a, weit, surfer, kp) {
+    const zahl = nahZahl + fernZahl; k.m.geometry.instanceCount = zahl;
+    const grund = (27 * Math.exp(-a * 0.13) + 4) * Math.sqrt(w.wucht) * Math.min(1, a * 3.2), mitte = Math.atan2((surfer[0]?.z ?? kp.z) - w.z, (surfer[0]?.x ?? kp.x) - w.x); k.u.uAlt.value = a; const Z = k.wurf;
+    for (let i = 0; i < zahl; i++) { const z0 = Z[i * 4], z1 = Z[i * 4 + 1], z2 = Z[i * 4 + 2], z3 = Z[i * 4 + 3], L = k.liste[i], nah = i < nahZahl; let q, rand = 1;
+      if (nah) { q = (i + z0) / nahZahl * FENSTER; q += Math.round((mitte - q) / FENSTER) * FENSTER; rand = Math.min(1, (0.5 - Math.abs(q - mitte) / FENSTER) * 5); } else q = (i - nahZahl + z0) / fernZahl * ZWEIPI;
+      const c = Math.cos(q), s = Math.sin(q); let H = grund * (1 + 0.20 * Math.sin(q * 9 + a * 1.3) + 0.14 * Math.sin(q * 23 - a * 2.1)), boden = Math.max(hoehe(w.x + c * weit, w.z + s * weit), 0), reitet = 0;
+      for (const o of surfer) { let dq = q - Math.atan2(o.z - w.z, o.x - w.x); dq -= Math.round(dq / ZWEIPI) * ZWEIPI; const bogen = dq * weit, soll = Math.min(120, o.y - boden - 4 + 8 * (1 - Math.exp(-bogen * bogen / 1100))); reitet = Math.max(reitet, o.an * Math.exp(-bogen * bogen / 7000)); if (soll > H) H += (soll - H) * o.an * (0.55 * Math.exp(-bogen * bogen / 1800) + 0.45 * Math.exp(-bogen * bogen / 16000)); }
+      // Lauf eines Ballens: hinten hoch, über den Kamm, vorn hinab
+      const lauf = (z1 + a * (0.16 + 0.10 * z2)) % 1, f = lauf * (QUER.length - 1), e = Math.floor(f), g = f - e, A = QUER[e], B = QUER[e + 1], br = Math.min(1.5, Math.max(0.4, H / 28)), vorn = Math.max(0, lauf - 0.5) * 2 * reitet,      // unter dem Surfer läuft sie schäumend weit nach vorn aus (so sieht man sie auch aus den Augen des Drachen)
+        hoch = (A[1] + (B[1] - A[1]) * g) * (1 - reitet * (lauf > 0.5 ? 1 : 0)) + (lauf > 0.5 ? reitet * (1 - 0.34 * vorn) : 0), r = Math.max(2, weit + (A[0] + (B[0] - A[0]) * g) * br + vorn * 40), x = w.x + c * r, z = w.z + s * r;
+      const gr = (nah ? 4.4 + 6.0 * z3 * z3 : 7 + 7 * z3 + weit * 0.022) * (0.55 + 0.45 * Math.min(1, a * 2)) * Math.min(1.25, 0.7 + H / 90) * dicker, bo = Math.max(hoehe(x, z), 0);
+      L[0] = x; L[1] = bo + (boden - bo) * hoch + H * hoch - gr * 0.55 * hoch + gr * 0.25 * (1 - hoch) + (z2 - 0.5) * 3; L[2] = z; L[3] = gr; L[4] = Math.min(1, lauf * 5, (1 - lauf) * 6) * rand * (0.60 + 0.35 * z2); L[5] = hoch; L[6] = z0 * 6.28 - a * (0.5 + z3 * 0.9); L[7] = z3; L[8] = (x - kp.x) ** 2 + (L[1] - kp.y) ** 2 + (z - kp.z) ** 2; }
+    for (let i = zahl; i < KB; i++) k.liste[i][8] = -1; k.liste.sort((p, q) => q[8] - p[8]); for (let i = 0; i < zahl; i++) { const L = k.liste[i]; k.ort.setXYZW(i, L[0], L[1], L[2], L[3]); k.art.setXYZW(i, L[4], L[5], L[6], L[7]); } k.ort.needsUpdate = k.art.needsUpdate = true;
+  }
   // Lichtschein des Aufpralls (weiche Scheibe zur Kamera)
   const UG = { uKraft: { value: 0 }, uMitte: { value: new THREE.Vector3() }, uWeit: { value: 100 } }, schein = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: UG, ...MISCH,
     vertexShader: "uniform vec3 uMitte; uniform float uWeit; uniform float uKraft; varying vec2 vU; void main() { vU = position.xy; vec4 mv = viewMatrix * vec4(uMitte + vec3(0.0, 24.0, 0.0), 1.0); mv.xy += position.xy * uWeit; mv.z += min(uWeit * 0.4, max(0.0, -mv.z - 2.0)); gl_Position = uKraft > 0.004 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }",
@@ -108,30 +143,32 @@ function baue({ szene, hoehe, ton }) {
   }
 
   // ================================================================ Ablauf
-  let da = 0, seitEnde = 99, geknallt = false, lief = false, zahlVor = 0, naechsterBlitz = 0, nr = 0, blitzNr = 0, letzterDonner = 99, eigenBlitz = false, knalle = 0, bebt = 0, letzte = [], abstandVor = 1e9;
-  function stoss(wucht, m = U.uMitte.value) { const w = wellen[nr++ % 2]; UG.uMitte.value.copy(m); w.alt = 0; w.wucht = wucht; w.x = m.x; w.y = m.y; w.z = m.z; if (m === U.uMitte.value) U.uWucht.value = Math.max(U.uWucht.value, wucht); UG.uKraft.value = Math.max(UG.uKraft.value, 0.95 * wucht); bebt = Math.max(bebt, wucht); knalle++; ton()?.tornadoPrall?.("knall", [m.x, m.y + 25, m.z], wucht); }
-  function ruhe() { gruppe.visible = false; da = 0; seitEnde = 99; geknallt = lief = false; bebt = 0; zahlVor = 0; abstandVor = 1e9; U.uAuf.value = U.uDeck.value = U.uWucht.value = UG.uKraft.value = UF.uFlug.value = U.uBl.value = 0; for (const w of wellen) { w.alt = -1; w.m.visible = w.h.visible = false; } for (const b of blitze) { b.alt = -1; b.m.visible = false; } if (eigenBlitz) { LICHT.uBlitz.value = 0; eigenBlitz = false; } setzeTornadoZusatzlicht(0); }
+  let da = 0, seitEnde = 99, geknallt = false, lief = false, letzteWelle = 0, naechsterBlitz = 0, nr = 0, blitzNr = 0, letzterDonner = 99, eigenBlitz = false, knalle = 0, bebt = 0;
+  function stoss(wucht, m, kern) { const w = wellen[nr++ % 2]; UG.uMitte.value.copy(m); w.alt = kern.alt; w.kern = kern; w.surfer = new Map(); w.wucht = wucht; w.x = m.x; w.y = m.y; w.z = m.z; if (wucht >= 1) U.uWucht.value = Math.max(U.uWucht.value, wucht); UG.uKraft.value = Math.max(UG.uKraft.value, 0.95 * wucht); bebt = Math.max(bebt, wucht); knalle++; ton()?.tornadoPrall?.("knall", [m.x, m.y + 25, m.z], wucht); }
+  function ruhe() { gruppe.visible = false; da = 0; seitEnde = 99; geknallt = lief = false; bebt = 0; U.uAuf.value = U.uDeck.value = U.uWucht.value = UG.uKraft.value = UF.uFlug.value = U.uBl.value = 0; for (const w of wellen) { w.alt = -1; w.m.visible = w.h.visible = false; } for (const k of kaemme) k.m.visible = false; for (const b of blitze) { b.alt = -1; b.m.visible = false; } if (eigenBlitz) { LICHT.uBlitz.value = 0; eigenBlitz = false; } setzeTornadoZusatzlicht(0); }
   /** b = tornadoSys.begegnung(), tornados = tornadoSys.tornados(), bilder = tornadoSys.bilder() – jedes Bild */
-  function aktualisiere(dt, kamera, b, tornados, bilder) {
-    if (!b && !gruppe.visible) { zahlVor = tornados.length; return; }
+  function aktualisiere(dt, kamera, b, tornados, bilder, druck = []) {
+    const neu = druck.filter(w => w.id > letzteWelle);      // Aufprall und letzter Schlag kommen aus dem Spielkern (tornado.js druckwellen)
+    if (!b && !gruppe.visible && !neu.length) return;
     const kp = kamera.position, m = U.uMitte.value;
     if (b) {
       if (!lief && seitEnde > 4) { geknallt = false; U.uAuf.value = 0; U.uFort.value = 0; if (!gruppe.visible) m.set(b.x, 0, b.z); }
       lief = true; seitEnde = 0; gruppe.visible = true; const k = Math.min(1, dt * 3); m.x += (b.x - m.x) * k; m.z += (b.z - m.z) * k; m.y = Math.max(hoehe(m.x, m.z), 0); U.uR0.value = Math.max(18, b.reich * 0.50);
       for (const t of tornados) (t.art === "feuer" ? U.uFeuer : U.uWasser).value.set(t.x - m.x, t.z - m.z);
-      if (!geknallt && b.naehe > KNALL_NAEHE) { geknallt = true; stoss(1); }
     } else {
       lief = false; seitEnde += dt;
     }
-    // Bricht einer noch während des Ringens oder kurz danach zusammen: letzter Schlag dort, wo er stand (er schrumpft vorher und gilt dann schon als getrennt)
-    if (geknallt && zahlVor === 2 && tornados.length === 1 && seitEnde < 8 && abstandVor < 75) { const weg = letzte.find(l => l.art !== tornados[0].art); if (weg) stoss(0.75, _p.set(weg.x, Math.max(hoehe(weg.x, weg.z), 0), weg.z)); }
-    zahlVor = tornados.length; if (zahlVor === 2) { letzte = tornados; abstandVor = Math.hypot(tornados[0].x - tornados[1].x, tornados[0].z - tornados[1].z); }
+    for (const w of neu) { letzteWelle = w.id; gruppe.visible = true; if (w.wucht >= 1) geknallt = true; stoss(w.wucht, _p.set(w.x, w.y, w.z), w); }
     const st = b ? Math.min(1, 0.25 + b.naehe * 1.6) : 0; da += (st - da) * Math.min(1, dt * (b ? 2.2 : seitEnde < 1.5 ? 0.05 : 0.40)); U.uZeit.value += dt;
     U.uAuf.value += ((geknallt ? 1 : 0.22) - U.uAuf.value) * Math.min(1, dt * (geknallt ? 0.85 : 0.6)); U.uFort.value = b ? Math.max(0, U.uFort.value - dt * 2) : seitEnde; U.uDeck.value = Math.min(1, da * 1.7); U.uWucht.value *= Math.exp(-dt * 1.5); UG.uKraft.value *= Math.exp(-dt * 5.5); UF.uFlug.value += ((b ? (geknallt ? 0.35 + 0.65 * b.naehe : 0.08) : 0) - UF.uFlug.value) * Math.min(1, dt * (b ? 5 : 1.4)); bebt *= Math.exp(-dt * 0.9);
     // Reihenfolge: was näher steht, wird später gezeichnet
     if (bilder) { const reihe = [...bilder.map(t => ({ d: Math.hypot(t.x - kp.x, t.z - kp.z), g: t.gruppe })), { d: Math.hypot(m.x - kp.x, m.z - kp.z), g: null }].sort((p, q) => q.d - p.d); reihe.forEach((r, i) => { const wert = 12 + i * 0.3; if (!r.g) for (const s of saeule) s.renderOrder = wert; else r.g.traverse(o => { if (o.name === "Tornadobild") for (const c of o.children) if (c.isMesh && c.geometry.type === "CylinderGeometry") c.renderOrder = wert; }); }); }
     // Druckwellen
-    for (const w of wellen) { if (w.alt < 0) continue; w.alt += dt; const a = w.alt, weit = 14 + 185 * w.wucht * (1 - Math.exp(-a * 0.95)); w.u.uAlt.value = a; w.u.uStark.value = Math.min(1, a * 7) * Math.min(1, 0.4 + w.wucht * 0.6) * Math.exp(-a * 0.55) * 1.25; w.m.visible = a < 5.5; if (a >= 5.5) { w.alt = -1; w.h.visible = false; continue; }
+    for (const w of wellen) { if (w.alt < 0) continue; w.alt += dt; if (Math.abs(w.alt - w.kern.alt) > 0.04) w.alt = w.kern.alt; const a = w.alt, weit = wellenRadius(a, w.wucht); w.u.uAlt.value = a; w.u.uStark.value = Math.min(1, a * 7) * Math.min(1, 0.4 + w.wucht * 0.6) * Math.exp(-a * 0.42) * 1.25; w.m.visible = a < WELLE_DAUER - 0.05; const k = kaemme[wellen.indexOf(w)]; if (a >= WELLE_DAUER - 0.05) { w.alt = -1; w.h.visible = k.m.visible = false; continue; }
+      k.m.visible = true; k.u.uStark.value = Math.min(1, a * 5) * Math.min(1, 0.45 + w.wucht * 0.55) * Math.min(1, Math.max(0, (WELLE_DAUER - 0.1 - a) / 1.9)) * (1 - 0.07 * a);
+      const reiter = new Set(w.kern.surfer); for (const [d, s] of w.kern.mit) if (s > 0.45) reiter.add(d);
+      for (const d of reiter) if (!w.surfer.has(d)) w.surfer.set(d, { x: 0, y: 0, z: 0, an: 0 }); for (const [d, o] of w.surfer) { const da = reiter.has(d); o.an = Math.max(0, Math.min(1, o.an + (da ? dt * 5 : -dt * 1.6))); if (da) { const p = d.gruppe.position; o.x = p.x; o.y = p.y; o.z = p.z; } if (o.an <= 0 && !da) w.surfer.delete(d); }
+      fuehreKamm(k, w, a, weit, [...w.surfer.values()], kp);
       for (let i = 0; i < BALLEN; i++) { const q = (i + w.wurf[i * 4] * 0.9) / BALLEN * 6.28318, r = weit * (1 - 0.30 * w.wurf[i * 4 + 1] ** 2), x = w.x + Math.cos(q) * r, z = w.z + Math.sin(q) * r, gr = (3.5 + 6 * w.wurf[i * 4 + 2]) * (0.6 + 0.4 * w.wucht) + weit * 0.055 + a * 1.4; w.ort.setXYZW(i, x, Math.max(hoehe(x, z), 0) + gr * 0.42 + a * w.wurf[i * 4 + 3] * 1.8, z, gr); } w.ort.needsUpdate = true;
       w.h.visible = a < 0.7; if (w.h.visible) { w.h.position.set(w.x, w.y + 18, w.z); w.h.scale.setScalar(12 + 300 * a); w.hu.uStark.value = w.wucht * 0.55 * Math.min(1, a * 12) * Math.max(0, 1 - a / 0.7) ** 1.5; } }
     // Blitze (höchstens etwa zwei je Sekunde, weich abklingend – nichts flackert)
@@ -143,7 +180,7 @@ function baue({ szene, hoehe, ton }) {
     setzeTornadoZusatzlicht((UG.uKraft.value * 9 + U.uWucht.value * 3 + hell * 0.8) * 1.0);
     if (!b && seitEnde > 9 && da < 0.02) ruhe();
   }
-  return { gruppe, aktualisiere, ruhe,
+  return { gruppe, aktualisiere, ruhe, setzeAnteil,
     /** Beben der Kamera 0…0,5 nach Entfernung */
     beben: (kp) => { if (!gruppe.visible) return 0; const d = Math.hypot(U.uMitte.value.x - kp.x, U.uMitte.value.z - kp.z); return Math.min(0.5, (0.62 * bebt + (lief && geknallt ? 0.06 : 0)) / (1 + (d / 190) ** 2)); },
     info: () => ({ sichtbar: gruppe.visible, da: +da.toFixed(2), auf: +U.uAuf.value.toFixed(2), knalle, blitze: blitzNr, geknallt, lief }) };

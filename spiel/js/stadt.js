@@ -59,6 +59,19 @@ function fargeberube(geo, farbe) {
 }
 function verschiebe(geo, x, y, z) { geo.translate(x, y, z); return geo; }
 
+/** Breschen in der Stadtmauer (bruchlandung.js): Ort am Boden, w = halbe Breite (0 = keine). Nur gezeichnet, die Mauer selbst bleibt stehen. */
+export const BRESCHEN = Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 0, 0));
+function brichMauer(material) {
+  const vor = material.onBeforeCompile; material.side = THREE.DoubleSide;
+  material.onBeforeCompile = (s) => { vor(s); s.uniforms.uBreschen = { value: BRESCHEN };
+    // ausgebrochen wird in ganzen Quadern, unten bleibt ein Schuttrest stehen; innen ist es dunkel
+    s.fragmentShader = s.fragmentShader.replace("void main() {", "uniform vec4 uBreschen[4];\nvoid main() {").replace("#include <map_fragment>", `#include <map_fragment>
+  for (int i = 0; i < 4; i++) { vec4 b = uBreschen[i]; if (b.w <= 0.0) continue; vec3 d = vBauPos - b.xyz; if (dot(d.xz, d.xz) > 90.0) continue; vec3 q = floor(vBauPos / vec3(0.95, 0.62, 0.95)); float h = fract(sin(dot(q, vec3(127.1, 311.7, 74.7))) * 43758.5453), g = fract(sin(dot(floor(vBauPos / 2.3), vec3(12.9, 78.2, 37.7))) * 43758.5453);
+    float halb = b.w * (0.62 + 0.055 * max(d.y, 0.0)) * (0.86 + 0.10 * h + 0.26 * g); if (length(d.xz) < halb && d.y > (0.35 + 1.3 * h * g) + 0.05 * dot(d.xz, d.xz) * h) discard; }
+  if (!gl_FrontFacing) diffuseColor.rgb *= 0.34;`); };
+  const key = material.customProgramCacheKey ? material.customProgramCacheKey.bind(material) : () => ""; material.customProgramCacheKey = () => key() + "-bresche";
+}
+
 // Satteldach als Prisma (First entlang x), mit Überstand
 function dachPrisma(breite, tiefe, höhe, überstand = 0.45) {
   // Profil in xy (First in y), Extrusion in z -> First entlang z,
@@ -257,7 +270,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     haus.rotation.y = rotationY;
     gruppe.add(haus);
     const groesse = Math.max(bau.grundriss.breite, bau.grundriss.tiefe);
-    const datensatz = {
+    const datensatz = { dach,
       id: id++, art, objekt: haus, mesh,
       position: new THREE.Vector3(x, h, z),
       groesse, rotationY,
@@ -348,7 +361,7 @@ export function erzeugeStadt({ szene, zufall, hohen }) {
     const TOR_HALBWINKEL = (TOR_SKAL - 0.9) / MAUER_RADIUS;   // Lücke etwas schmaler als das Tor → verdeckt die Mauerenden
     const HOEHE = 8.5, DICKE = 3.2;
     const mauerMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
-    texturiereBau(mauerMat, "mauer");   // Claude 19.12.: Quadermauerwerk als Feinstruktur
+    texturiereBau(mauerMat, "mauer"); brichMauer(mauerMat);   // Claude 19.12.: Quadermauerwerk als Feinstruktur
     const torWinkel = GASSEN_WINKEL;
     const winkelAbstand = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     const punkt = w => ({ x: markt.x + Math.cos(w) * MAUER_RADIUS, z: markt.z + Math.sin(w) * MAUER_RADIUS });

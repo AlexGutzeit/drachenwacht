@@ -362,8 +362,13 @@ float zotte(vec3 p) { vec3 i = floor(p), f = fract(p); float d = 9.0; for (int z
       const z = f.d._zw, q = f.d.gruppe.position, a = f.im.instanceMatrix.array, k = f.nr * 16 + 12; if (Math.abs(a[k] - p.x) + Math.abs(a[k + 2] - p.z) > 4) continue;      // der Platz gehört gerade jemand anderem (außer Sicht)
       a[k] = p.x + (z.an ? q.x - z.p1.x : 0); a[k + 1] = p.y + (z.an ? q.y - z.p1.y : 0); a[k + 2] = p.z + (z.an ? q.z - z.p1.z : 0); f.im.instanceMatrix.needsUpdate = true; }
   }
+  /** Der Kirchturm kippt (einsturz.js): Wer in seiner Bahn steht, rennt zur Seite. Bahn = Fußpunkt, Richtung, Länge */
+  function weicheAus(x, z, fx, fz, lang) {
+    for (const p of personen) { if (p.fort || p.tun === "bauen") continue; const dx = p.x - x, dz = p.z - z, l = dx * fx + dz * fz, q = dx * fz - dz * fx; if (l < -5 || l > lang + 6 || Math.abs(q) > 9) continue; const s = q < 0 ? -1 : 1, weit = 11 + zufall() * 6 - Math.abs(q);
+      if (p.haus) { p.haus._helfer = Math.max(0, (p.haus._helfer || 1) - 1); p.haus = null; p.eimer = 0; } p.tun = "gehen"; p.wurf = 0; p.schreck = 6; p.eile = 4 + zufall() * 2; p.warte = zw(2, 6); p.weg = [[p.x + fz * s * weit + fx * zw(-2, 2), p.z - fx * s * weit + fz * zw(-2, 2)]]; }
+  }
   return {
-    aktualisiere, haengeNach,
+    aktualisiere, haengeNach, weicheAus,
     /** Anteil der Teilchen/Bewohner je Grafikstufe (1 = voll) */
     setzeAscheHier: (x) => { ascheHier = x; },
     setzeAnteil(a) { anteil = a;

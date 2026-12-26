@@ -15,7 +15,7 @@ export function erzeugeKamera({ kamera, hohen }) {
   let init = false;
   let weich = true;          // Spielstart: von der Startansicht aus weich hinter den Drachen schwenken (kein Sprung)
   const basisFov = 60; let vFov = 60; const NAH_AUSSEN = kamera.near, NAH_EGO = 0.22;
-  let nah = 0, nahZiel = 0;  // 0..1: beim Greifen kommt die Kamera heran und schwenkt zur Seite, damit man Krallen und Kampf sieht (24.12.)
+  let nah = 0, nahZiel = 0, duell = 0, duellZiel = 0;  // 0..1: beim Greifen kommt die Kamera heran und schwenkt zur Seite, damit man Krallen und Kampf sieht (24.12.)
   const _quer = new THREE.Vector3();
   let spuckHub = 0;          // 0..1: beim Spucken steigt die Kamera etwas (Claude 12.12.)
   // ---- Ego-Ansicht (Claude 25.12.2026, Alex: „Ich würde das Spiel auch gerne aus der Ego-Perspektive des Drachens spielen können“): Blick aus den Augen. Die Verfolgerkamera rechnet immer
@@ -33,7 +33,7 @@ export function erzeugeKamera({ kamera, hohen }) {
     _w.copy(_g).multiply(_k.setFromAxisAngle(VORN, -(z.schräglage || 0) * 0.45)); /* Kopf nach links/rechts erst ab 3° mitnehmen (darunter ist es Flügelschlag); nach oben/unten langsam – im Schweben zielt der Drache mit dem Kopf */ _w.multiply(_k.setFromAxisAngle(HOCH_ACHSE, Math.sign(kopfGier) * Math.max(0, Math.abs(kopfGier) - 0.05) * 0.65)).multiply(_k.setFromAxisAngle(SEITE, -kopfNick * 0.8)); _w.multiply(WENDE);
     _e.copy(aVersatz).applyQuaternion(_g).add(gruppe.position); const s = ego * ego * (3 - 2 * ego); kamera.position.lerp(_e, s); kamera.quaternion.slerp(_w, s);
     if (z.erschuetterung > 0) { const q = z.erschuetterung * s; kamera.rotateX((Math.random() - 0.5) * q * 0.035); kamera.rotateZ((Math.random() - 0.5) * q * 0.045); }
-    const fov = 74 + THREE.MathUtils.clamp((z.tempo - 25) * 0.55, -3, 16); kamera.fov += (fov - kamera.fov) * s;
+    const fov = 74 + THREE.MathUtils.clamp((z.tempo - 25) * 0.55, -3, 16) + THREE.MathUtils.clamp((z.tempo - 56) * 0.25, 0, 9) + Math.min(10, (z.stoss || 0) * 0.13); kamera.fov += (fov - kamera.fov) * s;
   }
 
   /**
@@ -48,7 +48,7 @@ export function erzeugeKamera({ kamera, hohen }) {
     dracheGruppe.getWorldDirection(richtung); // Objekt-+Z ist die Blickrichtung des Modells
     // Falls die Gruppe noch keine Ausrichtung hat: aus yaw/pitch bauen
     // fest (Claude 24.12.): Der eigene Drache stürzt trudelnd ab – die Kamera bleibt ruhig hinter ihm (sie überschlug sich mit und schaute minutenlang in Himmel oder Boden)
-    if (zustand.fest || !Number.isFinite(richtung.x) || richtung.lengthSq() < 0.5) {
+    if (zustand.fest || zustand.ruhig /* weggesprengt: er überschlägt sich, die Kamera nicht */ || !Number.isFinite(richtung.x) || richtung.lengthSq() < 0.5) {
       const cp = Math.cos(zustand.pitch);
       richtung.set(Math.sin(zustand.yaw) * cp, Math.sin(zustand.pitch), Math.cos(zustand.yaw) * cp);
     }
@@ -57,7 +57,8 @@ export function erzeugeKamera({ kamera, hohen }) {
     // Im Looping etwas näher und weniger über dem Drachen, damit die Kamera
     // weich MIT dem Kreis swingschlägt statt weiter draußen zu hängen.
     kameraPos.copy(pos).addScaledVector(richtung, -27 + 7 * loop + 10.5 * nah);
-    nah += (nahZiel - nah) * Math.min(1, dt * (nahZiel > nah ? 3.2 : 1.8)); if (nah > 0.001) kameraPos.addScaledVector(_quer.set(Math.cos(zustand.yaw), 0, -Math.sin(zustand.yaw)), 11 * nah);
+    nah += (nahZiel - nah) * Math.min(1, dt * (nahZiel > nah ? 3.2 : 1.8)); if (nah > 0.001) kameraPos.addScaledVector(_quer.set(Math.cos(zustand.yaw), 0, -Math.sin(zustand.yaw)), 11 * nah + 13 * duell); kameraPos.addScaledVector(richtung, -5 * duell);      // Strahlenduell: seitlich versetzt, beide Drachen und der Treffpunkt im Bild
+    duell += (duellZiel - duell) * Math.min(1, dt * 2.6);
     // Beim Spucken etwas höher: aus der Sicht genau von hinten lag der Strahl in Blickrichtung hinter Kopf und
     // Flügeln und war kaum zu sehen – von weiter oben sieht man ihn in seiner Länge bis zum Auftreffen
     spuckHub += ((zustand.spuckt ? 1 : 0) - spuckHub) * Math.min(1, dt * 3);
@@ -74,6 +75,10 @@ export function erzeugeKamera({ kamera, hohen }) {
     const boden = Math.max(hohen.hill(kameraPos.x, kameraPos.z), 0) + (zustand.fest ? 24 : 2.2);      // beim Absturz über Mauern und Dächern bleiben
     if (kameraPos.y < boden) kameraPos.y = boden;
 
+    // Druckwelle: Die Kamera wird größtenteils mitgetragen, sonst flöge ihr der Drache bei über 100 m/s davon
+    if (zustand.stossV && init) { kamera.position.addScaledVector(zustand.stossV, dt * 0.8); blick.addScaledVector(zustand.stossV, dt * 0.8); }
+    // Überschall-Sturzflug: bei doppeltem Tempo hinge sie sonst 20 m weiter zurück
+    if (zustand.tempo > 50 && init && !loop) { const v = (zustand.tempo - 50) * 0.7 * dt; kamera.position.addScaledVector(richtung, v); blick.addScaledVector(richtung, v); }
     if (!init && weich) {
       // Blickpunkt dort beginnen, wohin die Kamera gerade schaut; die Position gleitet unten per lerp nach
       kamera.getWorldDirection(blick); blick.multiplyScalar(30).add(kamera.position);
@@ -84,7 +89,7 @@ export function erzeugeKamera({ kamera, hohen }) {
 
     // Blickpunkt vor und leicht über dem Drachen -> Drache sitzt unter der Bildmitte (im Nest: auf den Drachen)
     if (imNest) ziel.set(pos.x, pos.y + 2, pos.z);
-    else { ziel.copy(pos).addScaledVector(richtung, 26 - 19 * nah); ziel.y += 4 - 5 * nah; }
+    else { ziel.copy(pos).addScaledVector(richtung, 26 - 19 * nah); ziel.y += 4 - 5 * nah; if (duell > 0.001) ziel.addScaledVector(richtung, 9 * duell); }
     blick.lerp(ziel, 1 - Math.exp(-dt * 6));
     // Up-Vektor: im Looping dreht er MIT dem Drachen mit (der Drache ist im
     // Scheitel Kopfunter – sonst kippt/flackert die Kamera), danach weicht er
@@ -112,7 +117,7 @@ export function erzeugeKamera({ kamera, hohen }) {
     }
 
     // FOV weitet sich mit dem Tempo
-    const zielFov = basisFov + THREE.MathUtils.clamp((zustand.tempo - 25) * 0.45, -2, 14);
+    const zielFov = basisFov + THREE.MathUtils.clamp((zustand.tempo - 25) * 0.45, -2, 14) + THREE.MathUtils.clamp((zustand.tempo - 56) * 0.3, 0, 12) + Math.min(12, (zustand.stoss || 0) * 0.16);
     vFov += (zielFov - vFov) * Math.min(1, dt * 3); kamera.fov = vFov;
     vDa = ego > 0 || egoSoll; if (vDa) { vPos.copy(kamera.position); vQuat.copy(kamera.quaternion); }
     egoSicht(dt, zustand, dracheGruppe, auge);
@@ -122,6 +127,6 @@ export function erzeugeKamera({ kamera, hohen }) {
   // nach Wiedereinstieg/Teleport: sofort hinter den Drachen (weich = false)
   function zuruecksetzen(weichSchwenken = false) { init = false; vDa = false; augeDa = false; weich = weichSchwenken; kamera.up.set(0, 1, 0); }
 
-  return { aktualisiere, zuruecksetzen, setzeNah: (w) => { nahZiel = w; },
+  return { aktualisiere, zuruecksetzen, setzeNah: (w) => { nahZiel = w; }, setzeDuell: (an) => { duellZiel = an ? 1 : 0; },
     setzeEgo: (an) => { egoSoll = !!an; }, imKopf: () => ego > 0.6, egoWert: () => ego };
 }

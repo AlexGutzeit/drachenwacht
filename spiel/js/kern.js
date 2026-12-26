@@ -28,6 +28,7 @@ import { erzeugeKampf } from "./kampf.js";
 import { erzeugePartikelSystem } from "./partikel.js";
 import { erzeugeStrahlen } from "./strahlen.js";
 import { erzeugeGriffSystem } from "./griff.js";
+import { erzeugeDuellSystem } from "./duell.js";
 import { erzeugeFeuerSystem } from "./feuer.js";
 import { erzeugeBrennSystem } from "./brennen.js";
 import { erzeugeDampfSystem, STRAHL_DAMPF_STAERKE, STRAHL_DAMPF_MAX, STRAHL_DAMPF_RADIUS, TORNADO_DAMPF_STAERKE,
@@ -79,9 +80,11 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   const brennen = erzeugeBrennSystem({ stadt, feuer: feuerSys, partikel });
   // Netz-Modus: Treffer auf Häuser ändern hier NICHTS (nur der Server
   // entscheidet Zünden/Löschen – der Zustand kommt per uebernehme).
-  if (!netzModus) feuerSys.setzeHausBrandCb((hausId, art, menge, pos) => brennen.reaktionHaus(hausId, art, menge, pos, strahlen.werTrifft()));
+  let nurBild = false;      // Film zur Runde (film.js): Strahlen und Feuer werden nur gezeigt, sie verändern nichts
+  if (!netzModus) feuerSys.setzeHausBrandCb((hausId, art, menge, pos) => nurBild ? undefined : brennen.reaktionHaus(hausId, art, menge, pos, strahlen.werTrifft()));
   const dampfSys = erzeugeDampfSystem();
   if (!netzModus) strahlen.setzeHausTreffer((art, zielTyp, id, menge, pos) => {
+    if (nurBild) return;
     const wer = strahlen.werTrifft();
     if (zielTyp === "haus") brennen.reaktionHaus(id, art, menge, pos, wer);
     else if (zielTyp === "boden") { if (art === "feuer") brennen.feuerNaehe(pos, menge, wer); else brennen.wasserNaehe(pos, menge, wer); }
@@ -115,12 +118,12 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   strahlen.setzeTornados(() => tornadosKugeln);
   strahlen.setzeTornadoTrefferCb((tornadoArt, strahlArt, menge, x, y, z) => {
     // Netz-Client: nur der Server verändert Tornados
-    if (!netzModus) tornadoSys.trefferAuf(tornadoArt, strahlArt, menge, [x, y, z]);
+    if (!netzModus && !nurBild) tornadoSys.trefferAuf(tornadoArt, strahlArt, menge, [x, y, z]);
   });
   // Claude 14.12. (Alex): Dampf schadet Feuerdrachen (kampf.js) – jetzt auch, wo Wasser- auf Feuerstrahl trifft
   // (kleines, schwaches Feld) und wo sich die beiden Tornados begegnen (großes Feld, wandert mit).
   if (!netzModus) {
-    strahlen.setzeStrahlDampfCb((x, y, z) => dampfSys.erzeuge(x, y, z, STRAHL_DAMPF_STAERKE, { max: STRAHL_DAMPF_MAX, radius: STRAHL_DAMPF_RADIUS, leise: true }));
+    strahlen.setzeStrahlDampfCb((x, y, z) => nurBild ? undefined : dampfSys.erzeuge(x, y, z, STRAHL_DAMPF_STAERKE, { max: STRAHL_DAMPF_MAX, radius: STRAHL_DAMPF_RADIUS, leise: true }));
     tornadoSys.setzeTreffenCb((x, y, z, radius) => dampfSys.erzeuge(x, y, z, TORNADO_DAMPF_STAERKE, { radius, bewegt: true, max: TORNADO_DAMPF_STAERKE }));
   }
   // Wasser auf das Lavafeld (Alex 14.12.): Dampf steigt über der Lava auf – dort tanken, heilen und kreisen die
@@ -131,7 +134,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     strahlen.setzeBodenWasserCb((x, y, z) => {
       if (quellenSys.feldAbstand(x, z) >= 1) return false;
       // (das Lavafeld liegt nicht eben: der Dampf steigt von der AUFSCHLAGSTELLE auf, nicht von der Höhe der Feldmitte)
-      if (!netzModus) dampfSys.erzeuge(x, Math.max(y, lavaY - 3) + LAVA_DAMPF_HOEHE, z, LAVA_DAMPF_STAERKE, { max: LAVA_DAMPF_MAX, radius: LAVA_DAMPF_RADIUS });
+      if (!netzModus && !nurBild) dampfSys.erzeuge(x, Math.max(y, lavaY - 3) + LAVA_DAMPF_HOEHE, z, LAVA_DAMPF_STAERKE, { max: LAVA_DAMPF_MAX, radius: LAVA_DAMPF_RADIUS });
       return true;
     });
   }
@@ -178,12 +181,16 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
 
   // Greifen (Alex 23.12.2026, griff.js): Drachen packen Drachen
   const griffSys = erzeugeGriffSystem({ verwaltung, hohen: welt.hohen, stadt, lavaAbstand: (x, z) => quellenSys.feldAbstand(x, z), holeEi: () => eiSys, netz: () => netzModus });
-  verwaltung.setzeGriff((d, e) => griffSys.filtere(d, e), (d) => griffSys.packt(d) ? { greift: true } : griffSys.gebunden(d) ? { gepackt: true } : null);
+  // Strahlenduell (Alex 25.12.2026, duell.js): Wasser- und Feuerstrahl verkeilen sich
+  const duellSys = erzeugeDuellSystem({ verwaltung, hohen: welt.hohen, stadt, griff: griffSys, holeEi: () => eiSys, vorrat: (id) => strahlen.vorrat(id), netz: () => netzModus });
+  strahlen.setzeDampfRuhig((x, y, z) => nurBild ? bildRuhe.some((p) => Math.hypot(p.x - x, p.y - y, p.z - z) < 34) : duellSys.nah(x, y, z)); griffSys.setzeGesperrt((d) => duellSys.imDuell(d)); duellSys.beiEreignis((e) => emit(e));
+  verwaltung.setzeGriff((d, e) => duellSys.filtere(d, griffSys.filtere(d, e)), (d) => griffSys.packt(d) ? { greift: true } : griffSys.gebunden(d) ? { gepackt: true } : null);
+  tornadoSys.setzeGriffCb((d, x, y, z) => { if (duellSys.loese(d) && d.steuerung !== "fern") d.flug.stosse(x, y, z); duellSys.merkeStoss(d, x, y, z); return griffSys.reisse(d, x, y, z); }, (d) => griffSys.gebunden(d) || duellSys.imDuell(d));      // Druckwelle reißt ein Paar auseinander
   griffSys.beiEreignis((e) => emit(e)); eiSys.setzeGesperrt((d) => griffSys.gebunden(d));
 
   // KI-Steuerung (Etappe 3b)
   const ki = erzeugeKI({ verwaltung, hohen: welt.hohen, stadt, hoehlen: hoehlenSys, strahlen,
-    quellen: quellenSys, katapult: katapultSys, tornado: tornadoSys, dampf: dampfSys, griff: griffSys,
+    quellen: quellenSys, katapult: katapultSys, tornado: tornadoSys, dampf: dampfSys, griff: griffSys, duell: duellSys,
     holeEi: () => eiSys });
 
   // ---------------------------------------------------------------
@@ -250,7 +257,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       eintrag.d.netzTot = s.ph === "s" || s.ph === "t" || s.ph === "w";      // für den Todesschrei (ton.js)
       // Claude 24.12.: Leben und Tod der anderen übernehmen. Vorher standen ihre Balken immer auf 100 %, und über Abgeschossenen schwebte der Balken weiter
       eintrag.d.gesundheit = s.g; eintrag.d.lebt = !eintrag.d.netzTot; eintrag.d.netzPhase = s.ph;
-      if (s.ph === "w" || s.ph === "t") { eintrag.d.gruppe.visible = false; if (eintrag.zustand) eintrag.zustand.sp = 0; continue; }
+      if (s.ph === "w") { eintrag.d.gruppe.visible = false; if (eintrag.zustand) eintrag.zustand.sp = 0; continue; }
       eintrag.d.gruppe.visible = true;
       eintrag.zustand = s;
     }
@@ -290,6 +297,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     if (netzModus) tornadoSys.uebernehme(tl);
     // ---- Rundenstand
     if (netzModus) griffSys.uebernehme(daten.griff, (i) => i === eigeneDracheId ? spieler : (ferneDrachen.get(i) || {}).d || null);
+    if (netzModus) duellSys.uebernehme(daten.duell, (i) => i === eigeneDracheId ? spieler : (ferneDrachen.get(i) || {}).d || null);
     if (daten.runde) rundeDaten = daten.runde;
   }
 
@@ -357,7 +365,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     kampf.raeumeMeldungen();   // keine Abschuss-Meldung der alten Runde in die neue mitnehmen
     katapultSys.reset();
     quellenSys.reset();
-    tornadoSys.reset(); griffSys.raeume();
+    tornadoSys.reset(); griffSys.raeume(); duellSys.raeume();
     spur.reset();
     ki.alleEntfernen();
     // Etappe 6b1: Mehrspieler – ferngesteuerte Drache in ihre Nester, Bots
@@ -533,7 +541,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     if (!netzModus) ki.aktualisiere(zeit);
 
     verwaltung.aktualisiere(dt, zeit);
-    griffSys.aktualisiere(dt, zeit);
+    griffSys.aktualisiere(dt, zeit); duellSys.aktualisiere(dt, zeit);
 
     // Quellen (Etappe 4): Tank/Glut/Heilen für ALLE Drachen nach den
     // aktuellen Positionen prüfen (gleiche Regeln für Spieler und KI)
@@ -557,7 +565,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
       if (!d.lebt || d.phase !== "flug") continue;
       // Die WIRKSAME Eingabe zählt (KI liefert sie per eingabeFn)
       const wirksam = d.letzteEingabe || d.eingabe;
-      const spucken = !!(wirksam && wirksam.spucken);
+      const spucken = !!(wirksam && wirksam.spucken) || duellSys.imDuell(d);
       if (!spucken || griffSys.gebunden(d)) continue;
       const md = maulDaten(d);
       const fz = d.letztesErgebnis;
@@ -574,16 +582,17 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         unbegrenzt: !d.begrenztVorrat,
       });
     }
+    duellSys.strahlen(dt, strahlQuellen);
     strahlen.aktualisiere(dt, { art: spielerArt, quellen: strahlQuellen,
       pos: spieler ? spieler.gruppe.position : null });
 
     // ---- Kampfsystem: Schaden/Erholung/Tod aus den Strahl-Treffern
     // (Netz-Modus: Treffer/Tod entscheidet nur der Server)
     if (!netzModus) kampf.aktualisiere(dt, zeit, {
-      quellen: strahlQuellen, drachentreffer: strahlen.holeDrachentreffer(),
+      quellen: strahlQuellen, drachentreffer: duellSys.bereinige(strahlen.holeDrachentreffer()),
       quellenErgebnisse,
     });
-    else { kampf.netzRueckmeldung(dt, zeit, strahlen.holeDrachentreffer(), strahlQuellen, spieler, netzVerlust); netzVerlust = 0; }
+    else { kampf.netzRueckmeldung(dt, zeit, duellSys.bereinige(strahlen.holeDrachentreffer()), strahlQuellen, spieler, netzVerlust); netzVerlust = 0; }
 
     // Netz-Modus: Häuser-State kommt vom Server (kein lokales Brennen),
     // Tornado/Ei/Modus/Katapult rechnet ebenfalls nur der Server.
@@ -678,7 +687,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
           // Zielmodus (ferne Drachen parkt der Server, nicht der Client)
           if (netzModus && pd.steuerung !== "spieler") continue;
           if ((pd.steuerung !== "spieler" && pd.steuerung !== "fern") ||
-              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer" || pd.katapultSperre || griffSys.gebunden(pd) || griffSys.faengtSich(pd)) continue;      // mitten im Griff parkt niemand
+              !pd.lebt || pd.phase !== "flug" || pd.art !== "feuer" || pd.katapultSperre || griffSys.gebunden(pd) || griffSys.faengtSich(pd) || duellSys.imDuell(pd)) continue;      // mitten im Griff parkt niemand; im Strahlenduell auch nicht (er entkam sonst der Niederlage, 26.12.)
           const dist = Math.hypot(pd.gruppe.position.x - kz.x,
             pd.gruppe.position.z - kz.z);
           const bodenAbstand = pd.gruppe.position.y - Math.max(welt.hohen.hill(
@@ -703,6 +712,18 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     zeit += dt;
   }
 
+  /** Film zur Runde (film.js, nur Browser): die sichtbare Welt weiterlaufen lassen, ohne dass etwas gerechnet wird – Lage, Häuser, Tornados und Bälle stellt der Film. */
+  const bildRuhe = []; let bildRuheBis = 0;      // Treffpunkte verkeilter Strahlen: dort zeichnet strahlbild.js, nicht der allgemeine Dampf
+  function bildSchritt(dt, quellen) {
+    nurBild = true; bildRuheBis -= dt; const verkeilt = quellen.filter((q) => q.duell !== undefined); if (verkeilt.length || bildRuheBis <= 0) { bildRuhe.length = 0; for (const q of verkeilt) bildRuhe.push(q.pos.clone().addScaledVector(q.richtung, q.duell)); if (verkeilt.length) bildRuheBis = 4; }
+    try {
+      strahlQuellen.length = 0; for (const q of quellen) strahlQuellen.push(q);
+      tornadosKugeln = tornadoSys.roh(); strahlen.aktualisiere(dt, { art: spielerArt, quellen: strahlQuellen, pos: null }); strahlen.holeDrachentreffer();
+      brennen.netzSchritt(dt); tornadoSys.aktualisiereNetz(dt, true); dampfSys.aktualisiere(dt); feuerSys.aktualisiere(dt); hoehlenSys.aktualisiere(dt);
+      baeche.aktualisiere(dt, typeof window !== "undefined" ? window.innerHeight : 0); katapultSys.aktualisiereNetz(dt);
+    } finally { nurBild = false; }
+  }
+
   // ---------------------------------------------------------------
   // Kompaktes, JSON-fähiges Abbild der Welt für die Netzübertragung (6b)
   function zustandFuerNetz() {
@@ -715,9 +736,10 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         return {
           id: d.id, art: d.art, team: d.team,
           pos: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)],
-          yaw: fz ? +fz.yaw.toFixed(3) : 0,
-          pitch: fz ? +fz.pitch.toFixed(3) : 0,
-          roll: fz ? +fz.rollwinkel.toFixed(3) : 0,
+          // Abgeschossene: wie sie wirklich trudeln und liegen (Claude 26.12. – vorher blieb die letzte Fluglage stehen)
+          yaw: !d.lebt ? +d.gruppe.rotation.y.toFixed(3) : fz ? +fz.yaw.toFixed(3) : 0,
+          pitch: !d.lebt ? +(-d.gruppe.rotation.x).toFixed(3) : fz ? +fz.pitch.toFixed(3) : 0,
+          roll: !d.lebt ? +d.gruppe.rotation.z.toFixed(3) : fz ? +fz.rollwinkel.toFixed(3) : 0,
           tempo: fz ? +fz.tempo.toFixed(1) : 0,
           phase: d.phase,
           gesundheit: Math.round(d.gesundheit),
@@ -730,7 +752,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
         id: h.id, zustand: h.zustand, feuer: h.feuer,
         gesundheit: h.gesundheit, aufbau: h.aufbau, naesse: Math.round((h.naesse || 0) * 20) / 20,   // 5-%-Schritte (weniger Netz)
       })),
-      tornados: tornadoSys.tornados(), griff: griffSys.bild(),
+      tornados: tornadoSys.tornados(), griff: griffSys.bild(), duell: duellSys.bild(),
       katapult: katapultSys.info(),
       tornadoLadung: { l: tornadoSys.ladung(), a: tornadoSys.abklingen(), k: tornadoSys.kreisStand() },
       ei: eiSys.info(),
@@ -742,7 +764,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
   }
 
   return {
-    schritt, zeit: () => zeit,
+    schritt, bildSchritt, zeit: () => zeit,
     welt, stadt, partikel, feuerSys, hoehlenSys, strahlen, brennen, dampfSys,
     quellenSys, verwaltung, kampf, ki, tornadoSys, katapultSys, eiSys, modus,
     strahlQuellen,
@@ -769,7 +791,7 @@ export function erzeugeKern({ szene, partikel: partikelVonAussen, seed: seedArg,
     holeKatapultNetz: () => katapultDaten,
     holeTornadoLadungNetz: () => tornadoLadungNetz,
     /** Tornado-Ruf (Claude 13.12.): Ein lebender menschlicher Drache ruft sein Team zum Tornado. true = angenommen. */
-    griffSys, greifTaste: (dracheId) => griffSys.taste(dracheId),
+    griffSys, duellSys, greifTaste: (dracheId) => griffSys.taste(dracheId),
     rufeTornado: (dracheId) => {
       const d = verwaltung.finde(dracheId);
       if (!d || !d.lebt || !d.spieler) return false;

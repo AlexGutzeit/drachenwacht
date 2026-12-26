@@ -99,5 +99,5 @@ export function erzeugeFlugspuren({ szene, hohen, hoehe, vorrat }) {
     luft.sort((x, y) => x[4] - y[4]); for (let i = 0; i < LUFT_ANZAHL; i++) { const l = luft[i], v = LUFT.value[i]; if (l) v.set(l[0], l[1], v.z + (l[2] - v.z) * Math.min(1, dt * 6), l[3]); else v.z *= Math.max(0, 1 - dt * 4); }
     nassKamera = Math.max(0, nassKamera - dt * 0.40); for (const [l, dauer] of lagen) l.schreibe(dauer);
   }
-  return { aktualisiere, wasserBei, kameraNass: () => nassKamera, benetzeKamera: (v) => { nassKamera = Math.max(nassKamera, v); }, setzeAnteil: (a) => { anteil = a; }, abmelden: ab };
+  return { aktualisiere, vergiss() { alt.clear(); }, wasserBei, kameraNass: () => nassKamera, benetzeKamera: (v) => { nassKamera = Math.max(nassKamera, v); }, setzeAnteil: (a) => { anteil = a; }, abmelden: ab };
 }

@@ -38,10 +38,40 @@ export function erzeugeStrahlbild({ szene, pruefe, vorrat }) {
     void main() { float l = vP.x, z = vP.y * 53.0; float n = r2(vec2(vUv.x * 2.6 + z, vUv.y * 1.4 - uZeit * 5.0 + z)) * 0.6 + r2(vec2(vUv.x * 7.0 - z, vUv.y * 3.4 - uZeit * 9.0)) * 0.4; float quer = 1.0 - vUv.x * vUv.x, laengs = 1.0 - pow(abs(vUv.y), 3.0);
       float a = smoothstep(0.10 + 0.42 * l, 0.75, quer * laengs * (0.55 + 0.75 * n)) * (1.0 - smoothstep(0.62, 1.0, l)) * smoothstep(0.0, mix(0.03, 0.004, uEgo), l) * vP.z * mix(0.80, 0.50, l); if (a < 0.012) discard;
       vec3 c = mix(vec3(0.20, 0.50, 0.72), vec3(0.80, 0.93, 0.98), smoothstep(0.35, 0.80, n + 0.25 * l)); c += pow(n, 7.0) * 1.3; gl_FragColor = vec4(c * uLicht * a, a * 0.85); }`, 13);
-  const nebel = lage(420, `void main() { ${BAHN} p = iA.xyz + iB.xyz * (1.0 - exp(-t * 2.2)) / 2.2; p.y -= 0.25 * iC.y * t * t; mv = viewMatrix * vec4(p, 1.0); float g = mix(0.4, 4.2, sqrt(max(l, 0.0))) * iC.z; vUv = position.xy * 2.0; mv.xy += position.xy * g; gl_Position = da ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `
+  const nebel = lage(900, `void main() { ${BAHN} p = iA.xyz + iB.xyz * (1.0 - exp(-t * 2.2)) / 2.2; p.y -= 0.25 * iC.y * t * t; mv = viewMatrix * vec4(p, 1.0); float g = mix(0.4, 4.2, sqrt(max(l, 0.0))) * iC.z; vUv = position.xy * 2.0; mv.xy += position.xy * g; gl_Position = da ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `
     void main() { float r = length(vUv); float n = r2(vUv * 2.0 + vP.y * 40.0) * 0.6 + r2(vUv * 4.6 - vP.y * 21.0) * 0.4; float a = smoothstep(0.0, 0.9, (1.0 - r) * 1.2 + (n - 0.5) * 1.4 - 0.1) * (1.0 - vP.x) * smoothstep(0.0, 0.12, vP.x) * 0.34 * vP.z; if (a < 0.008) discard; gl_FragColor = vec4(vec3(0.84, 0.92, 0.97) * uLicht * a, a); }`, 12);
 
-  let zeit = 0, anteil = 1; const akk = new Map(), _p = new THREE.Vector3(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _h = new THREE.Vector3(), OBEN = new THREE.Vector3(0, 1, 0);
+  // ---- Strahlenduell (Alex 25.12.2026, duell.js): greller Kern am Treffpunkt und Funken; ruht sonst unsichtbar
+  const kern = lage(60, `void main() { ${BAHN} float g = iC.z * mix(0.7, 1.25, l); vUv = position.xy * 2.0; mv.xy += position.xy * g; mv.z += 1.5; gl_Position = da ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `
+    void main() { float r = length(vUv), w = atan(vUv.y, vUv.x), z = vP.y * 61.0; float n = r2(vec2(w * 2.2 + z, r * 2.0 - uZeit * 5.0)) * 0.6 + r2(vUv * 5.0 + z) * 0.4; float a = pow(max(0.0, 1.0 - r * (0.85 + 0.7 * n)), 2.2) * sin(3.1416 * clamp(vP.x, 0.0, 1.0)) * vP.z; if (a < 0.004) discard;
+      vec3 c = mix(vec3(1.0, 0.50, 0.16), vec3(1.0, 0.93, 0.80), smoothstep(0.08, 0.45, a)); gl_FragColor = vec4(c * a, a * 0.25); }`, 14);
+  const funken = lage(320, `void main() { ${BAHN} vUv = position.xy * 2.0; mv.xy += L * position.y * 0.9 * vP.w * iC.z + vec2(-L.y, L.x) * position.x * 0.11 * iC.z; gl_Position = da ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `
+    void main() { float a = (1.0 - abs(vUv.x)) * (1.0 - vUv.y * vUv.y) * (1.0 - vP.x * vP.x) * vP.z; gl_FragColor = vec4(mix(vec3(1.0, 0.85, 0.5), vec3(1.0, 0.35, 0.06), vP.x) * a, a * 0.2); }`, 14);
+  // Schockring: ein dünner, heller Ring schießt nach außen (die Luft verdichtet sich, Dampf kondensiert an ihm)
+  const schock = lage(12, `void main() { ${BAHN} float g = iC.z * (1.0 - pow(1.0 - clamp(l, 0.0, 1.0), 2.4)); vUv = position.xy * 2.0; mv.xy += position.xy * g * 2.0; gl_Position = da ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0); }`, `
+    void main() { float r = length(vUv); vec2 d = vUv / max(r, 0.001); float z = vP.y * 40.0; float grob = r2(d * 1.7 + z), fein = r2(d * 7.0 + z * 1.7) * 0.6 + r2(vUv * 14.0 - z) * 0.4;      // ausgefranst und lückenhaft, kein Zirkelkreis
+      float R = 0.93 - 0.17 * grob - 0.07 * fein, dick = 0.05 + 0.15 * fein; float rand = smoothstep(R - dick, R, r) * (1.0 - smoothstep(R, R + 0.05, r)); float a = rand * smoothstep(0.30, 0.72, 0.55 * grob + 0.6 * fein) * pow(1.0 - vP.x, 1.5) * vP.z * 0.75; if (a < 0.006) discard; gl_FragColor = vec4(mix(vec3(1.0, 0.95, 0.85), vec3(0.86, 0.92, 0.96) * uLicht, smoothstep(0.0, 0.30, vP.x)) * a, a * 0.75); }`, 14);
+  const _t = new THREE.Vector3(), duellAkk = {};
+  /** Wer weggesprengt wird, zieht eine Fahne hinter sich her: Dampf und Tropfen am Feuerdrachen (Wasser hat ihn getroffen), Rauch und Flammen am Wasserdrachen */
+  function fahne(ort, vel, art, dt) {
+    const v = vel.length(); if (v < 6) return; const st = Math.min(1, v / 45), k = "z" + art; duellAkk[k] = (duellAkk[k] || 0) + (60 + v * 3.2) * Math.max(0.5, anteil) * dt;
+    while (duellAkk[k] >= 1) { duellAkk[k] -= 1; const f = zufall() * dt; _p.copy(ort).addScaledVector(vel, -f); _p.x += (zufall() - 0.5) * 3; _p.y += (zufall() - 0.5) * 2.4; _p.z += (zufall() - 0.5) * 3; _v.set(zufall() - 0.5, zufall() - 0.3, zufall() - 0.5).multiplyScalar(7).addScaledVector(vel, 0.10 + 0.15 * zufall());
+      const x = zufall(); if (x < 0.45) nebel.neu(_p, zeit - f, _v, 1.1 + zufall() * 0.9, -2, 1.1 + zufall() * 0.9, st * 1.1); else if (x < 0.85) { if (art === "wasser") feuer.neu(_p, zeit - f, _v, 0.45 + zufall() * 0.4, -4, 0.7 + zufall() * 0.6, st); else straehnen.neu(_p, zeit - f, _v, 0.5 + zufall() * 0.3, 14, 0.6 + zufall() * 0.4, st); } else funken.neu(_p, zeit - f, _v.multiplyScalar(1.6), 0.6, 12, 1.2, st); }
+  }
+  /** Zwei Strahlen frontal gegeneinander: Der Druck weicht quer zur Achse aus – eine Scheibe aus Dampf, Gischt und Glut, jede Seite leicht zu ihrem eigenen Drachen zurückgebogen. n = Achse vom Wasser zum Feuer */
+  function scheibe(ort, n, dt, kraft) {
+    _s.crossVectors(n, OBEN); if (_s.lengthSq() < 1e-6) _s.set(1, 0, 0); _s.normalize(); _h.crossVectors(_s, n).normalize();
+    const gib = (k, l, rate, v0, v1, zurueck, leben, schwere, gross, st) => { duellAkk[k] = (duellAkk[k] || 0) + rate * Math.max(0.45, anteil) * dt; while (duellAkk[k] >= 1) { duellAkk[k] -= 1; const w = zufall() * 6.283, v = (v0 + (v1 - v0) * zufall()) * kraft, f = zufall() * dt;
+      _t.copy(_s).multiplyScalar(Math.cos(w)).addScaledVector(_h, Math.sin(w)); _p.copy(ort).addScaledVector(_t, 0.5 + zufall() * 0.7).addScaledVector(n, zurueck * 0.8); _v.copy(_t).multiplyScalar(v).addScaledVector(n, zurueck * v * (0.25 + 0.5 * zufall())); l.neu(_p, zeit - f, _v, leben * (0.7 + 0.6 * zufall()), schwere, gross * (0.7 + 0.6 * zufall()), st); } };
+    gib("d", nebel, 120, 7, 23, (zufall() - 0.5) * 0.8, 1.5, -7, 1.5, 1.25); gib("w", straehnen, 260, 13, 31, -1, 0.36, 16, 0.48, 0.8); gib("f", feuer, 95, 10, 21, 1, 0.42, -3, 0.62, 0.95); gib("k", kern, 26, 0, 0.5, 0, 0.13, 0, 6.2, 0.95); gib("g", funken, 70, 14, 34, (zufall() - 0.3) * 0.8, 0.55, 12, 1, 1);
+  }
+  /** Entladung am Ende: Das Wasser verdampft schlagartig – Blitz, Feuerball, Schockring, Fetzen und Dampf, mit Schwerpunkt auf den Verlierer zu */
+  function entlade(ort, n, sieger) {
+    const wasser = sieger !== "f", feuerDa = sieger !== "w", M = Math.max(0.5, anteil), los = (l, anzahl, v0, v1, leben, schwere, gross, st) => { for (let i = 0; i < anzahl * M; i++) { _v.set(zufall() * 2 - 1, zufall() * 2 - 1, zufall() * 2 - 1).normalize(); if (n) _v.addScaledVector(n, 0.55); _p.copy(ort).addScaledVector(_v, 0.8); _v.multiplyScalar(v0 + (v1 - v0) * zufall()); l.neu(_p, zeit, _v, leben * (0.6 + 0.8 * zufall()), schwere, gross * (0.7 + 0.7 * zufall()), st); } };
+    los(nebel, 110, 10, 58, 2.1, -3, 3.0, 1.1); los(straehnen, wasser ? 380 : 160, 18, 72, 0.75, 16, 0.65, 0.9); los(feuer, feuerDa ? 190 : 110, 6, 40, 0.8, -5, 1.7, 1); los(funken, 130, 25, 85, 0.95, 12, 1.7, 1); los(kern, 4, 0, 1, 0.30, 0, 24, 1); schock.neu(ort, zeit, _v.set(0, 0, 0), 0.55, 0, 42, 1); schock.neu(ort, zeit + 0.07, _v, 0.75, 0, 30, 0.6);
+  }
+
+  let zeit = 0, anteil = 1; const akk = new Map(), _o = new THREE.Vector3(), _p = new THREE.Vector3(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _h = new THREE.Vector3(), OBEN = new THREE.Vector3(0, 1, 0);
   /** Flugzeit bis zum ersten Hindernis (höchstens die Lebensdauer im Spiel) */
   function flugzeit(q, v, schwere) { for (let i = 1; i <= 14; i++) { const t = i * 0.064; if (pruefe(q.pos.x + v.x * t, q.pos.y + v.y * t - 0.5 * schwere * t * t, q.pos.z + v.z * t)) return Math.max(0.10, t - 0.02); } return 0.9; }
   function aktualisiere(dt, quellen, kamera) {
@@ -50,13 +80,14 @@ export function erzeugeStrahlbild({ szene, pruefe, vorrat }) {
       if (!q.aktiv) continue; const wasser = q.art === "wasser", vr = q.unbegrenzt ? null : vorrat(q.id), leer = !!vr && (wasser ? vr.tank : vr.glut) <= 0.005; if (leer && !wasser) continue;
       if (kamera && q.pos.distanceToSquared(kamera.position) > 250000) continue;
       const tempo = strahlTempo(q.tempo) * (leer ? 0.45 : 1), schwere = STRAHL_SCHWERKRAFT[q.art]; _s.crossVectors(q.richtung, OBEN); if (_s.lengthSq() < 1e-6) _s.set(1, 0, 0); _s.normalize(); _h.crossVectors(_s, q.richtung).normalize();
-      _v.copy(q.richtung).multiplyScalar(tempo); if (q.vel) _v.add(q.vel); const bis = flugzeit(q, _v, schwere);
+      _v.copy(q.richtung).multiplyScalar(tempo); if (q.vel) _v.add(q.vel); const bis = q.duell !== undefined ? Math.max(0.05, q.duell / tempo) : flugzeit(q, _v, schwere);      // im Duell endet jeder Strahl am Treffpunkt
+      if (q.duell !== undefined && wasser) scheibe(_o.copy(q.pos).addScaledVector(q.richtung, q.duell), q.richtung.clone(), dt, 1), _s.crossVectors(q.richtung, OBEN).normalize(), _h.crossVectors(_s, q.richtung).normalize();
       let a = akk.get(q.id); if (!a) akk.set(q.id, a = { m: 0, n: 0 });
       const gib = (l, rate, streu, tMin, leben, gross, st) => { const k = l === nebel ? "n" : "m"; a[k] += rate * anteil * dt * (leer ? 0.12 : 1); while (a[k] >= 1) { a[k] -= 1; const f = zufall() * dt, w = zufall() * 6.283, r = Math.pow(zufall(), 0.8) * streu * tempo, sp = tMin + (1 - tMin) * zufall();
         _p.copy(q.pos).addScaledVector(_h, -0.36).addScaledVector(q.richtung, 0.45);      /* aus dem offenen Rachen, nicht durch die Schnauze (nur Bild; der Treffpunkt bleibt) */ if (q.vel) _p.addScaledVector(q.vel, -f); _v.copy(q.richtung).multiplyScalar(tempo * sp).addScaledVector(_s, Math.cos(w) * r).addScaledVector(_h, Math.sin(w) * r); if (q.vel) _v.add(q.vel); l.neu(_p, zeit - f, _v, leben * (0.85 + 0.3 * zufall()), schwere, gross * (0.75 + 0.5 * zufall()), st); } };
       if (wasser) { gib(straehnen, 270, 0.045, 0.90, Math.min(0.86, bis), 1, 1); if (!leer) gib(nebel, 70, 0.075, 0.35, 1.0, 0.9, 1); } else gib(feuer, 210, 0.050, 0.82, Math.min(0.88, bis * 1.08), 1, 1);
     }
-    feuer.schreibe(1.2); straehnen.schreibe(1.2); nebel.schreibe(1.5);
+    feuer.schreibe(1.2); straehnen.schreibe(1.2); nebel.schreibe(2.6); kern.schreibe(0.4); funken.schreibe(1.4); schock.schreibe(1.0);
   }
-  return { aktualisiere, setzeEgo: (w) => { U.uEgo.value = w; }, setzeAnteil: (x) => { anteil = x; }, abmelden: ab };
+  return { aktualisiere, entlade, fahne, setzeEgo: (w) => { U.uEgo.value = w; }, setzeAnteil: (x) => { anteil = x; }, abmelden: ab };
 }

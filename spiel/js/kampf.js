@@ -258,7 +258,8 @@ export function erzeugeKampf({ verwaltung, hohen, partikel, stadt, dampf, strahl
         }
       }
       // Etappe 5a: Gefahr für Feuerdrachen: Dampffeld (Wasser auf Feuer)
-      if (dampf && zeit >= d.schutzBis && (d.art === "feuer" || DAMPF_WASSER_FAKTOR > 0)) {
+      // Im Strahlenduell (duell.js) schadet der Dampf keinem von beiden: Das Feld entsteht mal näher beim einen, mal beim anderen – das wäre Zufall
+      if (dampf && !d.imDuell && zeit >= d.schutzBis && (d.art === "feuer" || DAMPF_WASSER_FAKTOR > 0)) {
         const dw = dampf.wirkung ? dampf.wirkung(p) : { staerke: dampf.wirkungAn(p), leise: false };
         const s = dw.staerke;
         if (s > 0) {

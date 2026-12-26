@@ -36,6 +36,10 @@ import { erzeugeVulkanregie } from "./vulkanregie.js";        // der Vulkan reag
 import { erzeugeWetter } from "./wetter.js";                    // Regen und Blitze der Tageszeit „Gewitter“ (Claude 23.12.)
 import { erzeugeWiese, WIESE_EBENE } from "./wiese.js";      // dichtes Gras um die Kamera (Claude 23.12.)
 import { erzeugeStadtleben } from "./stadtleben.js";   // Bäume, Bewohner, Vögel, Laternen, Pfützen … (Claude 23.12.)
+import { erzeugeFilm } from "./film.js";         // der Film zur Runde: beste Momente mit eigener Kamera und Zeitlupe (Claude 26.12.)
+import { erzeugeEinsturz } from "./einsturz.js"; // Häuser brechen in Stücke zusammen, der Kirchturm kippt auf den Platz (Claude 26.12.)
+import { erzeugeBruchlandung } from "./bruchlandung.js"; // Rauchfahnen der Angeschlagenen, Furchen, Breschen (Claude 26.12.)
+import { erzeugeSturzbild } from "./sturzbild.js"; // Überschall-Sturzflug: Dampfkegel, Knall, Ziegel (Claude 25.12.)
 import { erzeugeStrahlbild } from "./strahlbild.js"; // sichtbarer Feuer- und Wasserstrahl (Claude 23.12.)
 import { erzeugeNachbild } from "./nachbild.js";   // Kontaktschatten, Leuchten, Sonnenstrahlen, Farbabstimmung (Claude 22.12.)
 if (new URLSearchParams(location.search).has("debug")) window.__spur = spur;
@@ -110,6 +114,12 @@ let braende = erzeugeBraende({ szene, stadt, hohen: welt.hohen }); partikel.bran
 let flugspuren = erzeugeFlugspuren({ szene, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe, vorrat: (id) => strahlen.vorrat(id) });
 const neuesStrahlbild = (sz) => { partikel.strahlBild = true; return erzeugeStrahlbild({ szene: sz, pruefe: (x, y, z) => strahlen.pruefeKollision(x, y, z), vorrat: (id) => strahlen.vorrat(id) }); };
 let strahlbild = neuesStrahlbild(szene);
+const neuesSturzbild = (sz) => erzeugeSturzbild({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, wasserBei: (x, z) => flugspuren.wasserBei(x, z), haeuser: () => stadt.haeuser, beiKnall: (d, p) => { film.moment("knall", { ort: [p.x, p.y, p.z], wer: d, text: d === spieler ? "Du durchbrichst die Schallmauer." : `${eiDracheName(d)} durchbricht die Schallmauer.`, extra: d === spieler ? 22 : 0 }); const ich = d === spieler; ton.greif("knall", ich ? null : [p.x, p.y, p.z]); const nah = ich ? 1 : 1 - p.distanceTo(kamera.position) / 160; if (nah > 0) greifBeben = Math.max(greifBeben, nah); } });
+let sturzbild = neuesSturzbild(szene);
+const neueBruchlandung = (sz) => erzeugeBruchlandung({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, wasserBei: (x, z) => flugspuren.wasserBei(x, z), stadt, bild: () => sturzbild, beiKrach: (was, p, tempo) => { ton.greif("krach-" + was, [p.x, p.y, p.z]); const nah = 1 - p.distanceTo(kamera.position) / 110; if (nah > 0) greifBeben = Math.max(greifBeben, nah * Math.min(1, tempo / 22)); } });
+let bruchlandung = neueBruchlandung(szene);
+const neuerEinsturz = (sz) => erzeugeEinsturz({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, stadt, bild: () => sturzbild, fein: () => qualitätsStufe <= 0, beiSturz: (p, f, lang) => stadtleben.weicheAus(p.x, p.z, f.x, f.z, lang), beiKrach: (was, p, wucht) => { ton.greif("krach-" + was, [p.x, p.y, p.z]); const nah = 1 - p.distanceTo(kamera.position) / (was === "turm" ? 260 : 120); if (nah > 0) greifBeben = Math.max(greifBeben, nah * Math.min(1.3, wucht / 40)); } });
+let einsturz = neuerEinsturz(szene);
 let stadtleben = erzeugeStadtleben({ szene, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt }); stadtleben.beiFort((e) => ton.greif(e.typ, e.pos));
 let wiese = erzeugeWiese({ szene, welt, stadt }); kamera.layers.enable(WIESE_EBENE);
 const neuesWetter = (sz) => erzeugeWetter({ szene: sz, hoehe: welt.gelaendeNetz.hoehe, donner: (sek, weit, ort) => ton.donner && ton.donner(sek, weit, ort) });
@@ -245,11 +255,13 @@ let modusGestartet = false;   // unterdrückt die Einzelstart-Welle
 
 // Etappe 6b2: benannt – hängt auch am NETZ-Kern (Mehrspieler)
 function kernEreignisse(e) {
+  if (film.laeuft()) return;      // was die nachgestellte Welt meldet, gehört nicht mehr zur Runde
   switch (e.typ) {
     case "hinweis":
       oberflaeche.zeigeHinweis(e.text);
       break;
     case "rundenende": {
+      film.schliesse();
       // Claude 11.12.: „Eigene …“ = Werte des Spielers (wie im Mehrspieler), nicht die Teamsumme
       const det = { ...e.details };
       const meine = det.wertung && det.wertung.zeilen
@@ -263,8 +275,9 @@ function kernEreignisse(e) {
     case "abhebenNochmal": netz.sende({ t: "abheben" }); break;
     case "abgehoben": kern.setzeAbhebenGemeldet(true); letztesAbhebenSenden = performance.now(); netz.sende({ t: "abheben" }); break;
     case "griff": case "griffEnde": case "griffAufschlag": case "griffGefangen": greifEreignis(e); break;
+    case "duell": case "duellEnde": duellEreignis(e); break;
     case "rundenwechsel":   // Etappe 5f: Zwischenbildschirm mit Rundenstand
-      oberflaeche.zeigeRundenende(e.d); tonEiRunde(e.d, spielerArt);
+      film.abschnitt(); oberflaeche.zeigeRundenende(e.d); tonEiRunde(e.d, spielerArt);
       setzeZustand("zwischen");
       break;
     case "hauptmenue":
@@ -290,8 +303,8 @@ function kernEreignisse(e) {
       if (e.rolle) { steuerung.verbraucheRollePuffer(); tonManoever.rolle = true; }
       if (e.looping) { steuerung.verbraucheLoopingPuffer(); tonManoever.looping = true; }
       break;
-    case "katapultEinschlag": ton.feuerball("einschlag", e.pos); break;
-    case "katapultAbgefangen": ton.feuerball("abgefangen", e.pos); break;
+    case "katapultEinschlag": ton.feuerball("einschlag", e.pos); filmBall("einschlag", e.pos); break;
+    case "katapultAbgefangen": ton.feuerball("abgefangen", e.pos); filmBall("abgefangen", e.pos); break;
   }
 }
 kern.beiEreignis(kernEreignisse);
@@ -300,9 +313,11 @@ oberflaeche.zeigeArtModus(spielerArt);
 const tonManoever = { rolle: false, looping: false };      // Rolle/Looping gelten nur einen Rechenschritt – der Ton schaut 20×/s hin und verpasste zwei von drei
 /** Zwischenrunde beim Goldenen Ei: Fanfare fürs Abliefern */
 function tonEiRunde(d, meinTeam) { const l = d && d.ei && d.ei.letzteRunde; if (l && l.ablieferte) ton.ereignis("eiAb", { gut: l.ablieferte === meinTeam }); }
+/** Neue Runde: Strahlen, Furchen, Breschen und Dampfkegel der alten sind weg (ein Strahl vom Abpfiff zündete sonst noch ein Haus an) */
+function frischeBilder() { strahlen.raeume(); bruchlandung.vergiss(); sturzbild.vergiss(); flugspuren.vergiss(); }
 function starteStadtRunde(opts = {}) {
   if (kern.istNetz()) { location.reload(); return; }
-  modusGestartet = true;
+  modusGestartet = true; film.neu(); frischeBilder();
   kern.starteRunde(opts); tornadoprall.ruhe(); vulkanregie.neueRunde(); braende.neueRunde(); ton.ereignis("start");
   setzeZustand("laeuft");
 }
@@ -387,7 +402,7 @@ oberflaeche.eiWeiterKnopf.addEventListener("click", () => {
 oberflaeche.eiZwischenHauptmenue.addEventListener("click", () => modus.zumHauptmenue());
 oberflaeche.endeNochMalKnopf.addEventListener("click", () => {
   if (netzAktiv) return;
-  const r = modus.nochMal(); tornadoprall.ruhe(); vulkanregie.neueRunde(); braende.neueRunde();      // sonst läuteten zu Beginn die Glocken, wenn die Stadt vorher unter 50 % lag
+  film.neu(); frischeBilder(); const r = modus.nochMal(); tornadoprall.ruhe(); vulkanregie.neueRunde(); braende.neueRunde();      // sonst läuteten zu Beginn die Glocken, wenn die Stadt vorher unter 50 % lag
   if (r) { setzeZustand("laeuft"); ton.ereignis("start"); }
 });
 // Claude 11.12. (Alex): „Abheben“ am Katapult – mit oder ohne Schuss sofort
@@ -464,6 +479,7 @@ function entsorgeWelt(wurzel) {
 }
 
 function starteNetzWelt(los) {
+  film.neu();
   stoppeWiederverbindung();
   entsorgeWelt(szene);
   szene.clear();                       // alte Welt raus
@@ -490,7 +506,7 @@ function starteNetzWelt(los) {
   lichter = erzeugeLichterPool({ szene: szeneProxy });
   braende.abmelden(); braende = erzeugeBraende({ szene: szeneProxy, stadt, hohen: welt.hohen }); partikel.brandBild = true;
   flugspuren.abmelden(); flugspuren = erzeugeFlugspuren({ szene: szeneProxy, hohen: welt.hohen, hoehe: welt.gelaendeNetz.hoehe, vorrat: (id) => strahlen.vorrat(id) });
-  strahlbild.abmelden(); strahlbild = neuesStrahlbild(szeneProxy);
+  strahlbild.abmelden(); strahlbild = neuesStrahlbild(szeneProxy); sturzbild.abmelden(); sturzbild = neuesSturzbild(szeneProxy); bruchlandung.abmelden(); bruchlandung = neueBruchlandung(szeneProxy); einsturz.abmelden(); einsturz = neuerEinsturz(szeneProxy);
   stadtleben.abmelden(); stadtleben = erzeugeStadtleben({ szene: szeneProxy, stadt, hohen: welt.hohen, frei: welt.pflanzen.istGesperrt }); stadtleben.beiFort((e) => ton.greif(e.typ, e.pos));
   wiese = erzeugeWiese({ szene: szeneProxy, welt, stadt }); stelleWiese();
   wetter.abmelden(); wetter = neuesWetter(szeneProxy); tornadoprall.ruhe(); tornadoprall = neuerPrall(szeneProxy);
@@ -550,6 +566,7 @@ function netzEreignis(e) {
   switch (e.typ) {
     case "hinweis": oberflaeche.zeigeHinweis(e.text); break;
     case "rundenende": {
+      film.schliesse();
       // Claude 10.12.: Der Server rechnet die Ende-Details aus Sicht von Wasser – Sieg/Niederlage und eigene Werte
       // hier aus der Sicht des eigenen Teams/Drachens setzen (sonst las Feuer „Euer Team hat gewonnen“).
       const det = { ...e.details };
@@ -572,21 +589,21 @@ function netzEreignis(e) {
     case "rundenwechsel":
       // Claude 22.12.: Der Server schaltet von selbst weiter – die Knöpfe des Einzelspielers wirken hier nicht. Zurück ins Spiel
       // geht es, sobald ein Zustand der neuen Runde kommt (netzZwischenrunde, siehe beiZustand); vorher blieb „Runde vorbei“ stehen
-      oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter }, e.sekundenBisWeiter); tonEiRunde(e.d, netzLos && netzLos.team);
+      film.abschnitt(); film.nimmAuf(1 / 60); oberflaeche.zeigeRundenende(e.d || { sekundenBisWeiter: e.sekundenBisWeiter }, e.sekundenBisWeiter); tonEiRunde(e.d, netzLos && netzLos.team);
       netzZwischenrunde = letzteDaten && letzteDaten.runde ? letzteDaten.runde.rundeNr : 0;
       setzeZustand("zwischen"); merkeWieder();
       break;
-    case "meldung": kampf.melde(String(e.text || "")); break;
+    case "meldung": kampf.melde(String(e.text || "")); film.nachtrag(String(e.text || "")); break;
     case "katapultZiel": katapultPlatzHud(); break;
     case "spass": { const q = kern.fernEintraege ? [...kern.fernEintraege()].find(([i]) => i === e.d) : null; if (q && netzLos && e.d !== netzLos.dracheId) { q[1].d.modell.setzeTraegt(e.an ? e.wer : null); if (e.an) stadtleben.nimm(e.wer, e.i, q[1].d); else stadtleben.lasse(e.wer, e.i, e.v); if (e.an === (e.wer === "schaf")) { const p = q[1].d.gruppe.position; ton.greif(e.wer === "schaf" ? "maeh" : "hilfe", [p.x, p.y - 3, p.z]); } } break; }
     case "griffEnde": case "griffGefangen": case "griffAufschlag": { const da = (i) => i === (netzLos && netzLos.dracheId) ? spieler : ((kern.fernEintraege ? [...kern.fernEintraege()].find(([k]) => k === i) : null) || [0, {}])[1].d; greifEreignis({ ...e, a: (da(e.a) || {}).id, o: (da(e.o) || {}).id }); break; }
     case "katapultEinschlag":
       // Etappe 6b3: Feuerball des Servers eingeschlagen – Optik zeigen
-      if (katapultSys) katapultSys.einschlagNetz(e.pos); ton.feuerball("einschlag", e.pos);
+      if (katapultSys) katapultSys.einschlagNetz(e.pos); ton.feuerball("einschlag", e.pos); filmBall("einschlag", e.pos);
       break;
     case "katapultAbgefangen":
       // Etappe 5g: Wasserdrache hat den Ball gelöscht – Dampfwolke statt Einschlag
-      if (katapultSys) katapultSys.abfangNetz(e.pos); ton.feuerball("abgefangen", e.pos);
+      if (katapultSys) katapultSys.abfangNetz(e.pos); ton.feuerball("abgefangen", e.pos); filmBall("abgefangen", e.pos);
       break;
   }
 }
@@ -790,7 +807,7 @@ const mehrspielerMenue = erzeugeMehrspielerMenue({
   beiZustand: (daten) => {
     letzteDaten = daten; netzStille = 0;
     if (zustand === "zwischen" && netzAktiv && daten.runde && daten.runde.laeuft && daten.runde.rundeNr !== netzZwischenrunde) { setzeZustand("netz"); ton.ereignis("start"); }
-    if (kern.istNetz()) {
+    if (kern.istNetz() && !film.laeuft()) {
       interp.neuerZustand(daten.drachen || []);
       kern.uebernehme(daten);
     }
@@ -810,9 +827,45 @@ document.getElementById("mit-freunden").addEventListener("click", () => {
 // Zustand: "start" | "laeuft" | "pause" | "netz" (Mehrspieler)
 let zustand = "start";
 
+// ---- Der Film zur Runde (film.js): nimmt nebenher auf und zeigt danach die besten Momente mit eigener Kamera
+const FILM_FLUG = { tempo: 14 }, FILM_OHR = { lebt: true, phase: "flug", art: "", team: "", gesundheit: 100, modell: {}, flug: { info: () => FILM_FLUG } };      // Ohr des Zuschauers: kein Drache ist „der eigene“
+/** Gilt die Abschussmeldung diesem Drachen (als Opfer, nicht als Schütze)? */
+function istOpfer(text, d) { if (d === spieler && /^Du wurdest | hat dich /.test(text)) return true; const e = d === spieler && netzLos ? (netzLos.namen || []).find((x) => x[0] === netzLos.dracheId) : null, n = d === spieler ? e && e[1] : eiDracheName(d); return !!n && (text.includes(` hat ${n} `) || text.includes(` hast ${n} `) || text.startsWith(`${n} wurde `)); }
+const imGriffVon = (d) => { const g = kern.griffSys.griffAn(d); return g ? g.a : null; };
+const filmEl = (id) => document.getElementById("film" + id); let filmBalken = -1;
+const film = erzeugeFilm({
+  kern: () => kern, stadt: () => stadt, kamera, hoehe: (x, z) => welt.hohen.hill(x, z), spieler: () => spieler, name: (d) => eiDracheName(d), eiSichtbar: () => eiModell.gruppe.visible, hochkant: () => window.innerHeight > window.innerWidth,
+  kronen: () => [...welt.pflanzen.kronen(), ...((stadt.zierde && stadt.zierde.baeume) || []).map((b) => ({ x: b.x, z: b.z, y: b.y, r: b.r, h: b.r * 3.4 }))],
+  abschussText: (d) => (kern.istNetz() ? null : kampf.meldungsTexte().reverse().find((x) => istOpfer(x, d)) || null), istOpfer: (x, d) => istOpfer(x, d), auslauf: (dt) => verwaltung.auslauf(dt, imGriffVon),
+  restzeit: () => { const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(), s = r && r.zeitRest > 0 ? Math.round(r.zeitRest) : null; return s === null ? "" : `noch ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; },
+  titel: () => { const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(); return { tdm: "Team-Kampf", ei: "Das goldene Ei" }[r && r.modus] || "Kampf um die Stadt"; },
+  beben: (dt) => { greifBeben = Math.max(0, greifBeben - dt * 1.3); return Math.min(1, Math.max(greifBeben, tornadoprall.beben(kamera.position))); },
+  bild: {
+    nachBild() { for (const d of verwaltung.drachen) d.modell.nachBild(); },
+    schnittVor() { einsturz.raeume(); lichter.raeume(); greifBeben = 0; },
+    schnittNach() { bruchlandung.vergiss(); sturzbild.vergiss(); flugspuren.vergiss(); einsturz.aktualisiere(0, [], kamera, true); aktualisiereHaut(1e4, verwaltung.drachen, flugspuren.wasserBei); },
+    schritt(dt, sprung) {
+      for (const [d, v] of sprung) strahlbild.fahne(d.gruppe.position, v, d.art, dt);
+      strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera); bruchlandung.aktualisiere(dt, verwaltung.drachen, kamera); einsturz.aktualisiere(dt, verwaltung.drachen, kamera); sturzbild.aktualisiere(dt, verwaltung.drachen, kamera); offeneZeit += dt;
+    },
+  },
+  ui: {
+    zeige(an) { document.body.classList.toggle("film", an); filmEl("").hidden = !an; partikel.setzeTiefe(!an && qualitätsStufe >= 0);      /* nahe Tropfen stanzten sonst Löcher in den Dampf dahinter */ if (an) { strahlbild.setzeEgo(0); filmBalken = -1; } },
+    text(text, rest, titel) { filmEl("-titel").hidden = !titel; if (titel) filmEl("-modus").textContent = titel; filmEl("-text").textContent = text || ""; filmEl("-zeit").textContent = rest || ""; },
+    blende(b) { if (Math.abs(b - filmBalken) > 0.01 || (b !== filmBalken && (b === 0 || b === 1))) { filmBalken = b; filmEl("-blende").style.opacity = b; } },
+  },
+});
+function filmBall(was, pos) {
+  if (!pos) return; film.merke(() => { if (was === "einschlag") katapultSys.einschlagNetz(pos); else katapultSys.abfangNetz(pos); ton.feuerball(was, pos); });
+  if (was === "einschlag") film.moment("feuerball", { ort: pos, text: "Der Feuerball schlägt ein." });
+}
+filmEl("-weiter").addEventListener("click", () => film.weiter()); filmEl("-ende").addEventListener("click", () => film.beende());
+document.getElementById("ende-film").addEventListener("click", (e) => { e.currentTarget.blur(); film.starte(); });
+window.addEventListener("keydown", (e) => { if (!film.laeuft()) return; if (e.code === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); film.beende(); } else if (/^(Space|Enter|ArrowRight)$/.test(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) film.weiter(); } }, true);
+
 let endSieger = null;
 function setzeZustand(neu) {
-  const vorher = zustand;
+  const vorher = zustand; if (neu !== "ende") film.beende(false); else document.getElementById("ende-film").hidden = !film.da();
   if (spassFang && (neu === "ende" || neu === "zwischen" || neu === "start")) lasseSpass();      // sonst fiel das Schaf erst zu Beginn der nächsten Runde
   if (neu !== "laeuft" && neu !== "netz" && neu !== "pause") lichter.raeume();      // sonst leuchtete das Feuer aus dem Maul ohne Strahl weiter
   zustand = neu; if (neu !== "laeuft" && neu !== "netz") steuerung.beendeZeigersperre();      // sonst blieb der Mauszeiger in Pause und Endbild gefangen
@@ -854,7 +907,7 @@ window.addEventListener("pointerdown", (e) => {
 const _dSicht = new THREE.Frustum(), _dPV = new THREE.Matrix4(), _dKugel = new THREE.Sphere(new THREE.Vector3(), 16);
 function blendeDrachenAus() {
   _dSicht.setFromProjectionMatrix(_dPV.multiplyMatrices(kamera.projectionMatrix, kamera.matrixWorldInverse));
-  const G = kern.griffSys; for (const d of verwaltung.drachen) d.modell.setzePaar(!!(G.opferVon(d) || G.griffAn(d)));
+  const G = film.laeuft() ? film.griff : kern.griffSys; for (const d of verwaltung.drachen) d.modell.setzePaar(!!(G.opferVon(d) || G.griffAn(d)));
   for (const d of verwaltung.drachen) { if (d === spieler) continue; d._netze ??= (() => { const l = []; d.gruppe.traverse(o => { if (o.isSkinnedMesh) l.push(o); }); return l; })(); _dKugel.center.copy(d.gruppe.position); const an = d._imBild = _dSicht.intersectsSphere(_dKugel); for (const o of d._netze) o.visible = an; if (an) d.modell.zier(); }
   if (spieler) { spieler._imBild = true; spieler.modell.zier(); }
   // Umklammerung (24.12.): erst wenn beide ihre Grundhaltung haben, greift der eine um den anderen. Nur wenn man sie sieht; der Biss nur aus der Nähe
@@ -885,8 +938,9 @@ function simulationsschritt(dt) {
   const eingabeJetzt = steuerung.aktuelleEingabe(); if (eingabeJetzt.spucken) spuckMerk = true; kern.setzeEingabe(spieler.id, eingabeJetzt);
   kern.schritt(dt);
   // je Schritt nur, was an der Bahn hängt (Strahl und Flugspuren setzen je Schritt ein Stück an)
-  strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera);
-  offeneZeit += dt; merkeLage(true);
+  for (const d of verwaltung.drachen) { const v = kern.griffSys.gesprengt(d); if (v) strahlbild.fahne(d.gruppe.position, v, d.art, dt); }
+  strahlbild.aktualisiere(dt, kern.strahlQuellen, kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera); bruchlandung.aktualisiere(dt, verwaltung.drachen, kamera); einsturz.aktualisiere(dt, verwaltung.drachen, kamera); sturzbild.aktualisiere(dt, verwaltung.drachen, kamera);
+  offeneZeit += dt; merkeLage(true); film.nimmAuf(dt);
 }
 
 /** Claude 23.12.2026: Darstellungsteil – EINMAL je Bild. Bis dahin lief alles hier je Rechenschritt (60×/s): Schafft ein Gerät nur 15 Bilder/s, rechnete es Pflanzen,
@@ -894,6 +948,7 @@ function simulationsschritt(dt) {
 let offeneZeit = 0;
 function darstellungsschritt() {
   if (!(offeneZeit > 0)) return;
+  einsturz.jeBild();
   const dt = Math.min(offeneZeit, 0.1); offeneZeit = 0;
   oberflaeche.zeigeNestHinweis((zustand === "laeuft" || zustand === "netz") && spieler.phase === "nest" && spieler.lebt && spieler.gruppe.visible); katapultPlatzHud();
 
@@ -914,7 +969,7 @@ function darstellungsschritt() {
   }
 
   // ---- Zielhilfe des Spielers
-  if (einstellungen.zielhilfe && spieler.lebt && spieler.phase === "flug" && zustand !== "ende") {      // sonst blieb der Zielkreis im Schlussbild in der Luft stehen (24.12.)
+  if (einstellungen.zielhilfe && spieler.lebt && spieler.phase === "flug" && zustand !== "ende" && !spieler.imDuell && !kern.griffSys.gesprengt(spieler)) {      // sonst blieb der Zielkreis im Schlussbild in der Luft stehen (24.12.)
     const md = maulDaten(spieler);
     const fz = spieler.letztesErgebnis;
     if (fz) {
@@ -944,11 +999,11 @@ function darstellungsschritt() {
   feuerSys.lichtQuellen(lichtQuellen);
   lichter.aktualisiere(dt, lichtQuellen);
   schauer = tornadoSchauer(tornadoSys.tornados(), kamera.position, welt.hohen.hill); wetter.setzeHier(schauer.regen); stadtleben.setzeAscheHier(schauer.asche);      // unter der Wolke eines Tornados regnet es bzw. fällt Asche (nur Bild und Ton)
-  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera); tornadoprall.aktualisiere(dt, kamera, tornadoSys.begegnung(), tornadoSys.tornados(), tornadoSys.bilder());
+  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, verwaltung.drachen); wetter.aktualisiere(dt, kamera); tornadoprall.aktualisiere(dt, kamera, tornadoSys.begegnung(), tornadoSys.tornados(), tornadoSys.bilder(), tornadoSys.druckwellen());
   { const rr = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde(); vulkanregie.aktualisiere(dt, { laeuft: !!(rr && rr.laeuft), modus: rr && rr.modus, prozent: stadt.zustandsUebersicht().zustandProzent }); }
   blendeDrachenAus(); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei);
 
-  welt.aktualisiere(dt, spieler.gruppe.position);
+  welt.aktualisiere(dt, film.laeuft() ? film.mitte() : spieler.gruppe.position);
   partikel.schreibeAlle();
 
   // Im Nest liefert die (eingefrorenen) Flugphysik kein Ergebnis – die
@@ -1050,7 +1105,7 @@ function tonRufe(ks) {
 }
 
 function tonLage() {
-  if (zustand !== "laeuft" && zustand !== "netz") return {};
+  if (zustand !== "laeuft" && zustand !== "netz" && !film.laeuft()) return {};
   const r = kern.istNetz() ? kern.holeRundeNetz() : modus.holeRunde();
   if (tonOrteWelt !== welt) {   // Orte der Umgebungsgeräusche je Welt einmal bestimmen
     tonOrteWelt = welt;
@@ -1058,6 +1113,7 @@ function tonLage() {
     tonOrte = { see: welt.hohen.see, wasserfall: wf ? { x: wf.x, y: wf.y + 12, z: wf.z } : null,
       lava: lv ? { x: lv.x, y: welt.hohen.hill(lv.x, lv.z) + 3, z: lv.z } : null };
   }
+  if (film.laeuft()) return { tornados: tornadoSys.tornados(), katapult: katapultSys.info(), dampf: dampfSys.info(), ei: null, runde: { rest: null }, orte: tonOrte };
   const ks = tornadoSys.kreisStand ? tornadoSys.kreisStand() : null;
   return { gegriffen: (d) => kern.griffSys.gepackt(d),
     tornados: tornadoSys.tornados(), katapult: katapultSys.info(), dampf: dampfSys.info(),
@@ -1107,15 +1163,16 @@ let letzteZeichnung = -1e9;
 // einem Feuersieg vor dem ausbrechenden Vulkan, bei einem Wassersieg gegen den Regenbogen. Nur Bild: gerechnet wird keine Runde mehr.
 let endszeneStart = null;
 function endszene(dt) {
-  strahlbild.aktualisiere(dt, [], kamera); partikel.dampf.aktualisiere({ dt, gravitaet: 0, aufwind: 1.1, luft: 0.5, wackel: 0.5, wind: [0, 0] }); partikel.gischt.aktualisiere({ dt, gravitaet: 9, luft: 0.8 }); partikel.schreibeAlle();      // ein Strahl beim Schlusspfiff blieb sonst in der Luft stehen
+  // Alles Begonnene läuft zu Ende: Strahlen, Dampf, Brände, Tornados (kern.bildSchritt: nur Bild), Getroffene fallen, Staub legt sich, der Turm kippt fertig (vorher stand es still in der Luft)
+  for (const d of verwaltung.drachen) d.modell.nachBild(); kern.bildSchritt(dt, []); verwaltung.auslauf(dt, imGriffVon);
+  strahlbild.aktualisiere(dt, [], kamera); flugspuren.aktualisiere(dt, verwaltung.drachen, spieler, kamera); bruchlandung.aktualisiere(dt, verwaltung.drachen, kamera); einsturz.jeBild(); einsturz.aktualisiere(dt, verwaltung.drachen, kamera); sturzbild.aktualisiere(dt, verwaltung.drachen, kamera);
+  tornadoprall.aktualisiere(dt, kamera, tornadoSys.begegnung(), tornadoSys.tornados(), tornadoSys.bilder(), tornadoSys.druckwellen()); aktualisiereHaut(dt, verwaltung.drachen, flugspuren.wasserBei); film.nimmAuf(dt); partikel.schreibeAlle();
+  for (const d of verwaltung.drachen) { for (const o of d._netze || []) o.visible = true; if (d.gruppe.visible) d.modell.zier(); }
   kamera.up.set(0, 1, 0);      // endete die Runde im Looping, stand der Horizont schief
-  // die Drachen ziehen weiter ihre Bögen, statt in der Luft zu stehen
-  for (const d of verwaltung.drachen) { if (!d.lebt || d.phase !== "flug" || !d.gruppe.visible || d.unverwundbar) continue; const g = d.gruppe, yaw = Math.atan2(2 * (g.quaternion.w * g.quaternion.y + g.quaternion.x * g.quaternion.z), 1 - 2 * (g.quaternion.y ** 2 + g.quaternion.x ** 2)) + 0.14 * dt, boden = Math.max(welt.hohen.hill(g.position.x, g.position.z), 0) + 32;
-    d.modell.nachBild(); g.rotation.set(0, yaw, -0.2); g.position.x += Math.sin(yaw) * 20 * dt; g.position.z += Math.cos(yaw) * 20 * dt; g.position.y += (Math.max(boden, g.position.y) - g.position.y) * Math.min(1, dt); d.modell.aktualisiere(dt, { tempo: 22, pitch: 0, yaw }); for (const o of d._netze || []) o.visible = true; d.modell.zier(); }
   if (!endszeneStart) { endszeneStart = { t: 0, feuer: endSieger === "feuer" };  /* die Wucht des Ausbruchs stand im Mehrspieler hier noch nicht fest – die Kamera schaute zum Regenbogen */ }
   const e = endszeneStart; e.t += dt; const v = welt.hohen.vulkanOrt, s = LICHT.uSonne.value, zx = e.feuer ? v.x : -s.x * 900, zz = e.feuer ? v.z : -s.z * 900, l = Math.hypot(zx, zz) || 1, w = Math.atan2(-zx / l, -zz / l) + Math.sin(e.t * 0.05) * 0.30, r = 185 - Math.min(35, e.t * 1.2);
   kamera.position.set(Math.sin(w) * r, Math.max(welt.hohen.hill(Math.sin(w) * r, Math.cos(w) * r), 0) + 46 + 8 * Math.sin(e.t * 0.07), Math.cos(w) * r); kamera.lookAt(zx * 0.25, e.feuer ? 95 : 62, zz * 0.25); kamera.updateMatrixWorld(true);
-  hoehlenSys.aktualisiere(dt); welt.baeche.aktualisiere(dt, window.innerHeight); braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, []); wetter.aktualisiere(dt, kamera); vulkanregie.aktualisiere(dt, { laeuft: false }); welt.aktualisiere(dt, _endMitte);
+  braende.aktualisiere(dt, kamera); stadtleben.aktualisiere(dt, kamera, []); wetter.aktualisiere(dt, kamera); vulkanregie.aktualisiere(dt, { laeuft: false }); welt.aktualisiere(dt, _endMitte);
 }
 let schauer = { regen: 0, asche: 0 };
 const _endMitte = new THREE.Vector3(0, 0, 0);
@@ -1168,8 +1225,9 @@ function schleife(zeit) {
       // tot: ruhig dem Sturz zusehen (Blickrichtung vom Augenblick des Abschusses)
       const fz = imNest ? nestZustand : !spieler.lebt ? { pos: spieler.gruppe.position, yaw: letzterFlugZustand.yaw, pitch: 0, tempo: 20, looping: 0, schräglage: 0, erschuetterung: 0, fest: true } : letzterFlugZustand;
       const fb = kampf.feedback();
+      const gesprengt = spieler.lebt && spieler.phase === "flug" ? kern.griffSys.gesprengt(spieler) : null;
       kameraCtrl.aktualisiere(Math.max(dtRahmen, 0.001),
-        { ...fz, ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
+        { ...fz, ...(gesprengt ? { ruhig: true, stossV: gesprengt, stoss: gesprengt.length() } : null), ...(spieler.phase === "flug" && spieler.lebt ? { pos: spieler.gruppe.position } : null), spuckt: !imNest && spieler.phase === "flug" && !!(spieler.letzteEingabe && spieler.letzteEingabe.spucken),
           erschuetterung: Math.max(fz.erschuetterung || 0, fb.wackeln * 0.5, vulkanregie.beben(), greifBeben, tornadoprall.beben(kamera.position)),
           nestYaw: spieler.phase === "nest" ? spieler.nestYaw : null },   // Nest: Blick von außen in die Höhle
         spielerGruppe(), spieler.phase === "flug" && spieler.lebt ? spieler.modell.auge(einstellungen.hoerner) : null);
@@ -1229,12 +1287,13 @@ function schleife(zeit) {
     aktualisiereKampfHud();
     }
   }
-  if (zustand === "ende" && !eingefroren && !imRaum()) endszene(Math.min(dtRahmen, 0.1)); else endszeneStart = null;
+  if (film.laeuft() && imRaum()) film.beende(false);      // aus dem Raum genommen: Der Film stünde sonst mit Balken und Tastensperre über der Raumliste
+  if (zustand === "ende" && !eingefroren && !imRaum()) { if (film.laeuft()) { film.bild(dtRahmen); if (film.laeuft()) { darstellungsschritt(); stadtleben.haengeNach(); if (eiModell.gruppe.visible) eiSys.zeichne(Math.min(dtRahmen, 0.1)); } endszeneStart = null; } else endszene(Math.min(dtRahmen, 0.1)); } else endszeneStart = null;
   // Ton (Claude): läuft nur im Spiel, sonst blendet er aus
   // Claude 19.12.: der Ton liest nur den sichtbaren Zustand (Tornados, Katapult, Ei, Dampf, Uhr …) – er ändert nichts
-  tonZeit += dtRahmen; if (tonZeit >= 0.045) { const dtTon = tonZeit; tonZeit = 0; ton.aktualisiere(dtTon, { laeuft: (zustand === "laeuft" || zustand === "netz") && !eingefroren, spieler, drachen: verwaltung.drachen, kamera,
-    haeuser: stadt.haeuser, flug: letzterFlugZustand, erschuetterung: letzterFlugZustand ? letzterFlugZustand.erschuetterung || 0 : 0,
-    wasserBei: flugspuren.wasserBei, manoever: { ...tonManoever }, regenHier: schauer.regen, ende: zustand === "ende", ...tonLage() }); tonManoever.rolle = tonManoever.looping = false; }      // rund 20× je Sekunde genügen (vorher jedes Bild)
+  tonZeit += dtRahmen; if (tonZeit >= 0.045) { const dtTon = tonZeit; tonZeit = 0; ton.aktualisiere(dtTon, { laeuft: (zustand === "laeuft" || zustand === "netz" || film.laeuft()) && !eingefroren, schnitt: film.holeSchnitt(), spieler: film.laeuft() ? FILM_OHR : spieler, drachen: verwaltung.drachen, kamera,
+    haeuser: stadt.haeuser, flug: film.laeuft() ? FILM_FLUG : letzterFlugZustand, erschuetterung: letzterFlugZustand && !film.laeuft() ? letzterFlugZustand.erschuetterung || 0 : 0,
+    wasserBei: flugspuren.wasserBei, manoever: { ...tonManoever }, regenHier: schauer.regen, ende: zustand === "ende" && !film.laeuft(), ...tonLage() }); tonManoever.rolle = tonManoever.looping = false; }      // rund 20× je Sekunde genügen (vorher jedes Bild)
   // Etappe 6b2: im Netz-Modus auf langsamen Renderern (Software-GPU) das
   // Zeichnen drosseln, damit Simulation/Netz-Timer nicht verhungern.
   const netzSparZeichne = zustand === "netz" && letzteFps > 0 && letzteFps < 20
@@ -1278,8 +1337,8 @@ function setzeStufe(n) {
   qualitätsStufe = Math.max(-2, Math.min(3, n));
   // Stufe −1 = „Sehr hoch“: Schatten 4096, Bäume/Büsche weiter hinaus im Detail, feinere Auflösung
   welt.setzeSchattenQualitaet(qualitätsStufe >= 2 ? 1024 : qualitätsStufe < 0 ? 4096 : 2048);
-  partikel.setzeQualitaet(Math.max(0, qualitätsStufe)); partikel.setzeTiefe(qualitätsStufe >= 0);
-  braende.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.45); flugspuren.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5); strahlbild.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.75 : 0.5); stadtleben.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); wetter.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5);
+  partikel.setzeQualitaet(Math.max(0, qualitätsStufe)); partikel.setzeTiefe(qualitätsStufe >= 0 && !film.laeuft());
+  braende.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.45); flugspuren.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5); sturzbild.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.45); tornadoprall.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.65 : 0.4); einsturz.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); bruchlandung.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); strahlbild.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.75 : 0.5); stadtleben.setzeAnteil(qualitätsStufe <= 0 ? 1 : qualitätsStufe === 1 ? 0.7 : 0.4); wetter.setzeAnteil(qualitätsStufe <= 0 ? 1 : 0.5);
   welt.setzePflanzenQualitaet(qualitätsStufe < 0 ? 3 : 2 - Math.min(2, qualitätsStufe));
   // Bauwerke (bauwerke.js): ab dieser Entfernung die einfache Fernfassung der Häuser
   if (stadt.bauwerke) { stadt.bauwerke.setzeFernAbstand(qualitätsStufe < -1 ? 420 : qualitätsStufe < 0 ? 300 : qualitätsStufe === 0 ? 180 : qualitätsStufe === 1 ? 95 : 60); stadt.bauwerke.setzeSchattenEinfach(qualitätsStufe >= 1); }
@@ -1414,13 +1473,25 @@ function greifTaste() {
   if (b && performance.now() > spassAb && !(eiSys.info().traeger === spieler.id)) { spassFang = { wer: b.wer, i: b.i }; spassSeit = performance.now(); stadtleben.nimm(b.wer, b.i, spieler); spieler.modell.setzeTraegt(b.wer); sendeSpass(true); if (b.wer === "schaf") ton.greif("maeh", null); return; }
   tun();      // Druck gilt einen Moment vor: kommt der Gegner gleich in Reichweite, packt der Drache zu
 }
+/** Hinweise gehören zum Spiel, nicht in den Film (sie rutschten sonst in die nächste Runde) */
+function filmHinweis(text) { if (!film.laeuft()) oberflaeche.zeigeHinweis(text); }
+/** Strahlenduell (duell.js): Klang, Beben, Entladung, Hinweis */
+function duellEreignis(e) {
+  film.merke(() => duellEreignis(e));
+  const ich = spieler && (e.w === spieler.id || e.f === spieler.id), w = film.finde(e.w), f = film.finde(e.f), a = w && w.gruppe.position, b = f && f.gruppe.position;
+  if (e.typ === "duell") { if (ich) { lasseSpass(); greifBeben = 0.9; } ton.greif("duell", ich || !a || !b ? null : [(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2]); return; }
+  if (e.sieger === null || !e.pos || !e.pos.length) return; if (w && f) { const s = e.sieger === "w" ? w : f, v = s === w ? f : w; film.moment("duell", { ort: e.pos, wer: w, opfer: f, text: !e.sieger ? "Strahlenduell – unentschieden." : s === spieler ? "Du gewinnst das Strahlenduell." : v === spieler ? `${eiDracheName(s)} gewinnt das Strahlenduell gegen dich.` : `${eiDracheName(s)} gewinnt das Strahlenduell gegen ${eiDracheName(v)}.`, extra: (ich ? 26 : 0) - (e.weich ? 30 : 0) }); } const ort = new THREE.Vector3(...e.pos), n = a && b && e.sieger ? b.clone().sub(a).normalize().multiplyScalar(e.sieger === "w" ? 1 : -1) : null;
+  strahlbild.entlade(ort, n, e.sieger); ton.greif("duellEnde", ich ? null : e.pos); if (!ich) return; greifBeben = 1; spassAb = performance.now() + 900;
+  const gewonnen = e.sieger === (e.w === spieler.id ? "w" : "f"); filmHinweis(!e.sieger ? "Unentschieden – es schleudert euch auseinander!" : gewonnen ? (e.weich ? "Duell gewonnen – er hat sich losgerissen!" : "Duell gewonnen!") : e.weich ? "Losgerissen – sein Strahl hat dich noch gestreift." : "Duell verloren!");
+}
 function greifEreignis(e) {
-  const ich = spieler && (e.a === spieler.id || e.o === spieler.id), a = verwaltung.finde(e.a), o = verwaltung.finde(e.o), p = (o || a) ? (o || a).gruppe.position : null, ort = e.pos || (p ? [p.x, p.y, p.z] : null);
+  film.merke(() => greifEreignis(e));
+  const ich = spieler && (e.a === spieler.id || e.o === spieler.id), a = film.finde(e.a), o = film.finde(e.o), p = (o || a) ? (o || a).gruppe.position : null, ort = e.pos || (p ? [p.x, p.y, p.z] : null);
   if (e.typ === "griff") { if (e.a === spieler?.id) { lasseSpass();  } else if (e.o === spieler?.id) { lasseSpass();  greifBeben = 0.8; } ton.greif && ton.greif("griff", ich ? null : ort); }
   else if (e.typ === "griffEnde") { if (ich) spassAb = performance.now() + 900;      // der (zu) späte Druck soll nicht gleich einen Bewohner schnappen
-    if (e.wie === "gerissen" && ich) oberflaeche.zeigeHinweis(e.o === spieler.id ? "Losgerissen!" : "Er hat sich losgerissen."); if (e.wie === "schmerz" && e.a === spieler?.id) oberflaeche.zeigeHinweis("Getroffen – du musstest loslassen."); }
-  else if (e.typ === "griffAufschlag") { if (ort) { staubwolke(ort, e.tempo || 30); ton.greif && ton.greif("aufschlag", ich ? null : ort); } if (ich) greifBeben = 1; if (ich) { const ichO = e.o === spieler.id, wohin = { see: "in den See", lava: "in die Lava", bau: "gegen ein Bauwerk", fels: "auf den Boden" }[e.wo] || "auf den Boden", hart = !(e.schaden >= 0) ? "" : e.schaden >= 45 ? " Volle Wucht!" : e.schaden >= 15 ? "" : " Nur ein leichter Aufprall."; oberflaeche.zeigeHinweis((e.beide ? `Ihr seid beide ${wohin} gekracht!` : ichO ? `Du bist ${wohin} gekracht!` : `Er ist ${wohin} gekracht!`) + hart + (e.fremd ? " Das fremde Element schadet zusätzlich." : "")); } }
-  else if (e.typ === "griffGefangen" && e.a === spieler?.id) oberflaeche.zeigeHinweis("Zu früh losgelassen – er hat sich gefangen.");
+    if (e.wie === "gerissen" && ich) filmHinweis(e.o === spieler.id ? "Losgerissen!" : "Er hat sich losgerissen."); if (e.wie === "druck" && ich) { greifBeben = 1; filmHinweis("Die Druckwelle hat euch auseinandergerissen!"); } if (e.wie === "schmerz" && e.a === spieler?.id) filmHinweis("Getroffen – du musstest loslassen."); }
+  else if (e.typ === "griffAufschlag") { if (ort && o) film.moment("aufschlag", { ort, wer: a, opfer: o, text: !a || a === o ? `${eiDracheName(o)} kracht auf.` : a === spieler ? `Du schleuderst ${eiDracheName(o)} zu Boden.` : o === spieler ? `${eiDracheName(a)} schleudert dich zu Boden.` : `${eiDracheName(a)} schleudert ${eiDracheName(o)} zu Boden.`, extra: (ich ? 24 : 0) + ((e.schaden || 0) >= 45 ? 14 : (e.schaden || 0) < 12 ? -22 : 0) }); if (ort) { staubwolke(ort, e.tempo || 30); ton.greif && ton.greif("aufschlag", ich ? null : ort); } if (ich) greifBeben = 1; if (ich) { const ichO = e.o === spieler.id, wohin = { see: "in den See", lava: "in die Lava", bau: "gegen ein Bauwerk", fels: "auf den Boden" }[e.wo] || "auf den Boden", hart = !(e.schaden >= 0) ? "" : e.schaden >= 45 ? " Volle Wucht!" : e.schaden >= 15 ? "" : " Nur ein leichter Aufprall."; filmHinweis((e.beide ? `Ihr seid beide ${wohin} gekracht!` : ichO ? `Du bist ${wohin} gekracht!` : `Er ist ${wohin} gekracht!`) + hart + (e.fremd ? " Das fremde Element schadet zusätzlich." : "")); } }
+  else if (e.typ === "griffGefangen" && e.a === spieler?.id && !e.welle) filmHinweis("Zu früh losgelassen – er hat sich gefangen.");
 }
 /** Aufschlag: Kranz aus Staub bzw. Gischt (nur Bild) */
 function staubwolke([x, y, z], tempo) {
@@ -1430,9 +1501,15 @@ function staubwolke([x, y, z], tempo) {
 }
 // Kräftemessen im Griff: Balken (links = festgehalten, rechts = frei), leuchtende Knöpfe; Drücke gehen im Mehrspieler an den Server
 const ringEl = document.getElementById("ring-anzeige"), spuckKnopf = document.getElementById("knopf-spucken"), ringT = ringEl.querySelector("b"), ringF = ringEl.querySelector("i"), ringL = ringEl.querySelector("small"); let _ring = "", packbar = false;
-function verbindeRingen() { kern.griffSys.beiRingen((d, s) => { if (d !== spieler) return; if (s) steuerung.verbraucheRollePuffer(); ringEl.classList.remove("ruck"); void ringEl.offsetWidth; ringEl.classList.add("ruck"); if (zustand === "netz") { try { netz.sende(s ? { t: "ringen", s } : { t: "greif" }); /* 0 = Spucken gedrückt: loslassen */ } catch { /* Verbindung weg */ } } }); }
+function verbindeRingen() { for (const S of [kern.griffSys, kern.duellSys]) S.beiRingen((d, s) => { if (d !== spieler) return; if (s) steuerung.verbraucheRollePuffer(); ringEl.classList.remove("ruck"); void ringEl.offsetWidth; ringEl.classList.add("ruck"); if (zustand === "netz") { try { netz.sende(s ? { t: "ringen", s } : { t: "greif" }); /* 0 = Spucken gedrückt: loslassen */ } catch { /* Verbindung weg */ } } }); }
 verbindeRingen();
 function zeigeRingen() {
+  const x = imFlug() ? kern.duellSys.von(spieler) : null; ringEl.classList.toggle("duell", !!x);
+  if (x) {      // Strahlenduell: derselbe Balken, dieselben Knöpfe
+    greifBeben = Math.max(greifBeben, 0.16); const w = x.w === spieler, ich = w ? x.p : 1 - x.p, seite = (w ? x.ringW : x.ringF).seite, matt = spieler.flug.ausdauer() < 0.035, touch = document.body.classList.contains("touch"), K = document.body.classList;
+    const neu = ["duell", seite, Math.round(ich * 60), matt].join(); if (neu === _ring) return; _ring = neu; ringEl.hidden = false; K.remove("ring-halten", "ring-los"); K.add("ring"); K.toggle("ring-links", seite === 1); K.toggle("ring-rechts", seite !== 1);
+    ringT.textContent = matt ? "Keine Ausdauer mehr!" : "Strahlenduell: " + (touch ? "Rolle ◀ ▶ ◀ ▶" : steuerung.amPad() ? "LB RB LB RB" : "Q E Q E"); ringL.hidden = false; ringL.className = ""; ringL.textContent = "voll zur Seite lenken: losreißen"; ringF.style.width = Math.round(ich * 100) + "%"; ringEl.classList.toggle("gut", ich > 0.6); ringEl.classList.toggle("schlecht", ich <= 0.35); return;
+  }
   const g = imFlug() ? kern.griffSys.griffAn(spieler) || kern.griffSys.griffVon(spieler) : null, beute = !!g && g.o === spieler, seite = g ? (beute ? g.ringO : g.ringA).seite : 0, matt = !!g && spieler.flug.ausdauer() < 0.035, p = spieler.gruppe.position, hoehe = g && !beute ? Math.max(0, Math.round(p.y - Math.max(welt.hohen.hill(p.x, p.z), 0))) : -1, jetzt = hoehe >= 0 && hoehe < kern.griffSys.losHoehe(spieler) + 5, neu = !g ? (packbar ? "pack" : "") : [hoehe, jetzt, beute, seite, Math.round(g.wehr * 40), matt].join(); if (neu === _ring) return; _ring = neu;
   ringEl.hidden = !g; const K = document.body.classList, halte = hoehe >= 0; K.toggle("ring-halten", halte || packbar && !g); K.toggle("ring-los", jetzt || packbar && !g); spuckKnopf.innerHTML = !g && packbar ? "<span><b>Zupacken!</b></span>" : halte ? `<span><b>${jetzt ? "Loslassen!" : "Loslassen"}</b><br><small>noch ${hoehe} m</small></span>` : K.contains("katapult-ziel") ? "Feuer!" : "Spucken"; K.toggle("ring", !!g); K.toggle("ring-links", !!g && seite === 1); K.toggle("ring-rechts", !!g && seite !== 1); if (!g) return;
   const w = Math.max(0, Math.min(1, g.wehr)), ich = beute ? w : 1 - w; ringT.textContent = matt ? "Keine Ausdauer mehr!" : (beute ? "Befreien: " : "Festhalten: ") + (K.contains("touch") ? "Rolle ◀ ▶ ◀ ▶" : steuerung.amPad() ? "LB RB LB RB" : "Q E Q E"); ringL.hidden = !halte || K.contains("touch"); ringL.textContent = `${steuerung.amPad() ? "A" : "Leertaste"}: loslassen · noch ${hoehe} m`; ringL.className = jetzt ? "jetzt" : "";
@@ -1450,8 +1527,8 @@ function aktualisiereGreifen(dt) {
     else if (g.moeglich(spieler)) { packbar = true; if (!document.body.classList.contains("touch")) { t = "Zupacken!"; s = steuerung.amPad() ? "Knopf A" : "Leertaste"; k = "jetzt"; } }      // am Handy wird der Spucken-Knopf dazu
     else if (stadtleben.greifbar(p, spieler.letztesErgebnis ? spieler.letztesErgebnis.yaw : 0, true)) { t = "Greifen"; s = taste; }
   }
-  kameraCtrl.setzeNah(!imFlug() ? 0 : kern.griffSys.packt(spieler) || kern.griffSys.griffAn(spieler) ? 1 : spassFang && performance.now() < spassSeit + 1900 ? 0.8 : 0);
-  zeigeRingen();
+  kameraCtrl.setzeNah(!imFlug() ? 0 : kern.griffSys.packt(spieler) || kern.griffSys.griffAn(spieler) || kern.duellSys.imDuell(spieler) ? 1 : kern.griffSys.gesprengt(spieler) ? 0.25 : spassFang && performance.now() < spassSeit + 1900 ? 0.8 : 0);
+  kameraCtrl.setzeDuell(imFlug() && kern.duellSys.imDuell(spieler)); zeigeRingen();
   const neu = t + "|" + s + "|" + k + "|" + Math.round(b * 20); if (neu === _greifText) return; _greifText = neu;
   greifKnopf.hidden = !t; if (t) { greifKnopfT.textContent = t; greifKnopfS.textContent = s; greifKnopf.className = k; greifKnopfB.style.width = Math.round(b * 100) + "%"; }
 }
@@ -1488,7 +1565,7 @@ installiereZurueckTaste({
     if (zustand === "netz") return zeigeNetzMenue(!netzMenueOffen);
     if (zustand === "laeuft") return setzeZustand("pause");
     if (zustand === "pause") { setzeHauptmenueKnopf(false); return setzeZustand("laeuft"); }
-    if (zustand === "ende") return;                                 // Rundenende: nur über die Knöpfe weiter
+    if (zustand === "ende") return film.beende();                   // Rundenende: nur über die Knöpfe weiter; der Film hört auf
     if (zustand === "start" && oberflaeche.startSeite() === "einzel") return oberflaeche.zeigeStartSeite("menue");
   },
 });
@@ -1544,7 +1621,7 @@ setInterval(() => {
 function legeSeltenesBereit(ziel) {
   const g = new THREE.Group(); g.name = "Vorrat Seltenes"; g.position.set(0, -600, 0); g.visible = false; renderer.localClippingEnabled = true;
   try {
-    g.add(baueFeuerball(1.2, { schweif: true }).gruppe);
+    g.add(baueFeuerball(1.2, { schweif: true }).gruppe); { const m = einsturz.muster(); if (m) g.add(m); } g.add(sturzbild.muster());
     const h = stadt.haeuser.find(x => x.brennbar && x.mesh && x.mesh.isMesh);
     if (h) {
       const vorlage = h.originalMat || h.mesh.material, r = baueRuine(h.ruinenGeo ? h.ruinenGeo() : h.mesh.geometry, vorlage, { breite: 8, tiefe: 6, hoehe: h.hoehe || 8, zufall: () => 0.5 }); r.setzeGlut(1); g.add(r.gruppe);
@@ -1566,7 +1643,7 @@ beendeLaden({ renderer, szene, kamera, vorab: async () => { try { await welt.zie
 
 // Debug-Zugriff für Tests: ?debug=1 macht Szene/Kamera/Renderer verfügbar
 if (new URLSearchParams(location.search).has("debug")) {
-  window.__d = { prall: () => tornadoprall, vulkanregie, get tornadoSys() { return tornadoSys; }, wiese: () => wiese, wetter: () => wetter, nachbild, flugspuren, stadtleben: () => stadtleben, griff: () => kern.griffSys, greifTaste: () => greifTaste(), braende: () => braende, setzeTageszeit, katapultSys, szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
+  window.__d = { film, einsturz: () => einsturz, prall: () => tornadoprall, vulkanregie, get tornadoSys() { return tornadoSys; }, wiese: () => wiese, wetter: () => wetter, nachbild, flugspuren, stadtleben: () => stadtleben, duell: () => kern.duellSys, griff: () => kern.griffSys, greifTaste: () => greifTaste(), braende: () => braende, setzeTageszeit, katapultSys, szene, kamera, renderer, welt, stadt, hoehlenSys, verwaltung, kampf, ki,
     partikel, strahlen, feuerSys, lichter, brennen, quellenSys, modus, tornadoSys, eiSys,
     dracheInfo: () => spieler.flug.info() };
 }

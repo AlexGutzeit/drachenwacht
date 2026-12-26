@@ -1,0 +1,48 @@
+// Zweite Durchsicht (Claude 26.12.2026): Was beim neutralen Gegenlesen von Duell, Druckwelle, Bruchlandung und Film auffiel. Ohne Browser.   node test/durchsicht2.mjs
+import "../server/umgebung.mjs";
+const THREE = await import("three"); const { erzeugeKern } = await import("../spiel/js/kern.js"); console.warn = () => {};
+let ok = 0, schlecht = 0; const pruefe = (n, b, i = "") => { b ? ok++ : schlecht++; console.log(`${b ? "OK  " : "FAIL"} ${n} ${i}`); };
+const DT = 1 / 60, LEER = { nicken: 0, kurve: 0, rolle: 0, looping: false, boost: false }, kursVon = (y) => ((-y * 180 / Math.PI) % 360 + 360) % 360;
+function lage({ ab = 34, ort, hoch = 20, yaw = Math.PI / 2 } = {}) {
+  const k = erzeugeKern({ szene: new THREE.Scene(), seed: 3 }); k.starteRunde({ modus: "stadt", art: "wasser", schwierigkeit: "normal", ohneSpieler: true, dauer: 900 }); k.ki.pausiere(true);
+  const D = k.verwaltung.drachen.filter(d => !d.unverwundbar), w = D.find(d => d.art === "wasser"), f = D.find(d => d.art === "feuer"); for (const d of k.verwaltung.drachen) if (d !== w && d !== f) { d.phase = "nest"; d.abhebenZeit = 1e9; d.eingabeFn = () => LEER; }
+  const m = ort(k), y = Math.max(k.welt.hohen.hill(m.x, m.z), 0) + hoch, setze = (d, s, yw) => { const x = m.x + Math.sin(yaw) * s, z = m.z + Math.cos(yaw) * s; d.phase = "flug"; d.lebt = true; d.schutzBis = 0; d.gesundheit = 100; d.flug.setze({ pos: [x, y, z], kurs: kursVon(yw), tempo: 12, pitch: 0 }); d.gruppe.position.set(x, y, z); d.gruppe.rotation.set(0, yw, 0); d.eingabeFn = () => ({ ...LEER, spucken: true }); };
+  setze(w, -ab / 2, yaw); setze(f, ab / 2, yaw + Math.PI); const E = []; k.beiEreignis(e => { if (/duell/.test(e.typ)) E.push(e); }); return { k, w, f, E };
+}
+
+// 1. Mitten im Duell öffnet das Katapult nicht (ein Mensch als Feuerdrache entkam so der Niederlage)
+for (const vz of [-1, 1]) { const L = lage({ hoch: 22, ort: k => { const z = k.katapultSys.info(); return { x: z.x + 34, z: z.z }; }, yaw: -Math.PI / 2 + vz * 0.9 }); L.f.steuerung = "spieler"; let an = false, nah = 99, geparkt = false, sw = 1;
+  for (let i = 0; i < 420; i++) { if (L.k.duellSys.imDuell(L.w)) { if (!an) L.k.duellSys.alle()[0].sinn = -vz; an = true; if (i % 26 === 0) { sw = -sw; L.k.duellSys.ringe(L.w.id, sw); } } L.k.schritt(DT); const z = L.k.katapultSys.info(), q = L.f.gruppe.position; if (an) nah = Math.min(nah, Math.hypot(q.x - z.x, q.z - z.z)); if (L.f.phase === "geparkt" && !L.E.some(e => e.typ === "duellEnde" && e.sieger)) geparkt = true; if (an && !L.k.duellSys.imDuell(L.w)) break; }
+  const e = L.E.find(e => e.typ === "duellEnde"); pruefe("Duell über dem Katapult geht regulär zu Ende", an && nah < 25 && !geparkt && e && e.sieger === "w" && L.f.gesundheit < 80, `bis ${nah.toFixed(0)} m, Sieger ${e && e.sieger}, Leben ${L.f.gesundheit.toFixed(0)}`); }
+
+// 2. Mehrspieler: Die Druckwelle wirft den eigenen Drachen auch aus dem Duell
+function client(mitDuell) {
+  const k = erzeugeKern({ szene: new THREE.Scene(), seed: 3, netz: true, spielerArt: "wasser" }); k.setzeEigeneDracheId(1); const m = k.stadt.markt, d = k.spieler, X = m.x + 75, Y = Math.max(k.welt.hohen.hill(X, m.z), 0) + 60, A = [X, Y, m.z - 17], B = [X, Y, m.z + 17];
+  const daten = (duell, torn, ende) => ({ drachen: [{ i: 1, a: 0, t: 0, p: A, y: 0, pi: 0, r: 0, te: 13, ph: "f", g: 100, sp: 1 }, { i: 2, a: 1, t: 1, p: B, y: Math.PI, pi: 0, r: 0, te: 13, ph: "f", g: 100, sp: 1 }], haeuser: [], tornados: torn ? [{ art: "wasser", x: m.x - 9, z: m.z, kraft: 1, richtung: [1, 0] }, { art: "feuer", x: m.x + 9, z: m.z, kraft: 1, richtung: [1, 0] }] : [], griff: { g: [] }, ...(duell ? { duell: { d: [[1, 2, 0.5, X, Y, m.z, 0, 34, 0, 0]], e: [] } } : ende ? { duell: { d: [], e: [[1, 1, 2, null, 0, X, Y, m.z]] } } : {}) });
+  d.phase = "flug"; d.lebt = true; d.flug.setze({ pos: A, kurs: 0, tempo: 25, pitch: 0 }); k.setzeEingabe(d.id, { ...LEER, spucken: true }); let t0 = null, weg = 0; const alt = d.flug.stosse; d.flug.stosse = (x, y, z) => { if (t0 === null) t0 = k.zeit(); alt(x, y, z); };
+  for (let i = 0; i < 300 && (t0 === null || k.zeit() - t0 < 1.6); i++) { const vorbei = t0 !== null && k.zeit() - t0 > 0.1; if (t0 === null && !mitDuell) d.flug.setze({ pos: A, kurs: 0, tempo: 13, pitch: 0 }); if (i % 3 === 0) k.uebernehme(daten(mitDuell && !vorbei, i > 20, mitDuell && vorbei)); const fe = [...k.fernEintraege()][0]; if (fe) k.verwaltung.setzeFernLage(fe[1].d, { pos: B, yaw: Math.PI, pitch: 0, roll: 0, tempo: 13, spucken: true }); k.schritt(DT); if (t0 !== null) weg += d.flug.stoss().length() * DT; }
+  return weg; }
+{ const a = client(false), b = client(true); pruefe("Mehrspieler: die Druckwelle wirft auch den Duellanten weg", a > 15 && b > a * 0.8, `${b.toFixed(0)} m, ohne Duell ${a.toFixed(0)} m`); }
+
+// 3. Duellanten surfen nicht
+{ const L = lage({ hoch: 60, ort: k => ({ x: k.stadt.markt.x + 165, z: k.stadt.markt.z }) }), N = L.k.tornadoSys, m = L.k.stadt.markt, alt = L.k.duellSys.konstanten.DAUER_MAX; for (let i = 0; i < 30; i++) L.k.schritt(DT); N.erzeuge("wasser", 1, { x: m.x - 9, z: m.z }); N.erzeuge("feuer", 1, { x: m.x + 9, z: m.z }); N.setzeTempo?.("wasser", 0); N.setzeTempo?.("feuer", 0); L.k.duellSys.konstanten.DAUER_MAX = 60; let surf = 0, an = 0; for (let i = 0; i < 300; i++) { L.k.schritt(DT); if (L.k.duellSys.imDuell(L.w)) { an++; if (L.w.flug.surft() || L.f.flug.surft()) surf++; } } L.k.duellSys.konstanten.DAUER_MAX = alt; pruefe("Im Duell reitet niemand die Druckwelle", an > 100 && N.statistik().wellen > 0 && surf === 0, `${an} Schritte im Duell, ${surf} surfend`); }
+
+// 4. Wer liegt, hält seinen Nestplatz nur so lange frei wie früher (sonst startet der Nächste woanders)
+{ const L = lage({ ort: k => k.stadt.markt }), k = L.k, team = k.verwaltung.drachen.filter(d => d.art === "wasser" && !d.unverwundbar).sort((a, b) => a.id - b.id), [A, B] = team, platz = (seit) => { A.phase = "todt"; A.lebt = false; A.gruppe.visible = true; A.zeitPhase = k.zeit() - seit; k.verwaltung.setzeNest(B, k.zeit()); return B.gruppe.position.clone(); }; A.gruppe.visible = false; k.verwaltung.setzeNest(B, k.zeit()); const frei = B.gruppe.position.clone(); pruefe("Liegenbleiben verschiebt den Startplatz der anderen nicht", platz(3).distanceTo(frei) < 0.01 && platz(0.5).distanceTo(frei) > 1, `${platz(3).distanceTo(frei).toFixed(1)} m`); }
+
+// 5. Bruchlandung: Rundenende im Liegen, danach ist wieder alles frisch
+{ const { erzeugeBruchlandung } = await import("../spiel/js/bruchlandung.js"), krach = [], leer = { neu() {}, schreibe() {} }; const szene = new THREE.Scene(), B = erzeugeBruchlandung({ szene, hoehe: () => 0, wasserBei: () => false, stadt: { kollidiert: () => null }, bild: () => ({ dunst: leer, brocken: leer, ziegel() {} }), beiKrach: (w) => krach.push(w) });
+  const d = { id: 1, art: "wasser", lebt: true, phase: "flug", gesundheit: 100, gruppe: new THREE.Group() }, lauf = (n, dx) => { for (let i = 0; i < n; i++) { d.gruppe.position.x += dx; B.aktualisiere(DT, [d], null); } }, falle = () => { d.lebt = false; d.phase = "sturz"; lauf(20, 0.4); d.phase = "todt"; lauf(60, 0.3); };
+  falle(); d.lebt = true; d.phase = "nest"; d.gruppe.position.set(150, 0, 0); lauf(5, 0); d.phase = "flug"; lauf(20, 0.4); falle(); const netz = szene.children.find(o => o.isMesh), p = netz.geometry.getAttribute("position").array, ix = netz.geometry.index.array; let lang = 0; for (let i = 0; i < ix.length; i += 3) for (const [a, b] of [[0, 1], [1, 2]]) { const u = ix[i + a] * 3, v = ix[i + b] * 3; lang = Math.max(lang, Math.hypot(p[u] - p[v], p[u + 2] - p[v + 2])); }
+  pruefe("Zweiter Absturz nach Neustart im Liegen: wieder Aufschlag, eigene Furche", krach.filter(x => x === "boden").length === 2 && lang < 6 && B.furchen() === 2, `${krach.length} Aufschläge, längste Kante ${lang.toFixed(1)} m`);
+  B.vergiss(); krach.length = 0; lauf(5, 0.2); pruefe("Zeitsprung im Film: Wer schon liegt, schlägt nicht noch einmal auf", krach.length === 0); }
+
+// 6. Ausklang nach dem Abpfiff: Lebende fliegen weich weiter, Getroffene fallen zu Ende
+{ const L = lage({ hoch: 70, ort: k => k.stadt.markt }), k = L.k, V = k.verwaltung; for (let i = 0; i < 5; i++) k.schritt(DT); V.sterbe(L.f, k.zeit()); k.schritt(DT); const a = L.w.gruppe.position.clone(); let sprung = 0, dreh = 0, tief = 99, vp = a.clone(), vq = L.w.gruppe.quaternion.clone();
+  for (let i = 0; i < 480; i++) { V.auslauf(DT, () => null); const g = L.w.gruppe; sprung = Math.max(sprung, g.position.distanceTo(vp)); dreh = Math.max(dreh, g.quaternion.angleTo(vq)); vp.copy(g.position); vq.copy(g.quaternion); tief = Math.min(tief, g.position.y - Math.max(0, k.welt.hohen.hill(g.position.x, g.position.z))); }
+  const q = L.f.gruppe.position; pruefe("Ausklang: der Abgeschossene kommt unten an und bleibt liegen", L.f.phase === "todt" && q.y - Math.max(0, k.welt.hohen.hill(q.x, q.z)) < 3, `${L.f.phase}, ${(q.y - k.welt.hohen.hill(q.x, q.z)).toFixed(1)} m über Grund`); pruefe("Ausklang: die anderen fliegen ohne Ruck weiter", a.distanceTo(vp) > 40 && sprung < 0.8 && dreh < 0.06 && tief > 4, `Schritt ≤ ${sprung.toFixed(2)} m, Drehung ≤ ${dreh.toFixed(3)}`); }
+
+// 7. Film: Ein Tornado steht nach einem Zeitsprung gezeichnet dort, wo er gerechnet steht
+{ const k = lage({ ort: k => k.stadt.markt }).k, N = k.tornadoSys; N.erzeuge("wasser", 1, { x: 90, z: -60 }); N.schnitt([{ art: "wasser", x: 151, z: -112, kraft: 0.7, richtung: [1, 0] }]); const g = N.bilder()[0], p = g.gruppe.position; pruefe("Zeitsprung: Tornado steht sofort am richtigen Ort", Math.hypot(p.x - 151, p.z + 112) < 0.01 && N.tornados().length === 1, `${p.x.toFixed(0)}/${p.z.toFixed(0)}`); }
+
+console.log(`\n${ok} OK, ${schlecht} FAIL`); process.exit(schlecht ? 1 : 0);

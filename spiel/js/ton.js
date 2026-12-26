@@ -242,18 +242,18 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     const pan = (x, z) => { const dx = x - kp.x, dz = z - kp.z, l = Math.hypot(dx, dz) || 1; return (dx * _r.x + dz * _r.z) / l; };
     const abstand = (x, y, z) => Math.hypot(x - kp.x, y - kp.y, z - kp.z);
     const naehe = (ab, weite) => { const f = Math.max(0, 1 - ab / weite); return f * f; };
-    const merkenNur = ersterBlick || !liefVor;      // nach Start/Pause/Weltwechsel: Zustände nur übernehmen
+    const merkenNur = ersterBlick || !liefVor || !!lage.schnitt;      // nach Start/Pause/Weltwechsel: Zustände nur übernehmen
     const zeitJetzt = ctx.currentTime;
 
     const imFlug = spieler.lebt && spieler.phase === "flug", fz = imFlug ? lage.flug || spieler.flug.info() : { tempo: 0 };     // letzter Flugzustand (mit boostAktiv); tot, im Nest oder am Katapult kein Fahrtwind
-    const tempo = fz.tempo || 0, man = lage.manoever || {};
+    const tempo = (fz.tempo || 0) + Math.min(35, fz.stoss || 0), man = lage.manoever || {};
 
     // ---- Wind: wächst mit dem Tempo, dazu Böen (langsames Auf und Ab) und Pfeifen bei hohem Tempo
     boeZeit -= dt;
     if (boeZeit <= 0) { boeZiel = Math.random(); boeZeit = zuf(1.2, 3.5); }
     boe += (boeZiel - boe) * Math.min(1, dt * 0.9);
     const w = klemme((tempo - 8) / 40, 0, 1);
-    const altWind = statt("wind", { laut: 0.10 + (0.62 * w * w + (fz.boostAktiv ? 0.18 : 0)) * (0.75 + 0.5 * boe) + 0.05 * boe, tempo: 0.86 + 0.34 * w + 0.05 * boe, hell: 900 + tempo * 150 });
+    const altWind = statt("wind", { laut: 0.10 + (0.62 * w * w + (fz.boostAktiv ? 0.18 : 0) + 0.55 * klemme((tempo - 52) / 40, 0, 1)) * (0.75 + 0.5 * boe) + 0.05 * boe, tempo: 0.86 + 0.34 * w + 0.05 * boe, hell: 900 + tempo * 150 });
     ziel(S.wind.g.gain, altWind * (0.035 + (0.20 * w * w + (fz.boostAktiv ? 0.05 : 0)) * (0.75 + 0.5 * boe) + 0.02 * boe), 0.12);
     ziel(S.wind.f.frequency, 330 + tempo * 20 + boe * 140, 0.15);
     ziel(S.windTief.g.gain, 0.045 + 0.17 * w * (0.8 + 0.4 * boe), 0.15);
@@ -589,6 +589,15 @@ export function erzeugeTon({ strahlen: strahlenStart }) {
     else if (was === "aufschlag") { klang2.einmal("einschlag", { ort: o, laut: 0.75, weite: 220, tempo: 1.35, hallA: 0.3, streuung: 0.08, schlag: true }); dumpf(0.5, 45); }
     else if (was === "hammer") { if (!o || jetztS() - hammerZuletzt < 0.07 || klang2.abstand(o) > 170) return; hammerZuletzt = jetztS(); zaehle("hammer"); klang2.einmal("hammer", { ort: o, laut: 0.8, weite: 60, schlag: true, streuung: 0.06, hallA: 0.25 }); }      // genau beim sichtbaren Treffer (stadtleben.js)
     else if (was === "platsch") klang2.einmal("platsch", { ort: o, laut: 0.7, weite: 90, tempo: 1.3 });
+    else if (was === "duell") { klang2.einmal("einschlag", { ort: o, laut: 0.7, weite: 260, tempo: 1.6, schlag: true, hallA: 0.3 }); klang2.einmal("platsch", { ort: o, laut: 0.9, weite: 220, tempo: 0.75 }); }      // Strahlenduell: die Strahlen krachen ineinander, es zischt
+    else if (was === "duellEnde") { klang2.einmal("einschlag", { ort: o, laut: 1.7, weite: 420, tempo: 0.85, schlag: true, hallA: 0.65 }); klang2.einmal("donner", { ort: o, laut: 0.7, weite: 500, tempo: 1.5, ab: 0.06, hallA: 0.3 }); klang2.einmal("platsch", { ort: o, laut: 1.0, weite: 240, tempo: 0.6, ab: 0.05 }); if (!o) dumpf(1.0, 32); }
+    else if (was === "knall") { for (const [ab, l] of [[0, 1], [0.13, 0.8]]) klang2.einmal("einschlag", { ort: o, laut: 1.6 * l, weite: 520, tempo: 1.25, ab, schlag: true, verzoegert: !!o, hallA: 0.45, streuung: 0.02 }); klang2.einmal("donner", { ort: o, laut: 0.8, weite: 600, tempo: 1.35, ab: 0.1, verzoegert: !!o, hallA: 0.5 }); if (!o) dumpf(0.9, 36); }      // Überschallknall: ein Doppelschlag, dann rollt er nach
+    else if (was === "krach-einsturz") { /* klingt schon beim Wechsel des Hauses (oben: Einsturz) */ }
+    else if (was === "krach-glocke" || was === "krach-glockeAuf") { const f = o ? Math.max(0, 1 - klang2.abstand(o) / 420) ** 2 : 1, p = 0; if (f > 0.01) { if (was === "krach-glocke") { zaehle("letzteGlocke"); glocke(196, 0.30 * f, 0, p); glocke(196, 0.16 * f, 1.7, p); } else glocke(233, 0.16 * f, 0, p); } }      // Der Kirchturm stürzt: Die Glocke schlägt ein letztes Mal, dann springt sie aus dem Stuhl
+    else if (was === "krach-turmbruch") klang2.einmal("einsturz", { ort: o, laut: 0.7, weite: 300, tempo: 0.7, schlag: true, verzoegert: true, hallA: 0.4 });
+    else if (was === "krach-turm") { klang2.einmal("einschlag", { ort: o, laut: 1.6, weite: 480, tempo: 0.55, schlag: true, verzoegert: true, hallA: 0.55 }); klang2.einmal("einsturz", { ort: o, laut: 1.5, weite: 420, tempo: 0.72, schlag: true, verzoegert: true, ab: 0.03, hallA: 0.5 }); klang2.einmal("einsturz", { ort: o, laut: 0.9, weite: 320, tempo: 0.95, schlag: true, verzoegert: true, ab: 0.75, hallA: 0.45 }); klang2.musik.ducke(0.7); }
+    else if (was === "krach-wasser") klang2.einmal("platsch", { ort: o, laut: 1.1, weite: 200, tempo: 0.7, verzoegert: true, hallA: 0.25 });
+    else if (was.startsWith("krach-")) { const m = was === "krach-mauer"; klang2.einmal("einschlag", { ort: o, laut: m ? 1.0 : 0.65, weite: 240, tempo: m ? 0.9 : 1.2, schlag: true, verzoegert: true, hallA: 0.35, streuung: 0.06 }); if (was !== "krach-boden") klang2.einmal("einsturz", { ort: o, laut: m ? 1.0 : 0.6, weite: 200, tempo: m ? 1.15 : 1.5, schlag: true, verzoegert: true, ab: 0.05, hallA: 0.3 }); }      // Bruchlandung (bruchlandung.js)
     else if (was === "bums") dumpf(0.18, 90);
     else if (was === "maeh") klang2.einmal("schaf", { ort: o, laut: 0.9, weite: 90, streuung: 0.09 });
     else if (was === "hilfe") klang2.einmal("wilhelm", { ort: o, laut: 0.8, weite: 120, streuung: 0.06, hallA: 0.25 });      // der Klassiker: der „Wilhelm Scream“

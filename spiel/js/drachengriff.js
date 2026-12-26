@@ -44,6 +44,16 @@ export function erzeugeGriffHaltung({ K, raum, maulAnker }) {
       F("wing9", "wing10", -0.04, 0.12, -1); F("wing12", "wing13", -0.06, 0.18, -1); F("wing15", "wing16", -0.05, 0.14, -1); F("wing18", "wing19", -0.1, 0.12, -1);
     }
   }
+  /** Abgeschossen am Boden: Hals und Kopf liegen lang gestreckt auf, ein Flügel ist abgespreizt, der andere halb gefaltet unter ihm */
+  function schlaff(t) {
+    const H = ["neck1", "neck2", "neck3", "neck4", "neck5", "neck6", "neck7", "neck8"]; H.forEach((n, i) => { const f = i / 7; richteR(K(n), K(H[i + 1] || "head1"), 0.30 * Math.sin(f * 2.6), 0.10 - 0.52 * f + (i > 5 ? 0.35 : 0), 1); }); richteR(K("head1"), K("upper_jew2"), 0.45, -0.10, 1); falte(0.95, 0.35);
+    for (const s of S) { const v = VZ[s]; richteR(K("arm2_" + s), K("arm3_" + s), v * 1.0, -0.25, 0.5); richteR(K("arm3_" + s), K("arm4_" + s), v * 0.7, -0.35, 0.6); richteR(K("leg1_" + s), K("leg2_" + s), v * 0.9, -0.10, -0.5); richteR(K("leg2_" + s), K("leg3_" + s), v * 0.35, -0.20, -1); }
+  }
+  /** Sturzflug (Claude 25.12.2026): gestreckt wie ein Pfeil – Hals nach vorn, Arme an der Brust, Beine nach hinten am Schwanz */
+  function pfeil(t) {
+    const H = ["neck1", "neck2", "neck3", "neck4", "neck5", "neck6", "neck7", "neck8"]; H.forEach((n, i) => richteR(K(n), K(H[i + 1] || "head1"), 0.02 * Math.sin(t * 9 + i), 0.16 - 0.035 * i, 1)); richteR(K("head1"), K("upper_jew2"), 0, -0.10, 1);
+    for (const s of S) { const v = VZ[s]; richteR(K("arm2_" + s), K("arm3_" + s), v * 0.35, -0.35, -1); richteR(K("arm3_" + s), K("arm4_" + s), -v * 0.10, -0.10, 1); richteR(K("leg1_" + s), K("leg2_" + s), v * 0.25, -0.22, -1); richteR(K("leg2_" + s), K("leg3_" + s), v * 0.05, 0.05 + 0.03 * Math.sin(t * 13 + v), -1); }
+  }
   /** Beute: Hals nach vorn gedrückt und zur Seite gewunden, Vorderbeine und Hinterbeine strampeln. t = Zeit, wild 0..1 */
   function windeDich(t, wild = 1) {
     const H = ["neck1", "neck2", "neck3", "neck4", "neck5", "neck6", "neck7", "neck8"]; const seit = 0.55 * Math.sin(t * 3.1) + 0.25 * Math.sin(t * 7.3);
@@ -103,5 +113,5 @@ export function erzeugeGriffHaltung({ K, raum, maulAnker }) {
       richte(A("thumb_finger1"), A("thumb_finger2"), R(-v * 0.7, 0.75, 0.35)); dreheWelt(A("thumb_finger2"), _qa.setFromAxisAngle(laengs, v * 0.7)); }
   }
   function blende(w) { if (w < 0.999) for (const [b, q] of alt) b.quaternion.copy(_qa.copy(q).slerp(b.quaternion, Math.max(0, w))); alt.clear(); }
-  return { packe, stossflug, windeDich, umklammere, richteR, greifeZu, kruemme, falte, blende, dreheWelt, welt, ort, K, raum, maulAnker };
+  return { packe, stossflug, windeDich, umklammere, richteR, greifeZu, kruemme, falte, pfeil, schlaff, blende, dreheWelt, welt, ort, K, raum, maulAnker };
 }

@@ -40,6 +40,7 @@ export const GRIFF = {
   PRALL_AB: 8, PRALL_FAKTOR: 0.26, PRALL_HOCH: 1.55, PRALL_MAX: 85,      // Schaden = FAKTOR × (Härte in m/s − AB)^HOCH: 15 m/s → 5, 25 → 21, 40 → 56, 47 → 76
   ELEMENT_EIGEN: 0.6, ELEMENT_SCHADEN: 25,          // eigenes Element federt; fremdes schadet IMMER mehr als Fels: gleicher Aufprall + 25
   ZU_TIEF: 5.2,            // m über Grund: der Angreifer schlägt mit auf
+  SPRENG_LUFT: 1.9, SPRENG_SALTI: 2, SPRENG_PRALL: 34,      // Entladung im Strahlenduell: Luftwiderstand (1/s), Überschläge rückwärts, höchstens so harter Aufprall (m/s)
   SELBST: 0.7,             // Anteil der Härte, der ihn dabei trifft
   HAENGT_TIEF: 3.8, HAENGT_VOR: 1.8,   // Lage des Opfers unter dem Angreifer
 };
@@ -54,7 +55,7 @@ export function erzeugeGriffSystem({ verwaltung, hohen, stadt = null, lavaAbstan
   const hoerer = [], ringHoerer = [], losWunsch = new Set(); let spuckt = false, stumm = false, rollSperre = false;
   const melde = (typ, d = {}) => { for (const fn of hoerer) fn({ typ, ...d }); };
   const _vel = new THREE.Vector3(), _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, "YXZ");
-  const statistik = { fels: 0, bau: 0, see: 0, lava: 0, prall: 0, gepackt: 0, aufschlag: 0, gefangen: 0, losgerissen: 0, beide: 0, schmerz: 0, zeit: 0, wasser: 0, feuer: 0, schaden: { wasser: 0, feuer: 0 } };
+  const statistik = { fels: 0, bau: 0, see: 0, lava: 0, prall: 0, gepackt: 0, aufschlag: 0, gefangen: 0, losgerissen: 0, druck: 0, beide: 0, schmerz: 0, zeit: 0, wasser: 0, feuer: 0, schaden: { wasser: 0, feuer: 0 } };
 
   const boden = (x, z) => Math.max(hohen.hill(x, z), WASSER_HOEHE);
   const kurs = (d) => (d.letztesErgebnis ? d.letztesErgebnis.yaw : d.gruppe.rotation.y);
@@ -77,7 +78,8 @@ export function erzeugeGriffSystem({ verwaltung, hohen, stadt = null, lavaAbstan
     const wo = bau ? "bau" : hohen.hill(p.x, p.z) <= WASSER_HOEHE ? "see" : lavaAbstand && lavaAbstand(p.x, p.z) < 1 ? "lava" : "fels"; if (wo === "fels" || wo === "bau") return { schaden: s, wo };
     const eigen = (wo === "see") === (d.art === "wasser"); return { schaden: eigen ? s * GRIFF.ELEMENT_EIGEN : s + GRIFF.ELEMENT_SCHADEN * Math.min(1, anteil * 1.4), wo, fremd: !eigen };
   }
-  const frei = (d) => d.lebt && d.phase === "flug" && !griffe.has(d.id) && !gepacktVon(d) && !taumel.has(d.id) && !(fang.has(d.id) && zeit < fang.get(d.id).bis);
+  let gesperrt = () => false;                 // im Strahlenduell (duell.js) wird weder gepackt noch gegriffen
+  const frei = (d) => d.lebt && d.phase === "flug" && !gesperrt(d) && !griffe.has(d.id) && !gepacktVon(d) && !taumel.has(d.id) && !(fang.has(d.id) && zeit < fang.get(d.id).bis);
 
   function darf(a) {
     if (a.letztesErgebnis && a.letztesErgebnis.looping > 0) return false;      // aus dem Looping ging es mit Beute steil nach oben
@@ -119,6 +121,19 @@ export function erzeugeGriffSystem({ verwaltung, hohen, stadt = null, lavaAbstan
       taumel.set(g.o.id, { bis: zeit + taumelZeit(w) * kurz, wild: w, pos: g.o.gruppe.position.clone(), vel, dreh: 0, von: g.a.id });
     } else gibFrei(g.o, 0.15);
     melde("griffEnde", { a: g.a.id, o: g.o.id, wie });
+  }
+  /** Druckwelle der Tornados (Alex 25.12.2026: „werden diese auseinander gerissen“): d = einer der beiden, vx/vy/vz = Stoß in m/s. Der Gepackte wird trudelnd davongeschleudert, der Packende zur anderen Seite gedrückt. */
+  function reisse(d, vx, vy, vz) {
+    if (netz()) return false; const g = griffe.get(d.id) || gepacktVon(d); if (!g) return false;      // Mehrspieler-Client: entscheidet der Server
+    const v = Math.hypot(vx, vz) || 1, qx = -vz / v, qz = vx / v, seite = (g.a.gruppe.position.x - g.o.gruppe.position.x) * qx + (g.a.gruppe.position.z - g.o.gruppe.position.z) * qz >= 0 ? 1 : -1, trennt = 8 + 0.25 * v;
+    beende(g, "druck"); statistik.druck++; const t = taumel.get(g.o.id);
+    if (t) { t.vel.multiplyScalar(0.4).add(_vel.set(vx * 0.9 - qx * seite * trennt, vy * 0.6, vz * 0.9 - qz * seite * trennt)); t.bis = zeit + 1.1; t.welle = true; t.wild = Math.max(t.wild, 0.6); }
+    if (g.a.steuerung !== "fern") g.a.flug.stosse(qx * seite * trennt, 6, qz * seite * trennt);
+    return true;
+  }
+  /** Trudelnd davongeschleudert (duell.js): vel in m/s, von = wer es war (für die Wertung eines Absturzes) */
+  function schleudere(d, vel, von, dauer) {
+    if (!d.lebt || d.phase !== "flug") return; taumel.set(d.id, { bis: zeit + dauer, wild: 0.8, pos: d.gruppe.position.clone(), vel: vel.clone(), dreh: 0, von, welle: true, rueck: true, seit: zeit, dauer });      // rueck: Er fliegt rückwärts, das Gesicht bleibt zum Gegner
   }
   function gibFrei(o, pitch) {
     if (!o.lebt || o.phase !== "flug") return;
@@ -171,8 +186,10 @@ export function erzeugeGriffSystem({ verwaltung, hohen, stadt = null, lavaAbstan
     return stumm && d.steuerung === "spieler" ? { ...e, spucken: false } : e;
   }
 
-  function setzeLage(o, pos, yaw, pitch, roll, t) {
-    o.gruppe.position.copy(pos); o.gruppe.rotation.set(-pitch, yaw, roll);
+  /** Überschlag rückwärts, erst schnell, dann auslaufend; am Ende steht er wieder gerade */
+  const salto = (t) => { const x = Math.min(1, Math.max(0, (zeit - t.seit) / t.dauer)); return GRIFF.SPRENG_SALTI * Math.PI * 2 * (1 - (1 - x) ** 2); };
+  function setzeLage(o, pos, yaw, pitch, roll, t, ueber = 0) {      // ueber: Überschlag, nur für die Haltung des Körpers
+    o.gruppe.position.copy(pos); o.gruppe.rotation.set(-pitch - ueber, yaw, roll);
     if (o.steuerung !== "fern") o.flug.setze({ pos: [pos.x, pos.y, pos.z], kurs: ((-yaw * 180 / Math.PI) % 360 + 360) % 360, tempo: t, pitch });
     const fz = o.letztesErgebnis; if (fz) { fz.yaw = yaw; fz.pitch = pitch; fz.rollwinkel = roll; fz.tempo = t; if (fz.pos && fz.pos !== o.gruppe.position && fz.pos.copy) fz.pos.copy(pos); }
   }
@@ -204,33 +221,35 @@ export function erzeugeGriffSystem({ verwaltung, hohen, stadt = null, lavaAbstan
     }
     for (const [id, t] of [...taumel]) {
       const o = verwaltung.finde(id); if (!o || !o.lebt || o.phase !== "flug") { taumel.delete(id); continue; }
-      t.vel.y -= GRIFF.FALL * dt; t.dreh += dt * 5.5; _v.copy(t.pos.addScaledVector(t.vel, dt)); const b = boden(_v.x, _v.z) + 1.7, v = t.vel.length(), y = Math.atan2(t.vel.x, t.vel.z);
+      if (t.rueck) t.vel.multiplyScalar(Math.exp(-GRIFF.SPRENG_LUFT * dt));      // weggesprengt: erst rasend schnell, dann bremst ihn die Luft
+      t.vel.y -= GRIFF.FALL * dt; t.dreh += dt * 5.5; _v.copy(t.pos.addScaledVector(t.vel, dt)); const b = boden(_v.x, _v.z) + 1.7, v = t.vel.length(), rw = t.rueck ? -1 : 1, y = Math.atan2(t.vel.x * rw, t.vel.z * rw);
       const bau = bauAn(_v);
       if (_v.y <= b || bau) {
-        const H = haerte(t.vel, _v, bau), so = prall(o, H, _v, bau); if (bau) _v.addScaledVector(t.vel, -dt * 2); else _v.y = b;       // vor der Wand bleiben
+        const H0 = haerte(t.vel, _v, bau), H = t.rueck ? Math.min(GRIFF.SPRENG_PRALL, H0) : H0, so = prall(o, H, _v, bau); if (bau) _v.addScaledVector(t.vel, -dt * 2); else _v.y = b;       // vor der Wand bleiben
         setzeLage(o, _v, y, 0.25, 0, 12); taumel.delete(id); if (!netz()) { statistik.aufschlag++; statistik[so.wo]++; statistik.prall += so.schaden; } schade(o, so.schaden, t.von); gibFrei(o, 0.3);
         if (!netz()) melde("griffAufschlag", { a: t.von, o: id, beide: false, pos: [_v.x, _v.y, _v.z], tempo: H, wo: so.wo, fremd: !!so.fremd, schaden: Math.round(so.schaden) }); continue;
       }
-      setzeLage(o, _v, y, Math.asin(Math.max(-1, Math.min(1, t.vel.y / Math.max(v, 1)))) * 0.6 + Math.sin(t.dreh) * 0.35, Math.sin(t.dreh * 0.8) * 1.1, v);
-      if (zeit >= t.bis) { taumel.delete(id); statistik.gefangen++; gibFrei(o, -0.25); melde("griffGefangen", { a: t.von, o: id }); }
+      setzeLage(o, _v, y, Math.asin(Math.max(-1, Math.min(1, t.vel.y / Math.max(v, 1)))) * 0.6 * rw + Math.sin(t.dreh) * 0.35, Math.sin(t.dreh * 0.8) * (t.rueck ? 0.7 : 1.1), v, t.rueck ? salto(t) : 0);
+      if (zeit >= t.bis) { taumel.delete(id); statistik.gefangen++; gibFrei(o, -0.25); melde("griffGefangen", { a: t.von, o: id, welle: !!t.welle }); }
     }
   }
 
   // ---- Mehrspieler: Abbild für die Clients und dessen Übernahme (Ids übersetzt der Aufrufer)
-  const bild = () => ({ g: [...griffe.values()].map(g => [g.a.id, g.o.id, +g.wehr.toFixed(2)]), t: [...taumel].map(([id, t]) => [id, +t.vel.x.toFixed(1), +t.vel.y.toFixed(1), +t.vel.z.toFixed(1), +Math.max(0, t.bis - zeit).toFixed(2)]), p: [...pauseBis].filter(([, t]) => t > zeit).map(([id, t]) => [id, Math.ceil(t - zeit)]),
+  const bild = () => ({ g: [...griffe.values()].map(g => [g.a.id, g.o.id, +g.wehr.toFixed(2)]), t: [...taumel].map(([id, t]) => [id, +t.vel.x.toFixed(1), +t.vel.y.toFixed(1), +t.vel.z.toFixed(1), +Math.max(0, t.bis - zeit).toFixed(2), ...(t.rueck ? [1] : [])]), p: [...pauseBis].filter(([, t]) => t > zeit).map(([id, t]) => [id, Math.ceil(t - zeit)]),
     s: verwaltung.drachen.map(d => [d.id, Math.ceil((Math.max(d.schutzBis || 0, schutzBis.get(d.id) || 0) - zeit) * 10) / 10]).filter(([, s]) => s > 0) });
   function uebernehme(b, finde) {
     if (!b) return; const da = new Set();
     for (const [ai, oi, w] of b.g || []) { const a = finde(ai), o = finde(oi); if (!a || !o) continue; da.add(a.id); const g = griffe.get(a.id); if (g && g.o === o) g.wehr += (w - g.wehr) * 0.35; else { griffe.set(a.id, neuerGriff(a, o, w)); druck.delete(a.id); melde("griff", { a: a.id, o: o.id }); } }
     for (const [id, g] of [...griffe]) if (!da.has(id)) { griffe.delete(id); if (g.a.steuerung === "spieler") { const w = wildheit(g); fang.set(id, { bis: zeit + fangZeit(w), wild: w }); } melde("griffEnde", { a: id, o: g.o.id, wie: "netz" }); if (g.o.steuerung === "spieler" && !(b.t || []).some(([i]) => finde(i) === g.o)) gibFrei(g.o, 0.15); }
-    for (const [oi, x, y, z, rest] of b.t || []) { const o = finde(oi); if (o && !taumel.has(o.id) && !(o._taumelNetz > zeit)) { o._taumelNetz = zeit + 3; taumel.set(o.id, { bis: zeit + (rest || GRIFF.TAUMEL), wild: 0.5, pos: o.gruppe.position.clone(), vel: new THREE.Vector3(x, y, z), dreh: 0, von: null }); } }
+    { const da = new Set((b.t || []).map(([i]) => finde(i))); for (const d of verwaltung.drachen) if (d._taumelNetz && !da.has(d)) d._taumelNetz = 0; }      // Der Server führt ihn nicht mehr als trudelnd: Das nächste Trudeln ist ein neues, auch binnen 3 s
+    for (const [oi, x, y, z, rest, rueck] of b.t || []) { const o = finde(oi); if (o && !taumel.has(o.id) && !(o._taumelNetz > zeit)) { o._taumelNetz = zeit + 3; taumel.set(o.id, { bis: zeit + (rest || GRIFF.TAUMEL), wild: 0.5, pos: o.gruppe.position.clone(), vel: new THREE.Vector3(x, y, z), dreh: 0, von: null, rueck: !!rueck, welle: !!rueck, seit: zeit, dauer: rest || GRIFF.TAUMEL }); } }
     pauseBis.clear(); schutzBis.clear(); for (const [i, s] of b.s || []) { const d = finde(i); if (d) schutzBis.set(d.id, zeit + s); }
     for (const [i, s] of b.p || []) { const d = finde(i); if (d) pauseBis.set(d.id, zeit + s); }
   }
 
   return {
-    aktualisiere, taste, ringe, beiRingen: (fn) => ringHoerer.push(fn), filtere, moeglich, darf, bild, uebernehme, statistik, konstanten: GRIFF,
-    packt: (d) => !!packt(d), opferVon: (d) => { const g = packt(d); return g ? g.o : null; }, gepackt: (d) => !!gepacktVon(d), griffAn: gepacktVon, griffVon: packt, taumelt: (d) => taumel.has(d.id),
+    aktualisiere, taste, ringe, reisse, schleudere, gibFrei, setzeLage, kraft, haltAusdauer, setzeGesperrt: (fn) => { gesperrt = fn; }, beiRingen: (fn) => ringHoerer.push(fn), filtere, moeglich, darf, bild, uebernehme, statistik, konstanten: GRIFF,
+    packt: (d) => !!packt(d), opferVon: (d) => { const g = packt(d); return g ? g.o : null; }, gepackt: (d) => !!gepacktVon(d), griffAn: gepacktVon, griffVon: packt, taumelt: (d) => taumel.has(d.id), /** von der Entladung eines Duells weggesprengt? → Geschwindigkeit */ gesprengt: (d) => { const t = taumel.get(d.id); return t && t.rueck ? t.vel : null; },
     faengtSich: (d) => fang.has(d.id) && zeit < fang.get(d.id).bis,
     /** Ab dieser Höhe über Grund sollte der Packende loslassen, um sich selbst noch abzufangen (KI und grüner Knopf) */
     losHoehe: (a) => { const g = packt(a), f = a.letztesErgebnis; if (!g || !f) return 0; return 7 + Math.max(0, -Math.sin(f.pitch) * f.tempo) * (0.42 + fangZeit(wildheit(g)) * 0.95); },

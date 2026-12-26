@@ -23,6 +23,8 @@ import { erzeugeFlug } from "./flug.js";
 import { WASSER_HOEHE } from "./welt.js";
 
 const GESUNDHEIT_MAX = 100;
+const LIEGEN_PLATZ = 1.5;          // s: danach gibt ein Abgeschossener seinen Nestplatz frei (so lange lag er früher; länger liegen darf nichts am Spiel ändern)
+const LIEGEN = 4.7;                // s, die ein Abgeschossener sichtbar liegen bleibt (kürzer als WIEDEREINSTIEG_WARTEN)
 const WIEDEREINSTIEG_WARTEN = 5;   // s zwischen Tod und Wiedereinstieg
 const SCHUTZ_DAUER = 3;            // s Schutz beim Wiedereinstieg
 // Etappe 5a: Nest-Phase – Drache sitzt im Nest seiner Höhle (unverwundbar,
@@ -219,6 +221,68 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     }
   }
 
+  // ------------------------------------------------------------ Bruchlandung (Claude 26.12.2026)
+  // Wer abgeschossen aufschlägt, rutscht mit seinem Schwung weiter und bleibt liegen, bis er im Nest wieder erwacht. Am Spiel ändert das nichts (niemand trifft ihn mehr, die Frist
+  // zählt wie bisher ab dem Aufprall); Furche, Bresche und Staub zeichnet bruchlandung.js.
+  const _rv = new THREE.Vector3(), _rq = new THREE.Quaternion(), _re = new THREE.Euler(0, 0, 0, "YXZ");
+  function beginneRutschen(d) {
+    const v = d.sturzVel, flach = Math.hypot(v.x, v.z), y = flach > 0.5 ? Math.atan2(v.x, v.z) : d.gruppe.rotation.y;
+    d.rutsch = { yaw: y, tempo: Math.min(30, flach * 1.25 + Math.abs(v.y) * 0.35 + 4), t: 0, schief: d.id % 2 ? 0.42 : -0.42, mauer: false, drin: false }; const h = stadt.kollidiert ? stadt.kollidiert(d.gruppe.position) : null; if (h && h.kasten !== undefined && h.art !== "mauer") { d.rutsch.drin = true; d.rutsch.tempo = Math.max(17, d.rutsch.tempo); }      // durchs Dach gefallen: Er bricht durch die Wand wieder hinaus, statt unsichtbar im Haus zu liegen
+  }
+  function rutsche(d, dt) {
+    const r = d.rutsch, p = d.gruppe.position; if (!r) return; r.t += dt; const sx = Math.sin(r.yaw), sz = Math.cos(r.yaw);
+    const da = hohen.hill(p.x, p.z), vorn = hohen.hill(p.x + sx * 4, p.z + sz * 4), hang = (vorn - da) / 4, nass = da <= WASSER_HOEHE;
+    if (r.tempo > 0) {
+      r.tempo = Math.max(0, r.tempo - (nass ? 5 + r.tempo * 1.6 : 9.5 + 11 * hang) * dt); if (vorn > da + 5) r.tempo = 0;      // vor einer Felswand bleibt er liegen
+      p.x += sx * r.tempo * dt; p.z += sz * r.tempo * dt;
+      const h = stadt.kollidiert ? stadt.kollidiert(p) : null;
+      if (r.drin) { if (h && h.art !== "mauer") r.tempo = Math.max(9, r.tempo); else r.drin = false; }
+      else { if (h && h.art === "mauer" && !r.mauer) { r.mauer = true; r.tempo *= 0.72; }
+        const v = stadt.kollidiert ? stadt.kollidiert(_rv.set(p.x + sx * 4, p.y, p.z + sz * 4)) : null; if (v && v.art !== "mauer" && r.tempo > 0) { p.x -= sx * r.tempo * dt; p.z -= sz * r.tempo * dt; r.tempo = 0; } }      // der Kopf schlägt gegen die Hauswand, der Leib bleibt davor liegen
+    }
+    p.y = nass ? Math.max(WASSER_HOEHE - 5, p.y - dt * (0.5 + r.t * 0.5)) : Math.max(da, WASSER_HOEHE) + 1.2 + 0.5 * Math.max(0, 1 - r.t * 3);
+    // aus dem Trudeln auf den Bauch, leicht zur Seite gekippt, längs zur Rutschrichtung und an den Hang geschmiegt; beim Pflügen ruckt er
+    const ruck = Math.min(1, r.tempo / 12) * 0.05; _rq.setFromEuler(_re.set(-Math.atan(hang) + Math.sin(r.t * 31) * ruck, r.yaw + r.schief * Math.min(1, r.t * 0.8), r.schief * 0.75 + Math.sin(r.t * 23) * ruck, "YXZ")); d.gruppe.quaternion.slerp(_rq, Math.min(1, dt * 7));
+  }
+
+  /** ein Schritt des Falls; wahr, sobald er aufschlägt */
+  function stuerze(d, dt) {
+    d.sturzVel.y -= 12 * dt;
+    d.gruppe.position.addScaledVector(d.sturzVel, dt);
+    d.gruppe.rotation.x += d.sturzDreh.x * dt;
+    d.gruppe.rotation.y += d.sturzDreh.y * dt;
+    d.gruppe.rotation.z += d.sturzDreh.z * dt;
+    rauchWolke(d, 1); if (d.modell.tot) d.modell.tot(dt);
+    const gh = hohen.hill(d.gruppe.position.x, d.gruppe.position.z);
+    const boden = Math.max(gh, WASSER_HOEHE) + 1.2;
+    if (d.gruppe.position.y > boden) return false;
+    d.gruppe.position.y = boden; aufschlagStaub(d); beginneRutschen(d); d.sturzDreh.set(0, 0, 0); return true;
+  }
+
+  // ------------------------------------------------------------ Ausklang (Claude 26.12.2026, nur Bild, nur im Browser)
+  // Nach dem Abpfiff rechnet niemand mehr. Die Lebenden fliegen aus ihrer letzten Lage weich in einen Bogen über der Stadt, Abgeschossene fallen zu Ende und bleiben liegen
+  // (vorher hingen sie in der Luft). halter(d) = wer d im Griff hat: Die Beute hängt weiter an ihm.
+  const ausklang = new Map(), _ab = new THREE.Vector3();
+  function auslauf(dt, halter = () => null) {
+    const schub = new Map(); for (const d of drachen) {
+      if (!d.gruppe.visible || d.unverwundbar) continue; const g = d.gruppe, p = g.position, e = d.letztesErgebnis; let a = ausklang.get(d);
+      if (d.phase === "sturz" || d.netzPhase === "s") {
+        if (!a) { a = {}; ausklang.set(d, a); if (d.steuerung === "fern" || d.netzPhase === "s") { const v = e ? Math.min(40, e.tempo) * 0.3 : 5, y = e ? e.yaw : g.rotation.y; d.sturzVel.set(Math.sin(y) * v, -6, Math.cos(y) * v); d.sturzDreh.set(2.6, 0.5, 3.4); } }
+        if (stuerze(d, dt)) { if (d.netzPhase) d.netzPhase = "t"; if (d.phase === "sturz") d.phase = "todt"; } continue;
+      }
+      if (d.phase === "todt" || d.netzPhase === "t") { if (d.modell.tot) d.modell.tot(dt, true); rutsche(d, dt); continue; }
+      if (!d.lebt || d.phase !== "flug" || (d.netzPhase && d.netzPhase !== "f") || halter(d)) continue;
+      if (!a) { const w = e ? e.rollwinkel || 0 : 0; a = { yaw: e ? e.yaw : g.rotation.y, pitch: e ? e.pitch : 0, roll: Math.atan2(Math.sin(w), Math.cos(w)), tempo: e ? e.tempo : 22 }; ausklang.set(d, a); }
+      const boden = Math.max(hohen.hill(p.x, p.z), hohen.hill(p.x + Math.sin(a.yaw) * 30, p.z + Math.cos(a.yaw) * 30), WASSER_HOEHE) + 32, soll = Math.min(0.55, Math.max(0, (boden - p.y) * 0.04));
+      a.tempo += (22 - a.tempo) * Math.min(1, dt * 0.6); a.pitch += (soll - a.pitch) * Math.min(1, dt * 1.6); a.roll += (-0.2 - a.roll) * Math.min(1, dt * 1.5); a.yaw += 0.14 * dt;
+      _ab.copy(p); const c = Math.cos(a.pitch); p.x += Math.sin(a.yaw) * c * a.tempo * dt; p.y += Math.sin(a.pitch) * a.tempo * dt; p.z += Math.cos(a.yaw) * c * a.tempo * dt;
+      if (stadt.kollidiert && stadt.kollidiert(p)) p.y += 18 * dt; p.y = Math.max(p.y, Math.max(hohen.hill(p.x, p.z), WASSER_HOEHE) + 5); schub.set(d, p.clone().sub(_ab));
+      g.rotation.set(-a.pitch, a.yaw, a.roll); d.letztesErgebnis = { pos: p, yaw: a.yaw, pitch: a.pitch, rollwinkel: a.roll, kurs: (-a.yaw * 180 / Math.PI + 360) % 360, nicken: 0, tempo: a.tempo, boostAktiv: false, steigt: false };
+      d.modell.aktualisiere(dt, { tempo: a.tempo, nicken: 0, boost: false, steigt: false, pitch: a.pitch, yaw: a.yaw, rolleRichtung: 0, spucken: false, ...(griffPose ? griffPose(d) : null) });
+    }
+    for (const d of drachen) { const h = halter(d), s = h && schub.get(h); if (s) { d.gruppe.position.add(s); d.modell.aktualisiere(dt, { tempo: 14, nicken: 0, boost: false, steigt: false, pitch: 0, yaw: d.gruppe.rotation.y, rolleRichtung: 0, spucken: false, ...(griffPose ? griffPose(d) : null) }); } }
+  }
+
   // ------------------------------------------------------------ Wiedereinstieg
   function wiedereinstieg(d, zeit) {
     setzeNest(d, zeit);
@@ -237,7 +301,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
     let pos = d.gruppe.position.clone();
     if (hohl) {
       // ausgeblendete Drachen (Spieler bei „nur KI“) belegen keinen Platz (Claude 10.12.: sonst saß Wasser näher am Markt)
-      const team = drachen.filter(x => x.art === d.art && (x === d || x.gruppe.visible)).sort((a, b) => (b.spieler ? 1 : 0) - (a.spieler ? 1 : 0) || a.id - b.id);
+      const team = drachen.filter(x => x.art === d.art && (x === d || (x.gruppe.visible && !(x.phase === "todt" && zeit - x.zeitPhase > LIEGEN_PLATZ)))).sort((a, b) => (b.spieler ? 1 : 0) - (a.spieler ? 1 : 0) || a.id - b.id);
       const plaetze = hohl.nester || [hohl.nest];
       pos = plaetze[Math.max(0, team.indexOf(d)) % plaetze.length];
     }
@@ -339,8 +403,9 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
       d.letztesErgebnis = { pos: d.gruppe.position, yaw: fl.yaw, pitch: fl.pitch,
         rollwinkel: fl.roll, kurs: (-fl.yaw * 180 / Math.PI + 360) % 360,
         nicken: 0, tempo: fl.tempo, boostAktiv: false, steigt: false };
-      d.modell.aktualisiere(dt, { tempo: fl.tempo, nicken: 0, boost: false, steigt: false,
-        pitch: fl.pitch, yaw: fl.yaw, rolleRichtung: 0, spucken, schwebt: fl.tempo < 1, ...(griffPose ? griffPose(d) : null) });
+      if (d.netzTot) { if (d.modell.tot) d.modell.tot(dt, d.netzPhase === "t"); if (d.netzPhase === "s") rauchWolke(d, 1); }      // abgeschossen: schlaff statt flügelschlagend
+      else d.modell.aktualisiere(dt, { tempo: fl.tempo, nicken: 0, boost: false, steigt: false,
+        pitch: fl.pitch, yaw: fl.yaw, rolleRichtung: 0, spucken, schwebt: fl.tempo < 1, sturz: fl.pitch < -0.8 && fl.tempo > 46, ...(griffPose ? griffPose(d) : null) });
     }
     schutzUndBlitz(d, zeit);
   }
@@ -373,7 +438,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
   let eingabeFilter = null, griffPose = null;      // griff.js: Eingaben unter Last; Haltung (greift/gepackt) fürs Modell
 
   function aktualisiere(dt, zeit) {
-    jetzt = zeit;
+    jetzt = zeit; if (ausklang.size) ausklang.clear();
     // Claude 23.12.: Erst entscheiden ALLE KIs, dann bewegen sich alle. Vorher dachte und flog einer nach dem anderen – wer später in der
     // Liste steht (Feuer), sah die Gegner schon an ihrer neuen Stelle und zielte jeden Schritt knapp 0,5 m genauer (39 % statt 50 % Siege).
     for (const d of drachen) d.entscheidung = d.eingabeFn && d.lebt && d.phase === "flug" && d.steuerung !== "fern" ? d.eingabeFn(dt, zeit, d) || null : undefined;
@@ -410,30 +475,17 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
       }
       // ---- Phasen außerhalb des Fliegens
       if (d.phase === "sturz") {
-        d.sturzVel.y -= 12 * dt;
-        d.gruppe.position.addScaledVector(d.sturzVel, dt);
-        d.gruppe.rotation.x += d.sturzDreh.x * dt;
-        d.gruppe.rotation.y += d.sturzDreh.y * dt;
-        d.gruppe.rotation.z += d.sturzDreh.z * dt;
-        rauchWolke(d, 1); if (d.modell.tot) d.modell.tot(dt);
-        const gh = hohen.hill(d.gruppe.position.x, d.gruppe.position.z);
-        const boden = Math.max(gh, WASSER_HOEHE) + 1.2;
-        if (d.gruppe.position.y <= boden) {
-          d.gruppe.position.y = boden;
-          aufschlagStaub(d);
+        if (stuerze(d, dt)) {
           d.phase = "todt";
           d.zeitPhase = zeit;
           d.aufprallZeit = zeit;   // Wiedereinstieg: 5 s AB DEM Aufprall
-          // auf die Seite kippen (erschlafft liegen)
-          d.gruppe.rotation.x = Math.PI / 2 - 0.15;
-          d.sturzDreh.set(0, 0, 0);
         }
         d.blitzMesh.visible = false;
         continue;
       }
       if (d.phase === "todt") {
-        d.blitzMesh.visible = false; if (d.modell.tot) d.modell.tot(dt);
-        if (zeit - d.zeitPhase > 1.5) {
+        d.blitzMesh.visible = false; if (d.modell.tot) d.modell.tot(dt, true); rutsche(d, dt);
+        if (zeit - d.zeitPhase > LIEGEN) {
           d.phase = "wartet";
           d.zeitPhase = zeit;
           d.gruppe.visible = false;
@@ -491,7 +543,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
         tempo: fz.tempo, nicken: eingabe.nicken || 0,
         boost: fz.boostAktiv, steigt: fz.steigt, pitch: fz.pitch,
         yaw: fz.yaw, rolleRichtung: fz.rolleRichtung, spucken: !!(eingabe && eingabe.spucken),
-        schwebt: !!fz.schwebt, kopfExtra: fz.kopfExtra || 0, ...(griffPose ? griffPose(d) : null),
+        schwebt: !!fz.schwebt, surft: !!fz.surft, sturz: !!fz.sturz, kopfExtra: fz.kopfExtra || 0, ...(griffPose ? griffPose(d) : null),
       });
 
       schutzUndBlitz(d, zeit);
@@ -527,7 +579,7 @@ export function erzeugeDrachenVerwaltung({ szene, hohen, stadt, hoehlen, partike
 
   return {
     drachen, hinzu, finde, entferne, aktualisiere, kugeln, uebersicht,
-    sterbe, wiedereinstieg, spielerDrache, setzeNest, abheben, nestInfo,
+    sterbe, wiedereinstieg, auslauf, spielerDrache, setzeNest, abheben, nestInfo,
     parkiere, abhebenHier, setzeFernLage,
     setzeGriff: (filter, pose) => { eingabeFilter = filter; griffPose = pose; },
     spielerId: () => { const s = spielerDrache(); return s ? s.id : null; },

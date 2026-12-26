@@ -865,7 +865,7 @@ function verarbeiteClientNachricht(ws, daten, binary) {
         }
         case "ringen": {
           // Ringen im Griff: s = -1/1 Rolle links/rechts, für Befreien wie Festhalten
-          if (n.s !== 1 && n.s !== -1) return;
+          if (![1, -1, 2, -2].includes(n.s)) return;      // ±2 = sich aus dem Strahlenduell losreißen (duell.js)
           const j = Date.now(); du.ringGut = Math.min(5, (du.ringGut ?? 5) + (j - (du.letztesRingen || j)) * 0.02); du.letztesRingen = j; if (du.ringGut < 1) return; du.ringGut--;      // 20/s auf Dauer, kurze Schwälle durch Netz-Zittern erlaubt
           if (raum.zustand === "laeuft" && raum.worker) raum.worker.postMessage({ t: "ringen", id: du.id, s: n.s });
           break;

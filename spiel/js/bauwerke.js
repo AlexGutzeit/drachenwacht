@@ -280,9 +280,15 @@ function bekleide(haus, name, p, viertel, hohen) {
   haus.mesh = netze[0];
   haus.teile = netze;                 // alle Netze, die Ruß, Nässe und die Schnittebene des Wiederaufbaus bekommen
   haus.sicht = lod;                   // wird als Ganzes aus-/eingeblendet (Ruine)
-  haus.bauwerk = name;
+  haus.bauwerk = name; haus.dach = dachArt(m);
   let rGeo = null; haus.ruinenGeo = () => rGeo ??= ruinenGeometrie(m.fern, netze[1], lod);
   return lod;
+}
+
+/** Womit das Dach gedeckt ist (die meisten Dachpunkte zählen): "ziegel" | "schiefer" | "stroh" – für fliegende Ziegel (sturzbild.js) und Einstürze */
+function dachArt(m) {
+  if (m.dach) return m.dach; const f = m.fern.getAttribute("aBwFarbe"), z = [0, 0, 0]; for (let i = 0; i < f.count; i++) { const a = Math.floor(Math.round(f.getW(i) * 255) / 8) - 6; if (a >= 0 && a < 3) z[a]++; }
+  return m.dach = ["ziegel", "schiefer", "stroh"][z.indexOf(Math.max(...z))];
 }
 
 /** Geometrie für die Ruine (ruine.js): Fernfassung in Hausmaßen, nicht indiziert, mit Farben der Oberflächen. */

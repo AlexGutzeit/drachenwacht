@@ -535,5 +535,5 @@ export function erzeugeVegetation({ szene, hohen, zufall, sperrOrte = [], weltRa
   function sperreBewuchs(fn) { sperren.push(fn); vergiss(); }
   /** Standorte von Bäumen und Felsen mit Platzbedarf (baeche.js lässt Bach und Lava darum herumfließen). */
   const hindernisOrte = () => hindernisse.map(o => ({ x: o.x, z: o.z, r: o.art === "baum" ? 5 : Math.max(o.rx, o.rz || o.rx) + 3 }));
-  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte, istGesperrt: gesperrt };
+  return { aktualisiere, setzeQualitaet, anzahlBaeume: baeume.length, kronen: () => baeume.map((b) => ({ x: b.x, z: b.z, y: b.yOptik, r: b.groesse * (b.nadel ? 2.4 : 3.4), h: b.groesse * (b.nadel ? 13 : 11) })), info, erzwingeStufe: (s) => { erzwungen = s; }, kollidiert, sperre, sperreBewuchs, hindernisOrte, istGesperrt: gesperrt };
 }

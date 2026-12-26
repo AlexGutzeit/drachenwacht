@@ -140,6 +140,21 @@ füllt den Tank auch am Brunnen auf dem Marktplatz, Feuer saugt Glut aus brennen
   schadet beiden Seiten gleich. Er entsteht überall, wo Wasser auf Feuer trifft: über gelöschten
   Bränden, über dem Lavafeld, am gelöschten Katapult, wo Wasser- und Feuerstrahl sich kreuzen – und als große Wolke,
   wenn Wasser- und Feuertornado sich begegnen (beide schwächen sich dann gegenseitig, mit Dampfexplosion, Druckwelle und Blitzen).
+- **Druckwelle:** Prallen die Tornados aufeinander, drückt die Welle jeden Drachen weg – je näher, desto stärker, ohne
+  Schaden (von der Seite weg, von vorn hoch, von hinten voran). Nah am Aufprall reißt sie ringende Drachen auseinander. Wer mit ihr fliegt oder sich hineindreht, **surft** auf
+  ihr; wer dagegen lenkt, fängt sich schneller.
+- **Überschall-Sturzflug:** Ab etwa 60 m Höhe mit Boost die Nase ganz nach unten: Flügel angelegt, fast senkrecht, bis zu
+  doppeltes Boost-Tempo; aus gut 100 m mit Dampfkegel und Knall. Selbst hochziehen nimmt den Schwung mit, sonst fängt sich
+  der Drache kurz vor dem Boden ab. Knapp über den Dächern fliegen die Ziegel. Die KI kann es auch.
+- **Wunden und Bruchlandungen:** Löcher und Risse in der Flughaut, Rauch- oder Dampffahne unter halber Lebensenergie;
+  Abgeschossene pflügen durch Felder, Dächer und die Stadtmauer (nur Bild, am Spiel ändert es nichts).
+- **Einstürze:** Abgebrannte Häuser brechen in Stücke zusammen; brennt die Kirche nieder, kippt ihr Turm auf den Marktplatz
+  und die Glocke schlägt ein letztes Mal (ebenfalls nur Bild).
+- **Strahlenduell:** Speien sich ein Wasser- und ein Feuerdrache genau ins Maul, verkeilen sich die Strahlen. Rolle links
+  und rechts im Wechsel (Q E, LB RB, Handy-Knöpfe) schiebt den Treffpunkt zum Gegner; das kostet Ausdauer. Wer verliert,
+  nimmt Schaden und wird von der Explosion weggesprengt. Voll zur Seite lenken reißt einen los – mit halbem Schaden.
+- **Film zur Runde:** Nach jeder Runde zeigt der Knopf auf dem Endbildschirm die besten Momente noch einmal, mit eigener
+  Kamera, Zeitlupe und Untertiteln (weiter mit → oder Leertaste, Ende mit Esc). Auch im Mehrspieler.
 - **Wiederaufbau:** Ruinen werden nach einer Wartezeit ohne Feuer wieder aufgebaut. Die Wartezeit ist je Haus
   verschieden (etwa eine halbe bis anderthalb Minuten), die Bauzeit beträgt gut eine Minute.
 - **Auftakt:** Die KI beginnt ihren ersten Tornado und ihren ersten Katapultschuss in jeder Runde nach einer zufälligen
@@ -278,6 +293,11 @@ node tests/dampf-treffen.mjs                           # Dampf: Tornado gegen To
 node tests/greifen.mjs                                 # Greifen: Zupacken, Sturzflug, Loslassen, Losreißen
 node tests/greifen-netz.mjs                            # Greifen im Mehrspieler (zwei Verbindungen, eigener Server)
 node tests/schuetze.mjs                                # Abschüsse und Häuser zählen für den wirklichen Schützen
+node tests/druckwelle.mjs                              # Druckwelle: Stoß nach Abstand und Richtung, Surfen, Mehrspieler
+node tests/sturzflug.mjs                               # Überschall-Sturzflug: Auslösen, Abfangen, Schwung, KI, Mehrspieler
+node tests/bruchlandung.mjs                            # Bruchlandung: Rutschen, Bresche, Häuser, See, Fristen
+node tests/duell.mjs                                   # Strahlenduell: Auslösen, Schieben, Losreißen, Entladung, Netzabbild
+node tests/durchsicht2.mjs                             # Duell und Katapult, Stoß im Netz, Rückkehrer, Nestplatz, Bruchlandung
 node tests/auftakt.mjs                                 # zufälliger Auftakt der KI (erster Tornado/Katapultschuss)
 node tests/bilanz.mjs stadt 30                         # Balance: 30 Runden KI gegen KI, wiederholbar (auch tdm, ei)
 node server/sim.mjs --seed 1 --sekunden 120 --modus stadt   # KI-Runde ohne Browser, mit Messwerten
